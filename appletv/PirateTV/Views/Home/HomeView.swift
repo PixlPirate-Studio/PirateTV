@@ -155,10 +155,10 @@ struct BillboardView: View {
             Button {
                 Task { do { try await API.shared.recordNow(channelId: ch.id); app.show("Recording \(slide.displayTitle)") } catch { app.show(error.localizedDescription) } }
             } label: { Label("Record", systemImage: "record.circle") }
-        } else if slide.type == "movie" || slide.type == "series" {
+        } else if slide.source == "addon" && (slide.type == "movie" || slide.type == "series") {
             Button {
                 Task { do { let r = try await API.shared.download(slide); app.show(r.note ?? "Sent to your server") } catch { app.show(error.localizedDescription) } }
-            } label: { Label(slide.source == "addon" ? "Keep on Server" : "Get It on Server", systemImage: "arrow.down.circle") }
+            } label: { Label("Get It on Server", systemImage: "arrow.down.circle") }
         }
     }
 

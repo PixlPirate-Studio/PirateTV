@@ -31,7 +31,7 @@ struct ItemMenu: ViewModifier {
                 if item.source == "jellyfin" && item.type != "series" && item.type != "album" {
                     Button { app.play(item) } label: { Label(item.progress ?? 0 > 0.01 ? "Resume" : "Play", systemImage: "play.fill") }
                 }
-                if item.type == "movie" || item.type == "series" || item.type == "episode" {
+                if item.source == "addon" && (item.type == "movie" || item.type == "series" || item.type == "episode") {
                     Button { run(nil) { let r = try await API.shared.download(item); app.show(r.note ?? "Sent to your server") } } label: { Label("Get It on Server", systemImage: "arrow.down.circle") }
                 }
                 if item.source == "jellyfin" {

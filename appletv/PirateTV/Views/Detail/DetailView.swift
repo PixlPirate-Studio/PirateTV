@@ -91,7 +91,7 @@ struct DetailView: View {
             if main.hasTrailer == true {
                 Button { playTrailer() } label: { Label("Trailer", systemImage: "film") }
             }
-            if main.type == "movie" || main.type == "series" {
+            if isAddon && (main.type == "movie" || main.type == "series") {
                 Button {
                     Task { do { let r = try await API.shared.download(main); app.show(r.note ?? "Sent to your server") } catch { app.show(error.localizedDescription) } }
                 } label: { Label("Get It on Server", systemImage: "arrow.down.circle") }
@@ -171,7 +171,7 @@ struct DetailView: View {
                         .buttonStyle(.bordered)
                         .tint(i == seasonIndex ? Theme.accent : nil)
                     }
-                    if main.type == "series", main.source == "jellyfin" || isAddon {
+                    if main.type == "series", isAddon {
                         Button {
                             Task {
                                 do {
