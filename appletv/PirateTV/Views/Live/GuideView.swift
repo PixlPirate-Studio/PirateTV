@@ -37,6 +37,7 @@ struct GuideView: View {
                         .padding(.horizontal, 80)
                         .padding(.vertical, 12)
                     }
+                    .focusSection()
                 }
             } else if let error {
                 MessageView(icon: "wifi.exclamationmark", title: "Can't load the guide", message: error) { Task { await load() } }
@@ -148,7 +149,7 @@ struct GuideView: View {
                 Button { windowStart += 2 * 3_600_000 } label: { Image(systemName: "chevron.right") }
                     .disabled(windowEnd >= (guide?.end ?? 0))
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.bordered)
             .frame(width: GuideView.channelWidth, alignment: .leading)
             ForEach(0..<Int(GuideView.hours * 2), id: \.self) { i in
                 Text(Date(timeIntervalSince1970: (windowStart + Double(i) * 1_800_000) / 1000).formatted(date: .omitted, time: .shortened))
@@ -165,15 +166,23 @@ struct GuideView: View {
 
     private func guideRow(_ ch: Channel) -> some View {
         HStack(spacing: 0) {
-            HStack(spacing: 14) {
-                Text(ch.num).font(.caption).foregroundStyle(Theme.dim).frame(width: 64, alignment: .trailing)
-                RemoteImage(path: ch.logo, width: 200, contentMode: .fit, placeholder: String(ch.name.prefix(3)))
-                    .frame(width: 80, height: 50).background(Theme.card).clipShape(RoundedRectangle(cornerRadius: 6))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(ch.name).font(.caption.weight(.semibold)).lineLimit(1)
-                    if ch.favorite { Image(systemName: "star.fill").font(.caption2).foregroundStyle(.yellow) }
+            Button { app.play(ch.asItem) } label: {
+                HStack(spacing: 14) {
+                    Text(ch.num).font(.caption).frame(width: 56, alignment: .trailing)
+                    RemoteImage(path: ch.logo, width: 200, contentMode: .fit, placeholder: String(ch.name.prefix(3)))
+                        .frame(width: 80, height: 50).background(Theme.card).clipShape(RoundedRectangle(cornerRadius: 6))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(ch.name).font(.caption.weight(.semibold)).lineLimit(1)
+                        if ch.favorite { Image(systemName: "star.fill").font(.caption2).foregroundStyle(.yellow) }
+                    }
+                    Spacer(minLength: 0)
                 }
+                .padding(.horizontal, 8)
+                .frame(width: GuideView.channelWidth - 12, height: 76, alignment: .leading)
             }
+            .buttonStyle(GuideCellStyle(onNow: false, progress: 0))
+            .onFocusChange { focused in if focused { select(ch, ch.programmes?.first(where: { $0.isOnNow })) } }
+            .contextMenu { channelMenu(ch, nil) }
             .frame(width: GuideView.channelWidth, alignment: .leading)
 
             HStack(spacing: 6) {
@@ -190,6 +199,7 @@ struct GuideView: View {
             .clipped()
         }
         .frame(height: 84)
+        .focusSection()
     }
 
     /// Cuts each show to the visible time window and works out its width.
@@ -231,7 +241,10 @@ struct GuideView: View {
         }
         .buttonStyle(GuideCellStyle(onNow: p?.isOnNow ?? true, progress: p?.isOnNow == true ? p!.progress : 0))
         .onFocusChange { focused in if focused { select(ch, p) } }
-        .contextMenu {
+        .contextMenu { channelMenu(ch, p) }
+    }
+
+    @ViewBuilder private func channelMenu(_ ch: Channel, _ p: Programme?) -> some View {
             Button { app.play(ch.asItem) } label: { Label("Watch \(ch.name)", systemImage: "play.fill") }
             if let p {
                 Button { record(ch, p, series: false) } label: { Label(p.isOnNow ? "Record Now" : "Record This Show", systemImage: "record.circle") }
@@ -239,7 +252,6 @@ struct GuideView: View {
             }
             Button { toggleFavorite(ch) } label: { Label(ch.favorite ? "Remove from Favorites" : "Add to Favorites", systemImage: ch.favorite ? "star.slash" : "star") }
             Button(role: ch.hidden ? nil : .destructive) { toggleHidden(ch) } label: { Label(ch.hidden ? "Show Channel Again" : "Hide Channel", systemImage: ch.hidden ? "eye" : "eye.slash") }
-        }
     }
 
     private func select(_ ch: Channel, _ p: Programme?) {
