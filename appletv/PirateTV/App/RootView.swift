@@ -68,7 +68,8 @@ struct TopBar: View {
         HStack(spacing: 0) {
             Image("Logo")
                 .resizable()
-                .frame(width: 64, height: 64)
+                .aspectRatio(contentMode: .fit)
+                .frame(height: 62)
                 .accessibilityLabel("PirateTV")
             Spacer()
             HStack(spacing: 10) {
