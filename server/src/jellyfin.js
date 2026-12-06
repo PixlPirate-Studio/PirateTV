@@ -58,6 +58,7 @@ export function normalize(i) {
     score: i.CommunityRating || null,
     genres: i.Genres || [],
     runtimeMin: i.RunTimeTicks ? Math.round(i.RunTimeTicks / 600000000) : null,
+    childCount: i.ChildCount ?? null, // seasons, for shows
     progress: pct ? Math.round(pct) / 100 : 0,
     positionTicks: i.UserData?.PlaybackPositionTicks || 0,
     played: !!i.UserData?.Played,
@@ -122,6 +123,106 @@ export async function homeRows() {
   ].filter((r) => r.items.length);
   const billboard = notHidden(featured.flat()).sort(() => Math.random() - 0.5).slice(0, 6);
   return { billboard, rows };
+}
+
+// ---- Netflix-style browsing ------------------------------------------------
+// Rows like Netflix: Continue Watching, My List, New, Top 10, Because You Watched…, genre rows, Watch It Again.
+
+const TYPES = { home: 'Movie,Series', movies: 'Movie', shows: 'Series' };
+const cache = new Map(); // key -> { at, value }
+export function clearBrowseCache() { cache.clear(); }
+async function cached(key, ms, fn) {
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < ms) return hit.value;
+  const value = await fn();
+  cache.set(key, { at: Date.now(), value });
+  return value;
+}
+const shuffle = (a) => a.map((x) => [Math.random(), x]).sort((p, q) => p[0] - q[0]).map((p) => p[1]);
+const safe = (p) => p.catch((e) => { console.warn('Jellyfin:', e.message); return []; });
+
+// Runs a query only across the libraries you haven't hidden from PirateTV.
+async function inLibs(query, limit) {
+  const libs = await libraries();
+  const visible = libs.filter((l) => !l.hidden && ['movies', 'tvshows', 'mixed', 'homevideos'].includes(l.type));
+  if (!libs.some((l) => l.hidden)) return notHidden(await items(`${query}&Recursive=true&Limit=${limit}`));
+  const parts = await Promise.all(visible.map((l) => safe(items(`${query}&ParentId=${l.id}&Recursive=true&Limit=${limit}`))));
+  const seen = new Set();
+  return notHidden(parts.flat().filter((i) => (seen.has(i.id) ? false : seen.add(i.id)))).slice(0, limit);
+}
+
+export async function allGenres(kind = 'home') {
+  return cached(`genres:${kind}`, 10 * 60e3, async () => {
+    const u = await userId();
+    const r = await jf(`/Genres?UserId=${u}&IncludeItemTypes=${TYPES[kind] || TYPES.home}&Recursive=true&SortBy=SortName`);
+    return (r.Items || []).map((g) => g.Name);
+  });
+}
+
+export async function myList(kind = 'home', limit = 80) {
+  return inLibs(`IncludeItemTypes=${TYPES[kind] || TYPES.home}&Filters=IsFavorite&SortBy=DateCreated&SortOrder=Descending`, limit);
+}
+
+// The big banner. source: mix | movies | shows | mylist | new | genre
+export async function banner(prefs = {}, kind = 'home') {
+  const src = prefs.bannerSource || 'mix';
+  let type = TYPES[kind] || TYPES.home;
+  if (kind === 'home' && src === 'movies') type = 'Movie';
+  if (kind === 'home' && src === 'shows') type = 'Series';
+  let q = `IncludeItemTypes=${type}&HasOverview=true&ImageTypes=Backdrop`;
+  if (src === 'mylist') q += '&Filters=IsFavorite&SortBy=Random';
+  else if (src === 'new') q += '&SortBy=DateCreated&SortOrder=Descending';
+  else if (src === 'genre' && prefs.bannerGenre) q += `&Genres=${encodeURIComponent(prefs.bannerGenre)}&SortBy=Random`;
+  else q += '&SortBy=Random';
+  let list = await safe(inLibs(q, 8));
+  if (!list.length && src !== 'mix') list = await safe(inLibs(`IncludeItemTypes=${type}&HasOverview=true&ImageTypes=Backdrop&SortBy=Random`, 8));
+  return list.slice(0, 7);
+}
+
+export async function browse(kind = 'home') {
+  if (!configured()) return { rows: [] };
+  return cached(`browse:${kind}`, 45e3, async () => {
+    const u = await userId();
+    const type = TYPES[kind] || TYPES.home;
+    const q = `Fields=${FIELDS}&EnableImageTypes=Primary,Backdrop,Thumb,Logo`;
+    const word = kind === 'movies' ? 'Movies' : kind === 'shows' ? 'TV Shows' : '';
+    const genres = shuffle(await safe(allGenres(kind)));
+    const lastPlayed = await safe(inLibs(`IncludeItemTypes=${kind === 'shows' ? 'Episode' : kind === 'movies' ? 'Movie' : 'Movie,Episode'}&Filters=IsPlayed&SortBy=DatePlayed&SortOrder=Descending`, 3));
+    const anchor = lastPlayed[0];
+    const anchorId = anchor ? (anchor.type === 'episode' ? anchor.seriesId : anchor.id) : null;
+    const anchorTitle = anchor ? (anchor.type === 'episode' ? anchor.seriesTitle : anchor.title) : null;
+
+    const [resume, nextUp, mine, fresh, top, because, again, acclaimed, ...genreRows] = await Promise.all([
+      kind === 'shows' ? [] : safe(jf(`/Users/${u}/Items/Resume?Limit=20&MediaTypes=Video&${q}`).then((r) => notHidden(r.Items.map(normalize)).filter((i) => kind !== 'movies' || i.type === 'movie'))),
+      kind === 'movies' ? [] : safe(jf(`/Shows/NextUp?UserId=${u}&Limit=20&${q}`).then((r) => notHidden(r.Items.map(normalize)))),
+      safe(myList(kind, 30)),
+      safe(inLibs(`IncludeItemTypes=${type}&SortBy=DateCreated&SortOrder=Descending`, 24)),
+      safe(inLibs(`IncludeItemTypes=${kind === 'home' ? 'Movie' : type}&SortBy=CommunityRating,PlayCount&SortOrder=Descending&MinCommunityRating=6`, 10)),
+      anchorId ? safe(jf(`/Items/${anchorId}/Similar?UserId=${u}&Limit=20&${q}`).then((r) => notHidden(r.Items.map(normalize)).filter((i) => kind === 'home' || i.type === (kind === 'movies' ? 'movie' : 'series')))) : [],
+      safe(inLibs(`IncludeItemTypes=${type}&Filters=IsPlayed&SortBy=DatePlayed&SortOrder=Descending`, 20)),
+      safe(inLibs(`IncludeItemTypes=${type}&SortBy=CriticRating&SortOrder=Descending&MinCriticRating=80`, 20)),
+      ...genres.slice(0, 8).map((g) => safe(inLibs(`IncludeItemTypes=${type}&Genres=${encodeURIComponent(g)}&SortBy=Random`, 20)).then((list) => ({ g, list }))),
+    ]);
+    const topShows = kind === 'home' ? await safe(inLibs('IncludeItemTypes=Series&SortBy=CommunityRating,PlayCount&SortOrder=Descending&MinCommunityRating=6', 10)) : [];
+    const resumeIds = new Set(resume.map((i) => i.id));
+    const gRow = (x) => x && x.list.length >= 5 ? { id: 'genre:' + x.g, title: word ? `${x.g} ${word}` : x.g, genre: x.g, style: 'wide', items: x.list } : null;
+    const rows = [
+      { id: 'continue', title: 'Continue Watching', style: 'wide', items: resume },
+      { id: 'nextup', title: 'Next Up', style: 'wide', items: nextUp.filter((i) => !resumeIds.has(i.id)) },
+      { id: 'mylist', title: 'My List', style: 'wide', items: mine },
+      { id: 'new', title: kind === 'home' ? 'New on PirateTV' : `New ${word}`, style: 'wide', items: fresh },
+      kind === 'home' ? { id: 'top-shows', title: 'Top 10 TV Shows in Your Library', style: 'top10', items: topShows.slice(0, 10) } : { id: 'top', title: `Top 10 ${word} in Your Library`, style: 'top10', items: top.slice(0, 10) },
+      anchorTitle ? { id: 'because', title: `Because You Watched ${anchorTitle}`, style: 'wide', items: because } : null,
+      gRow(genreRows[0]), gRow(genreRows[1]),
+      kind === 'home' ? { id: 'top-movies', title: 'Top 10 Movies in Your Library', style: 'top10', items: top.slice(0, 10) } : null,
+      gRow(genreRows[2]),
+      { id: 'again', title: 'Watch It Again', style: 'wide', items: again },
+      gRow(genreRows[3]), gRow(genreRows[4]),
+      { id: 'acclaimed', title: 'Critically Acclaimed', style: 'wide', items: acclaimed },
+      gRow(genreRows[5]), gRow(genreRows[6]), gRow(genreRows[7]),
+    ].filter((r) => r && r.items.length);
+    return { rows };
+  });
 }
 
 export async function refreshLibrary(id) {

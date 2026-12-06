@@ -193,9 +193,13 @@ app.get('/api/jf/proxy/*splat', wrap(async (req, res) => {
   }
   await jelly.passThrough(req, res, p);
 }));
-app.post('/api/jf/progress', wrap(async (req, res) => { await jelly.reportProgress(req.body || {}); res.json({ ok: true }); }));
-app.post('/api/jf/played', wrap(async (req, res) => { await jelly.setPlayed(req.body.id, req.body.played ?? true); res.json({ ok: true }); }));
-app.post('/api/jf/favorite', wrap(async (req, res) => { await jelly.setFavorite(req.body.id, req.body.favorite ?? true); res.json({ ok: true }); }));
+app.post('/api/jf/progress', wrap(async (req, res) => {
+  await jelly.reportProgress(req.body || {});
+  if (req.body?.event === 'stop') jelly.clearBrowseCache(); // Continue Watching changes after you stop
+  res.json({ ok: true });
+}));
+app.post('/api/jf/played', wrap(async (req, res) => { await jelly.setPlayed(req.body.id, req.body.played ?? true); jelly.clearBrowseCache(); res.json({ ok: true }); }));
+app.post('/api/jf/favorite', wrap(async (req, res) => { await jelly.setFavorite(req.body.id, req.body.favorite ?? true); jelly.clearBrowseCache(); res.json({ ok: true }); }));
 app.get('/api/library/:kind', wrap(async (req, res) => req.params.kind === 'music'
   ? res.json(music.albums({ sort: req.query.sort || 'SortName', start: Number(req.query.start) || 0, limit: Math.min(200, Number(req.query.limit) || 60), genre: req.query.genre || '' }))
   : res.json(await jelly.library(req.params.kind, {
@@ -212,6 +216,7 @@ app.post('/api/libraries/:id/hidden', (req, res) => {
   on ? set.add(req.params.id) : set.delete(req.params.id);
   st.hiddenLibraries = [...set];
   saveState();
+  jelly.clearBrowseCache();
   res.json({ id: req.params.id, hidden: on });
 });
 app.post('/api/libraries/refresh', wrap(async (req, res) => { await jelly.refreshLibrary(req.body?.id); res.json({ ok: true }); }));
@@ -225,6 +230,7 @@ app.post('/api/hide', (req, res) => {
   st.hiddenItems = st.hiddenItems.filter((h) => h.id !== id);
   if (on) st.hiddenItems.push({ id, title, source, at: Date.now() });
   saveState();
+  jelly.clearBrowseCache();
   res.json({ id, hidden: on });
 });
 
@@ -282,7 +288,7 @@ app.get('/api/item/music/:id', wrap(async (req, res) => res.json(music.album(req
 app.get('/api/music/track/:id/stream', wrap(async (req, res) => music.stream(req, res, req.params.id)));
 app.get('/api/music/art/:id', wrap(async (req, res) => music.art(req, res, req.params.id)));
 app.post('/api/music/rescan', (req, res) => { music.scan(); res.json({ ok: true }); });
-app.get('/api/genres/:kind', wrap(async (req, res) => res.json(req.params.kind === 'music' ? music.genres() : await jelly.genres(req.params.kind))));
+app.get('/api/genres/:kind', wrap(async (req, res) => res.json(req.params.kind === 'music' ? music.genres() : jelly.configured() ? await jelly.allGenres(req.params.kind === 'all' ? 'home' : req.params.kind) : [])));
 app.get('/api/genre/:kind/:genre', wrap(async (req, res) => res.json(await jelly.byGenre(req.params.kind, req.params.genre))));
 app.get('/api/item/jellyfin/:id', wrap(async (req, res) => res.json(await jelly.detail(req.params.id))));
 
@@ -377,17 +383,27 @@ function liveSlide(c) {
   };
 }
 
+// Home works like Netflix's: a banner of movies and shows (no live channels), then rows.
+async function bannerFor(kind, addonRows) {
+  const prefs = getSettings().playback || {};
+  const list = await jelly.banner(prefs, kind).catch(() => []);
+  if (prefs.bannerAddons && kind === 'home') {
+    const picks = addonRows.flatMap((r) => r.items).filter((i) => i.backdrop && (i.type === 'movie' || i.type === 'series'));
+    if (picks.length) list.splice(2, 0, picks[Math.floor(Math.random() * picks.length)]);
+  }
+  return list;
+}
+
 app.get('/api/home', wrap(async (req, res) => {
   const hiddenIds = new Set(getState().hiddenItems.map((h) => h.id));
-  const [jfHome, addonRowsRaw, queue] = await Promise.all([
-    jelly.homeRows().catch((e) => { console.warn('Home (Jellyfin):', e.message); return { billboard: [], rows: [] }; }),
+  const [browse, addonRowsRaw, queue] = await Promise.all([
+    jelly.browse('home').catch((e) => { console.warn('Home (Jellyfin):', e.message); return { rows: [] }; }),
     addons.rows().catch(() => []),
     downloads.queue().catch(() => []),
   ]);
   const addonRows = addonRowsRaw.map((r) => ({ ...r, items: r.items.filter((i) => !hiddenIds.has(i.id)) })).filter((r) => r.items.length);
-  const chans = iptv.listChannels();
-  const favs = chans.filter((c) => c.favorite);
-  const liveItems = [...favs, ...chans.filter((c) => !c.favorite && c.now)].slice(0, 30).map(liveSlide);
+  const billboard = await bannerFor('home', addonRows);
+  const favs = iptv.listChannels().filter((c) => c.favorite);
   const st = getState();
   const recs = st.recordings.filter((r) => r.status === 'done' || r.status === 'recording').slice(0, 24).map((r) => ({
     id: r.id, source: 'recording', type: 'recording', title: r.title, overview: `${r.channelName} · ${new Date(r.start).toLocaleString()}`,
@@ -395,27 +411,27 @@ app.get('/api/home', wrap(async (req, res) => {
     thumb: iptv.getChannel(r.channelId)?.logo || null,
   }));
 
-  // The banner rotates through library picks with a live channel and an add-on title mixed in.
-  const billboard = [...jfHome.billboard.slice(0, 4)];
-  const liveForBanner = liveItems.find((l) => l.now);
-  if (liveForBanner) billboard.splice(1, 0, liveForBanner);
-  const addonPick = addonRows[0]?.items.find((i) => i.backdrop);
-  if (addonPick) billboard.splice(3, 0, addonPick);
-
-  const rows = [];
-  if (favs.length) rows.push({ id: 'fav-live', title: 'Favorite Channels', style: 'live', items: favs.map(liveSlide) });
-  const onNow = chans.filter((c) => !c.favorite && c.now).slice(0, 30).map(liveSlide);
-  if (onNow.length) rows.push({ id: 'on-now', title: 'On Now', style: 'live', items: onNow });
-  const [cont, ...restJf] = jfHome.rows;
-  if (cont?.id === 'continue') rows.push(cont); else if (cont) restJf.unshift(cont);
-  if (recs.length) rows.push({ id: 'recordings', title: 'Your Recordings', style: 'wide', items: recs });
-  rows.push(...restJf);
+  const rows = [...browse.rows];
+  // Your live channels and recordings sit a few rows down, after the "keep watching" rows.
+  const extra = [];
+  if (favs.length) extra.push({ id: 'fav-live', title: 'Live Now on Your Channels', style: 'live', items: favs.map(liveSlide) });
+  if (recs.length) extra.push({ id: 'recordings', title: 'Your Recordings', style: 'wide', items: recs });
+  rows.splice(Math.min(3, rows.length), 0, ...extra);
   const newMusic = music.recentAlbums(24);
   if (newMusic.length) rows.push({ id: 'music', title: 'Recently Added Music', style: 'square', items: newMusic });
-  rows.push(...addonRows);
+  rows.push(...addonRows.map((r) => ({ ...r, style: 'wide' })));
   if (queue.length) rows.push({ id: 'downloads', title: 'Coming to Your Server', style: 'download', items: queue.map((q, i) => ({ id: 'dl' + i, source: 'download', type: 'download', title: q.title, overview: `${q.source} · ${Math.round((q.progress || 0) * 100)}%`, progress: q.progress || 0 })) });
   res.json({ billboard, rows });
 }));
+
+// Movies and Shows pages: their own banner and rows, like Netflix's tabs.
+app.get('/api/browse/:kind', wrap(async (req, res) => {
+  const kind = req.params.kind === 'shows' ? 'shows' : 'movies';
+  const [billboard, browse] = await Promise.all([bannerFor(kind, []), jelly.browse(kind)]);
+  res.json({ billboard, rows: browse.rows });
+}));
+
+app.get('/api/mylist', wrap(async (req, res) => res.json(jelly.configured() ? await jelly.myList(req.query.kind || 'home', 200) : [])));
 
 app.get('/api/search', wrap(async (req, res) => {
   const q = String(req.query.q || '').trim();
