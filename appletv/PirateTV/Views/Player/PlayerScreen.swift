@@ -16,8 +16,11 @@ struct PlayerScreen: View {
             if let error = model.error {
                 MessageView(icon: "exclamationmark.triangle", title: "Can't play this", message: error) { model.retry() }
             } else {
-                PlayerControllerView(model: model).ignoresSafeArea()
-                    .disabled(model.showSubtitleSearch)
+                // Apple's player only appears once there's a video, so there's just one spinner while loading.
+                if model.hasPlayer {
+                    PlayerControllerView(model: model).ignoresSafeArea()
+                        .disabled(model.showSubtitleSearch)
+                }
                 if model.loading {
                     VStack(spacing: 20) {
                         ProgressView()
@@ -65,6 +68,7 @@ final class PlayerModel: ObservableObject {
     @Published var loadingText = "Loading…"
     @Published var error: String?
     @Published var showSubtitleSearch = false
+    @Published var hasPlayer = false
 
     weak var app: AppState?
     var close: (() -> Void)?
@@ -107,6 +111,8 @@ final class PlayerModel: ObservableObject {
         }
         overlay = host
         if let p = player { vc.player = p }
+        buildMenus()
+        setupAudioArtwork()
     }
 
     func start(_ req: PlayRequest) {
@@ -174,6 +180,7 @@ final class PlayerModel: ObservableObject {
         let p = AVPlayer(playerItem: playerItem)
         player = p
         vc?.player = p
+        hasPlayer = true
         loading = false // Apple's player shows its own spinner from here on
         statusObserver = playerItem.observe(\.status, options: [.new]) { [weak self] it, _ in
             Task { @MainActor in
@@ -426,34 +433,36 @@ final class PlayerModel: ObservableObject {
         var menus: [UIMenuElement] = []
 
         if info?.isAudio != true {
-            var subItems: [UIMenuElement] = [UIAction(title: "Off", state: selectedSubtitle == nil ? .on : .off) { [weak self] _ in self?.selectSubtitle(nil) }]
+            // Everything about subtitles lives under one Subtitles button:
+            // which track (or Off), find more online, timing, and size.
+            var tracks: [UIMenuElement] = [UIAction(title: "Off", state: selectedSubtitle == nil ? .on : .off) { [weak self] _ in self?.selectSubtitle(nil) }]
             for s in info?.subtitles ?? [] {
                 let name = (s.title ?? s.language ?? "Track \(s.index)") + (s.isText == true ? "" : " (burned in)")
-                subItems.append(UIAction(title: name, state: selectedSubtitle == s.index ? .on : .off) { [weak self] _ in self?.selectSubtitle(s) })
+                tracks.append(UIAction(title: name, state: selectedSubtitle == s.index ? .on : .off) { [weak self] _ in self?.selectSubtitle(s) })
             }
+            var children: [UIMenuElement] = [UIMenu(title: "", options: .displayInline, children: tracks)]
             if canFindSubtitles {
-                subItems.append(UIAction(title: "Find Subtitles Online…", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in self?.openSubtitleSearch() })
+                children.append(UIMenu(title: "", options: .displayInline, children: [
+                    UIAction(title: "Find Subtitles Online…", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in self?.openSubtitleSearch() },
+                ]))
             }
-            menus.append(UIMenu(title: "Subtitles", image: UIImage(systemName: "captions.bubble"), children: subItems))
-
             let d = subtitles.delay
-            let timing = UIMenu(title: "Subtitle Timing", subtitle: d == 0 ? "In sync" : String(format: "%+.1fs", d), image: UIImage(systemName: "timer"), children: [
+            let timing = UIMenu(title: "Timing", subtitle: d == 0 ? "In sync" : String(format: "%+.1f seconds", d), image: UIImage(systemName: "timer"), children: [
                 UIAction(title: "Show Earlier (−0.5s)") { [weak self] _ in self?.nudge(-0.5) },
                 UIAction(title: "Show Later (+0.5s)") { [weak self] _ in self?.nudge(0.5) },
                 UIAction(title: "Earlier (−0.1s)") { [weak self] _ in self?.nudge(-0.1) },
                 UIAction(title: "Later (+0.1s)") { [weak self] _ in self?.nudge(0.1) },
                 UIAction(title: "Reset") { [weak self] _ in self?.nudge(nil) },
             ])
-            menus.append(timing)
-
-            let size = UIMenu(title: "Subtitle Size", image: UIImage(systemName: "textformat.size"), children: SubtitleModel.Size.allCases.map { s in
+            let size = UIMenu(title: "Size", subtitle: subtitles.size.label, image: UIImage(systemName: "textformat.size"), children: SubtitleModel.Size.allCases.map { s in
                 UIAction(title: s.label, state: subtitles.size == s ? .on : .off) { [weak self] _ in
                     self?.subtitles.size = s
                     UserDefaults.standard.set(s.rawValue, forKey: "subtitleSize")
                     self?.buildMenus()
                 }
             })
-            menus.append(size)
+            children.append(UIMenu(title: "", options: .displayInline, children: [timing, size]))
+            menus.append(UIMenu(title: "Subtitles", image: UIImage(systemName: "captions.bubble"), children: children))
         }
 
         if let audio = info?.audio, audio.count > 1 {
