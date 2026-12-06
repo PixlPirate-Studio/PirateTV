@@ -4,8 +4,8 @@ The Apple TV app. The server lives on the `main` branch.
 
 ## Get it onto your Apple TV
 
-1. Every push to this branch builds the app on GitHub. When the **Build Apple TV app** action finishes, download `PirateTV.ipa` from the **appletv-latest** release, or from the action run's artifacts.
-2. Open atvloadly, pick your Apple TV, upload `PirateTV.ipa`, and install. atvloadly keeps it signed so it doesn't expire.
+1. Every push to this branch builds the app on GitHub. When the **Build Apple TV app** action finishes, download the newest `PirateTV-tvOS-….ipa` from the **Releases** page.
+2. Open atvloadly, pick your Apple TV, upload the .ipa, and install. To get updates automatically, use atvloadly's **More › Track updates** with `PixlPirate-Studio/PirateTV` and turn on "Install updates automatically".
 3. Open PirateTV and enter your server address, like `http://192.168.0.185:8790`.
 
 ## Build it yourself on the MacBook (optional)
