@@ -35,13 +35,12 @@ export function videoArgs(how) {
 // What video each channel sends (H.264, MPEG-2, HEVC…), worked out once and remembered.
 const codecs = new Map();
 const cpuOnly = new Set(); // channels where the graphics chip couldn't convert
-function probeCodec(ch, userAgent) {
-  if (codecs.has(ch.id)) return Promise.resolve(codecs.get(ch.id));
+// Reads the video format from a piece the server already downloaded, so it never opens a second
+// connection to the provider (plans with one connection would refuse it).
+function probeLocal(file) {
   return new Promise((resolve) => {
-    execFile('ffprobe', ['-v', 'error', '-user_agent', userAgent || DEFAULT_UA, '-select_streams', 'v:0', '-show_entries', 'stream=codec_name', '-of', 'default=nw=1:nk=1', '-i', ch.url], { timeout: 15000 }, (err, out) => {
-      const codec = err ? '' : String(out).trim().split('\n')[0];
-      if (codec) codecs.set(ch.id, codec);
-      resolve(codec);
+    execFile('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name', '-of', 'default=nw=1:nk=1', file], { timeout: 10000 }, (err, out) => {
+      resolve(err ? '' : String(out).trim().split('\n')[0]);
     });
   });
 }
@@ -59,6 +58,7 @@ export function inputArgs(url, userAgent) {
   const a = ['-hide_banner', '-loglevel', 'error', '-fflags', '+genpts+discardcorrupt'];
   if (/^https?:/i.test(url)) a.push('-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_on_network_error', '1', '-reconnect_delay_max', '5');
   a.push('-user_agent', userAgent || DEFAULT_UA);
+  a.push('-analyzeduration', '5000000', '-probesize', '5000000');
   a.push('-i', url);
   return a;
 }
@@ -76,14 +76,18 @@ function startTuner(ch, keep = null) {
   return t;
 }
 
-// Works out the video format (first time only), then starts ffmpeg for the channel.
-async function launch(ch, t, append) {
+// Starts ffmpeg for the channel. The first time a channel is tuned, it starts by passing the video
+// through, checks the first piece, and switches to converting if the TV couldn't show that format.
+function launch(ch, t, append) {
   const cfg = getSettings().iptv;
-  const codec = await probeCodec(ch, cfg.userAgent);
   if (t.stopping || tuners.get(ch.id) !== t) return;
+  const codec = codecs.get(ch.id);
   const how = decide(ch, codec);
-  t.video = { codec: codec || 'unknown', how };
-  if (!append) console.log(`Tuning ${ch.name}: video is ${codec || 'unknown'} → ${how === 'copy' ? 'passing through' : `converting with ${how === 'vaapi' ? 'AMD graphics' : 'the CPU'}`}`);
+  t.video = { codec: codec || 'checking', how };
+  t.decided = codec !== undefined || how !== 'copy';
+  t.switching = false;
+  t.failed = false;
+  if (!append && codec) console.log(`Tuning ${ch.name}: video is ${codec} → ${how === 'copy' ? 'passing through' : `converting with ${how === 'vaapi' ? 'AMD graphics' : 'the CPU'}`}`);
   const dir = t.dir;
   const args = [
     ...inputArgs(ch.url, cfg.userAgent),
@@ -99,13 +103,14 @@ async function launch(ch, t, append) {
   const began = Date.now();
   t.proc = proc;
   proc.stderr.on('data', (d) => { t.error = String(d).slice(-500); });
+  if (!t.decided) checkFormat(ch, t, proc);
   proc.on('exit', (code) => {
-    if (t.proc !== proc || t.stopping) return;
+    if (t.proc !== proc || t.stopping || t.switching) return;
     // The graphics chip couldn't handle this channel: try again with the processor.
     if (how === 'vaapi' && code && Date.now() - began < 10000) {
       console.warn(`AMD graphics couldn't convert ${ch.name} (${t.error.trim().split('\n').pop()}); using the CPU instead`);
       cpuOnly.add(ch.id);
-      launch(ch, t, false);
+      setTimeout(() => launch(ch, t, false), 1500); // give the provider a moment to free the connection
       return;
     }
     // The provider dropped the stream. If something is recording, reconnect instead of giving up.
@@ -119,6 +124,31 @@ async function launch(ch, t, append) {
     t.failed = true;
     if (code && code !== 255) console.warn(`Tuner ${ch.name} stopped (${code}): ${t.error}`);
   });
+}
+
+// Looks at the first downloaded piece. If the video isn't H.264, restart the channel with conversion.
+async function checkFormat(ch, t, proc) {
+  const first = path.join(t.dir, 'seg000000.ts');
+  const until = Date.now() + 25000;
+  while (Date.now() < until && t.proc === proc && !fs.existsSync(first)) await new Promise((r) => setTimeout(r, 300));
+  if (t.proc !== proc || t.stopping || !fs.existsSync(first)) return;
+  await new Promise((r) => setTimeout(r, 300)); // let the piece finish writing
+  const codec = await probeLocal(first);
+  codecs.set(ch.id, codec || 'h264');
+  const how = decide(ch, codec);
+  if (how === 'copy') {
+    console.log(`Tuning ${ch.name}: video is ${codec || 'unknown'} → passing through`);
+    t.video = { codec: codec || 'unknown', how };
+    t.decided = true;
+    return;
+  }
+  console.log(`Tuning ${ch.name}: video is ${codec} → converting with ${how === 'vaapi' ? 'AMD graphics' : 'the CPU'}`);
+  t.switching = true;
+  try { proc.kill('SIGTERM'); } catch {}
+  await new Promise((r) => setTimeout(r, 1500)); // let the provider free the connection first
+  if (t.stopping || tuners.get(ch.id) !== t) return;
+  for (const f of fs.readdirSync(t.dir)) fs.rmSync(path.join(t.dir, f), { force: true });
+  launch(ch, t, false);
 }
 
 function stopTuner(t) {
@@ -166,13 +196,19 @@ export function release(channelId, holder) {
   if (t) t.holders.delete(holder);
 }
 
-export async function waitForPlaylist(t, ms = 20000) {
+export async function waitForPlaylist(t, ms = 30000) {
   const file = path.join(t.dir, 'index.m3u8');
   const until = Date.now() + ms;
   while (Date.now() < until) {
-    if (t.failed && t.holders.size === 0) throw new Error('Channel would not start: ' + (t.error || 'stream ended'));
+    if (t.failed && t.holders.size === 0) {
+      const err = t.error || 'stream ended';
+      if (/does not contain any stream|Invalid data found/i.test(err)) {
+        throw new Error("The provider sent no picture or sound. Usually that means your IPTV connection is still in use (another device, or a recording), or this channel is down right now.");
+      }
+      throw new Error('Channel would not start: ' + err);
+    }
     try {
-      if (fs.readFileSync(file, 'utf8').includes('.ts')) return file;
+      if (t.decided && fs.readFileSync(file, 'utf8').includes('.ts')) return file;
     } catch {}
     await new Promise((r) => setTimeout(r, 300));
   }
