@@ -28,6 +28,35 @@ struct PlayerScreen: View {
                     }
                 }
             }
+            // A small red REC badge while the channel you're watching is being recorded.
+            if model.isRecordingThis && !model.showSubtitleSearch {
+                VStack {
+                    HStack {
+                        Spacer()
+                        Label("REC", systemImage: "record.circle.fill")
+                            .font(.callout.weight(.heavy))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 18).padding(.vertical, 8)
+                            .background(Theme.live.opacity(0.9), in: Capsule())
+                    }
+                    Spacer()
+                }
+                .padding(50)
+                .allowsHitTesting(false)
+            }
+            // Messages (like "Recording …") show here too, since the player covers the rest of the app.
+            if let t = app.toast {
+                VStack {
+                    Spacer()
+                    Text(t)
+                        .font(.headline)
+                        .padding(.horizontal, 30).padding(.vertical, 16)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .padding(.bottom, 60)
+                }
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
             // Find Subtitles opens as a solid panel on top of the paused video (not a see-through sheet).
             if model.showSubtitleSearch {
                 SubtitleSearchView(model: model)
@@ -36,6 +65,7 @@ struct PlayerScreen: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: model.showSubtitleSearch)
+        .animation(.easeInOut, value: app.toast)
         .onAppear {
             model.app = app
             model.close = { dismiss() }
@@ -87,7 +117,8 @@ final class PlayerModel: NSObject, ObservableObject {
     private var skippedSegments = Set<Double>()
     private var favoriteChannels: [Channel] { channels.filter(\.favorite) }
     private var channels: [Channel] = []   // the guide's channels, in order, for channel up/down
-    private var recordingChannel: String?  // live channel you pressed Record on
+    @Published private(set) var recordingChannel: String?  // live channel you pressed Record on
+    var isRecordingThis: Bool { recordingChannel != nil && recordingChannel == item?.channel?.id }
 
     // Subtitles
     let subtitles = SubtitleModel()
