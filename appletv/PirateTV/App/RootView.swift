@@ -193,6 +193,9 @@ struct BrowseStack<Content: View>: View {
                     LibraryView(kind: r.kind, title: r.genre ?? (r.kind == "movies" ? "All Movies" : "All TV Shows"), presetGenre: r.genre)
                         .countsAsPage()
                 }
+                .navigationDestination(for: PersonRoute.self) { r in
+                    PersonView(route: r).countsAsPage()
+                }
         }
         .environment(\.openItem, OpenItemAction { item in
             if !app.playDirectly(item) { path.append(item) }

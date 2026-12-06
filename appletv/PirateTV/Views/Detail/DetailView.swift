@@ -232,7 +232,7 @@ struct DetailView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 36) {
                     ForEach(cast, id: \.self) { p in
-                        Button {} label: {
+                        NavigationLink(value: PersonRoute(id: p.id ?? "", name: p.name)) {
                             VStack(spacing: 10) {
                                 RemoteImage(path: p.photo, width: 300, placeholder: String(p.name.prefix(1)))
                                     .frame(width: 180, height: 180).clipShape(Circle())
@@ -242,6 +242,7 @@ struct DetailView: View {
                             .frame(width: 200)
                         }
                         .buttonStyle(.borderless)
+                        .disabled(p.id == nil)
                     }
                 }
                 .padding(.horizontal, 80).padding(.vertical, 20)

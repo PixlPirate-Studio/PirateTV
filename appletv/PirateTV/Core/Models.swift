@@ -130,6 +130,7 @@ struct GuideResponse: Codable {
 }
 
 struct Person: Codable, Hashable {
+    var id: String?
     var name: String
     var role: String?
     var photo: String?
@@ -306,3 +307,20 @@ struct ServerSettings: Codable {
 }
 
 struct OK: Codable { var ok: Bool? }
+
+/// An actor's page from /api/person/:id.
+struct PersonDetail: Codable {
+    var id: String
+    var name: String
+    var overview: String?
+    var photo: String?
+    var born: String?
+    var birthplace: String?
+    var items: [MediaItem]
+}
+
+/// Opens an actor's page.
+struct PersonRoute: Hashable {
+    let id: String
+    let name: String
+}
