@@ -220,9 +220,9 @@ struct BillboardView: View {
 /// Netflix-style banner buttons: white "Play", translucent gray for the rest.
 struct BannerButtonStyle: ButtonStyle {
     let primary: Bool
-    func makeBody(configuration: Configuration) -> some View { Body(configuration: configuration, primary: primary) }
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, primary: primary) }
 
-    private struct Body: View {
+    private struct Face: View {
         let configuration: ButtonStyleConfiguration
         let primary: Bool
         @Environment(\.isFocused) private var focused
