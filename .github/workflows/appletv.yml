@@ -24,31 +24,30 @@ jobs:
           set -o pipefail
           xcodebuild -project PirateTV.xcodeproj -scheme PirateTV -configuration Release \
             -sdk appletvos -destination 'generic/platform=tvOS' -derivedDataPath build \
-            MARKETING_VERSION=0.1.${{ github.run_number }} CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            MARKETING_VERSION=1.0.${{ github.run_number }} CURRENT_PROJECT_VERSION=${{ github.run_number }} \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" -quiet build 2>&1 | tee build.log || (grep -E "error:" build.log | head -60; exit 1)
       - name: Package as an .ipa
         working-directory: appletv
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-appletvos/PirateTV.app Payload/
-          zip -qry "PirateTV-tvOS-0.1.${{ github.run_number }}.ipa" Payload
+          zip -qry "PirateTV-tvOS-1.0.${{ github.run_number }}.ipa" Payload
       - uses: actions/upload-artifact@v4
         with:
           name: PirateTV-ipa
           path: appletv/PirateTV-tvOS-*.ipa
-      # Each build is its own release (newest first), so atvloadly's "Track updates" sees every new version.
+      # Each build is its own release, so atvloadly's "Track updates" sees every new version.
+      # atvloadly takes the first release GitHub lists, and GitHub sorts these by tag name,
+      # so the build number is zero-padded (tvos-v1.0.0011) to keep the newest build on top.
+      - name: Work out the build tag
+        id: tag
+        run: echo "tag=tvos-v1.0.$(printf '%04d' ${{ github.run_number }})" >> "$GITHUB_OUTPUT"
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: tvos-v0.1.${{ github.run_number }}
-          name: PirateTV for Apple TV 0.1.${{ github.run_number }}
+          tag_name: ${{ steps.tag.outputs.tag }}
+          name: PirateTV for Apple TV 1.0.${{ github.run_number }}
           prerelease: false
           make_latest: true
           files: appletv/PirateTV-tvOS-*.ipa
-          body: Apple TV build from the appletv branch (${{ github.sha }}).
-      - name: Keep only the 5 newest releases
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,createdAt -q 'sort_by(.createdAt) | reverse | .[5:] | .[].tagName' |
-            while read -r tag; do gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag; done
+          body: Apple TV build 1.0.${{ github.run_number }} from the appletv branch (${{ github.sha }}).
