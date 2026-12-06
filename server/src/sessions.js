@@ -5,7 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
 import { DIRS, getSettings } from './store.js';
-import { inputArgs } from './tuner.js';
+import { inputArgs, hasGpu } from './tuner.js';
 
 const ROOT = path.join(DIRS.cache, 'sessions');
 fs.rmSync(ROOT, { recursive: true, force: true });
@@ -29,7 +29,7 @@ export async function start(url, { seconds = 0, audioUrl = null } = {}) {
   const mode = getSettings().iptv.videoMode;
   let video = ['-c:v', 'copy'];
   if (!['h264', 'hevc'].includes(codec)) {
-    video = mode === 'vaapi'
+    video = mode !== 'cpu' && hasGpu()
       ? ['-vaapi_device', '/dev/dri/renderD128', '-vf', 'format=nv12,hwupload', '-c:v', 'h264_vaapi', '-b:v', '8M']
       : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20'];
   }

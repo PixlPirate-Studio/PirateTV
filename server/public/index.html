@@ -83,7 +83,7 @@
         <label class="xtream">Password<input id="iptv.xtream.password" type="password"></label>
         <label>Guide (XMLTV) link — optional<input id="iptv.epgUrl" placeholder="Leave empty to use the provider's"></label>
         <label>Channels you can watch at once<input id="iptv.maxConnections" type="number" min="1"></label>
-        <label>Video<select id="iptv.videoMode"><option value="copy">Pass through (lightest)</option><option value="vaapi">Convert with AMD graphics</option><option value="cpu">Convert with CPU</option></select></label>
+        <label>Video<select id="iptv.videoMode"><option value="auto">Automatic (recommended)</option><option value="vaapi">Always convert with AMD graphics</option><option value="cpu">Always convert with CPU</option></select></label>
         <label>User agent — optional<input id="iptv.userAgent"></label>
       </div></div>
     <div class="card"><h2>Jellyfin</h2><p class="hint">Use the local address, like http://192.168.0.185:8096. Make an API key in Jellyfin → Dashboard → API Keys.</p>

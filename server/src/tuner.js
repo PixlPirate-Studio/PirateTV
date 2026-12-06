@@ -2,7 +2,7 @@
 // Each tuned channel runs one ffmpeg that turns the IPTV stream into Apple-TV-friendly HLS.
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
 import { DIRS, getSettings } from './store.js';
 import { getChannel } from './iptv.js';
 
@@ -18,12 +18,41 @@ const DEFAULT_UA = 'VLC/3.0.21 LibVLC/3.0.21';
 
 export class TunerBusyError extends Error {}
 
-function videoArgs(mode) {
-  if (mode === 'vaapi') {
-    return ['-vaapi_device', '/dev/dri/renderD128', '-vf', 'format=nv12,hwupload', '-c:v', 'h264_vaapi', '-b:v', '6M'];
-  }
-  if (mode === 'cpu') return ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-g', '48'];
+const GPU = '/dev/dri/renderD128';
+export const hasGpu = () => fs.existsSync(GPU);
+
+// How to handle a channel's video:
+//  copy  = pass it through untouched (lightest; only works when it's already H.264)
+//  vaapi = convert to H.264 with the AMD graphics chip
+//  cpu   = convert to H.264 with the processor (fallback)
+// Converting also smooths out old interlaced TV pictures.
+export function videoArgs(how) {
+  if (how === 'vaapi') return ['-vaapi_device', GPU, '-vf', 'yadif=deint=1,format=nv12,hwupload', '-c:v', 'h264_vaapi', '-b:v', '6M', '-maxrate', '8M', '-bufsize', '12M', '-g', '50'];
+  if (how === 'cpu') return ['-vf', 'yadif=deint=1', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-g', '50'];
   return ['-c:v', 'copy'];
+}
+
+// What video each channel sends (H.264, MPEG-2, HEVC…), worked out once and remembered.
+const codecs = new Map();
+const cpuOnly = new Set(); // channels where the graphics chip couldn't convert
+function probeCodec(ch, userAgent) {
+  if (codecs.has(ch.id)) return Promise.resolve(codecs.get(ch.id));
+  return new Promise((resolve) => {
+    execFile('ffprobe', ['-v', 'error', '-user_agent', userAgent || DEFAULT_UA, '-select_streams', 'v:0', '-show_entries', 'stream=codec_name', '-of', 'default=nw=1:nk=1', '-i', ch.url], { timeout: 15000 }, (err, out) => {
+      const codec = err ? '' : String(out).trim().split('\n')[0];
+      if (codec) codecs.set(ch.id, codec);
+      resolve(codec);
+    });
+  });
+}
+
+function decide(ch, codec) {
+  const mode = getSettings().iptv.videoMode;
+  const convert = hasGpu() && !cpuOnly.has(ch.id) ? 'vaapi' : 'cpu';
+  if (mode === 'vaapi' || mode === 'cpu') return mode === 'vaapi' && cpuOnly.has(ch.id) ? 'cpu' : mode;
+  // Automatic: H.264 (or unknown) passes straight through; anything else gets converted so it shows on the TV.
+  if (!codec || codec === 'h264') return 'copy';
+  return convert;
 }
 
 export function inputArgs(url, userAgent) {
@@ -35,29 +64,50 @@ export function inputArgs(url, userAgent) {
 }
 
 function startTuner(ch, keep = null) {
-  const cfg = getSettings().iptv;
   const dir = path.join(ROOT, ch.id);
   if (!keep) {
     fs.rmSync(dir, { recursive: true, force: true });
     fs.mkdirSync(dir, { recursive: true });
   }
+  const t = keep || { channelId: ch.id, name: ch.name, dir, holders: new Set(), lastView: 0, lastPreview: 0, started: Date.now(), error: '', restarts: 0, proc: null };
+  t.stopping = false;
+  tuners.set(ch.id, t);
+  launch(ch, t, !!keep);
+  return t;
+}
+
+// Works out the video format (first time only), then starts ffmpeg for the channel.
+async function launch(ch, t, append) {
+  const cfg = getSettings().iptv;
+  const codec = await probeCodec(ch, cfg.userAgent);
+  if (t.stopping || tuners.get(ch.id) !== t) return;
+  const how = decide(ch, codec);
+  t.video = { codec: codec || 'unknown', how };
+  if (!append) console.log(`Tuning ${ch.name}: video is ${codec || 'unknown'} → ${how === 'copy' ? 'passing through' : `converting with ${how === 'vaapi' ? 'AMD graphics' : 'the CPU'}`}`);
+  const dir = t.dir;
   const args = [
     ...inputArgs(ch.url, cfg.userAgent),
     '-map', '0:v:0?', '-map', '0:a:0?',
-    ...videoArgs(cfg.videoMode),
+    ...videoArgs(how),
     '-c:a', 'aac', '-b:a', '192k', '-ac', '2',
     '-f', 'hls', '-hls_time', '4', '-hls_list_size', '15',
-    '-hls_flags', 'delete_segments+independent_segments+omit_endlist' + (keep ? '+append_list' : ''),
+    '-hls_flags', 'delete_segments+independent_segments+omit_endlist' + (append ? '+append_list' : ''),
     '-hls_segment_filename', path.join(dir, 'seg%06d.ts'),
     path.join(dir, 'index.m3u8'),
   ];
   const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
-  const t = keep || { channelId: ch.id, name: ch.name, dir, holders: new Set(), lastView: 0, lastPreview: 0, started: Date.now(), error: '', restarts: 0 };
+  const began = Date.now();
   t.proc = proc;
-  t.stopping = false;
   proc.stderr.on('data', (d) => { t.error = String(d).slice(-500); });
   proc.on('exit', (code) => {
     if (t.proc !== proc || t.stopping) return;
+    // The graphics chip couldn't handle this channel: try again with the processor.
+    if (how === 'vaapi' && code && Date.now() - began < 10000) {
+      console.warn(`AMD graphics couldn't convert ${ch.name} (${t.error.trim().split('\n').pop()}); using the CPU instead`);
+      cpuOnly.add(ch.id);
+      launch(ch, t, false);
+      return;
+    }
     // The provider dropped the stream. If something is recording, reconnect instead of giving up.
     if (t.holders.size > 0 && t.restarts < 50) {
       t.restarts++;
@@ -66,16 +116,15 @@ function startTuner(ch, keep = null) {
       return;
     }
     if (tuners.get(ch.id) === t) tuners.delete(ch.id);
+    t.failed = true;
     if (code && code !== 255) console.warn(`Tuner ${ch.name} stopped (${code}): ${t.error}`);
   });
-  tuners.set(ch.id, t);
-  return t;
 }
 
 function stopTuner(t) {
   t.stopping = true;
   tuners.delete(t.channelId);
-  try { t.proc.kill('SIGTERM'); } catch {}
+  try { t.proc?.kill('SIGTERM'); } catch {}
   setTimeout(() => fs.rmSync(t.dir, { recursive: true, force: true }), 3000);
 }
 
@@ -121,7 +170,7 @@ export async function waitForPlaylist(t, ms = 20000) {
   const file = path.join(t.dir, 'index.m3u8');
   const until = Date.now() + ms;
   while (Date.now() < until) {
-    if (t.proc.exitCode !== null && t.holders.size === 0) throw new Error('Channel would not start: ' + (t.error || 'stream ended'));
+    if (t.failed && t.holders.size === 0) throw new Error('Channel would not start: ' + (t.error || 'stream ended'));
     try {
       if (fs.readFileSync(file, 'utf8').includes('.ts')) return file;
     } catch {}
@@ -139,7 +188,7 @@ export function touch(channelId, preview = false) {
 }
 
 export function list() {
-  return [...tuners.values()].map((t) => ({ channelId: t.channelId, name: t.name, recording: [...t.holders].length, since: t.started }));
+  return [...tuners.values()].map((t) => ({ channelId: t.channelId, name: t.name, recording: [...t.holders].length, since: t.started, video: t.video || null }));
 }
 
 setInterval(() => {

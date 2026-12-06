@@ -22,7 +22,7 @@ const DEFAULT_SETTINGS = {
     maxConnections: 1,
     refreshHours: 12,
     userAgent: '',
-    videoMode: 'copy', // 'copy' | 'vaapi' | 'cpu'
+    videoMode: 'auto', // 'auto' (pass H.264 through, convert anything else) | 'vaapi' | 'cpu'
   },
   jellyfin: { url: '', apiKey: '', userId: '' },
   radarr: { url: '', apiKey: '' },
