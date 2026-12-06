@@ -1,0 +1,5 @@
+appletv/build/
+appletv/PirateTV.xcodeproj/
+appletv/Payload/
+*.ipa
+.DS_Store

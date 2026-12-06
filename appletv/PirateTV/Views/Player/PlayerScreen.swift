@@ -1,0 +1,630 @@
+import SwiftUI
+import AVKit
+
+/// Full-screen player. Uses Apple's own player (so scrubbing, the info panel and the Siri Remote
+/// all work normally) with PirateTV extras: Skip Intro/Credits, Next Episode, subtitles drawn by the
+/// app (adjustable timing and size), online subtitle search, audio tracks, and live-TV recording.
+struct PlayerScreen: View {
+    let request: PlayRequest
+    @EnvironmentObject var app: AppState
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var model = PlayerModel()
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if let error = model.error {
+                MessageView(icon: "exclamationmark.triangle", title: "Can't play this", message: error) { model.retry() }
+            } else {
+                PlayerControllerView(model: model).ignoresSafeArea()
+                if model.loading {
+                    VStack(spacing: 20) {
+                        ProgressView()
+                        Text(model.loadingText).foregroundStyle(Theme.dim)
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $model.showSubtitleSearch) {
+            SubtitleSearchView(model: model)
+        }
+        .onAppear {
+            model.app = app
+            model.close = { dismiss() }
+            model.start(request)
+        }
+        .onDisappear { model.stop() }
+    }
+}
+
+// MARK: - Apple's player, wrapped for SwiftUI
+
+struct PlayerControllerView: UIViewControllerRepresentable {
+    let model: PlayerModel
+
+    func makeUIViewController(context: Context) -> AVPlayerViewController {
+        let vc = AVPlayerViewController()
+        vc.allowsPictureInPicturePlayback = false
+        model.attach(vc)
+        return vc
+    }
+
+    func updateUIViewController(_ vc: AVPlayerViewController, context: Context) {}
+}
+
+// MARK: - The player's brain
+
+@MainActor
+final class PlayerModel: ObservableObject {
+    @Published var loading = true
+    @Published var loadingText = "Loading…"
+    @Published var error: String?
+    @Published var showSubtitleSearch = false
+
+    weak var app: AppState?
+    var close: (() -> Void)?
+
+    private(set) var item: MediaItem?
+    private var stream: StreamOption?
+    private var queue: [MediaItem] = []
+    private(set) var info: PlayInfo?
+    private var player: AVPlayer?
+    private weak var vc: AVPlayerViewController?
+    private var timeObserver: Any?
+    private var endObserver: NSObjectProtocol?
+    private var statusObserver: NSKeyValueObservation?
+    private var lastReport = Date.distantPast
+    private var shownActions = ""
+    private var skippedSegments = Set<Double>()
+    private var favoriteChannels: [Channel] = []
+
+    // Subtitles
+    let subtitles = SubtitleModel()
+    private var selectedSubtitle: Int?
+    private var selectedAudio: Int?
+    private var overlay: UIHostingController<SubtitleOverlay>?
+    private var audioOverlay: UIHostingController<AudioArtwork>?
+
+    var isJellyfin: Bool { item?.source == "jellyfin" && item?.type != "trailer" }
+
+    func attach(_ vc: AVPlayerViewController) {
+        self.vc = vc
+        vc.speeds = [AVPlaybackSpeed(rate: 0.75, localizedName: "0.75×"), AVPlaybackSpeed(rate: 1, localizedName: "1×"), AVPlaybackSpeed(rate: 1.25, localizedName: "1.25×"), AVPlaybackSpeed(rate: 1.5, localizedName: "1.5×"), AVPlaybackSpeed(rate: 2, localizedName: "2×")]
+        let host = UIHostingController(rootView: SubtitleOverlay(model: subtitles))
+        host.view.backgroundColor = .clear
+        host.view.isUserInteractionEnabled = false
+        if let overlayView = vc.contentOverlayView {
+            host.view.frame = overlayView.bounds
+            host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            overlayView.addSubview(host.view)
+        }
+        overlay = host
+        if let p = player { vc.player = p }
+    }
+
+    func start(_ req: PlayRequest) {
+        queue = req.queue.filter { $0.id != req.item.id }
+        load(req.item, stream: req.stream)
+        if req.item.isLive {
+            Task { favoriteChannels = ((try? await API.shared.get("/api/channels", as: [Channel].self)) ?? []).filter(\.favorite) }
+        }
+    }
+
+    func retry() {
+        guard let item else { return }
+        error = nil
+        load(item, stream: stream)
+    }
+
+    // MARK: loading
+
+    private func load(_ newItem: MediaItem, stream: StreamOption? = nil, audioIndex: Int? = nil, burnSubtitle: Int? = nil, seekTo: Double? = nil) {
+        reportStop()
+        item = newItem
+        self.stream = stream
+        loading = true
+        loadingText = stream?.kind == "torrent" ? "Finding people sharing this…" : newItem.isLive ? "Tuning \(newItem.channel?.name ?? "channel")…" : "Loading…"
+        skippedSegments = []
+        Task {
+            do {
+                let info = try await fetchInfo(newItem, stream: stream, audioIndex: audioIndex, burnSubtitle: burnSubtitle)
+                guard let url = API.shared.url(info.url) else { throw APIError.notSetUp }
+                self.info = info
+                self.begin(url: url, seekTo: seekTo ?? resumePoint(newItem))
+            } catch {
+                self.error = error.localizedDescription
+                self.loading = false
+            }
+        }
+    }
+
+    private func fetchInfo(_ item: MediaItem, stream: StreamOption?, audioIndex: Int?, burnSubtitle: Int?) async throws -> PlayInfo {
+        if item.type == "trailer" {
+            var body: [String: AnyCodable] = ["source": AnyCodable(item.source ?? ""), "id": AnyCodable(item.id)]
+            if let yt = item.trailerYt { body["trailerYt"] = AnyCodable(yt) }
+            return try await API.shared.post("/api/trailer", body)
+        }
+        if let stream {
+            return try await API.shared.play(["source": "stream", "stream": AnyCodable(stream)])
+        }
+        var body: [String: AnyCodable] = ["source": AnyCodable(item.source ?? "jellyfin"), "id": AnyCodable(item.id)]
+        if let audioIndex { body["audioIndex"] = AnyCodable(audioIndex) }
+        if let burnSubtitle { body["burnSubtitleIndex"] = AnyCodable(burnSubtitle) }
+        return try await API.shared.play(body)
+    }
+
+    private func resumePoint(_ item: MediaItem) -> Double? {
+        guard item.source == "jellyfin", let ticks = item.positionTicks, ticks > 0, (item.progress ?? 0) < 0.95 else { return nil }
+        return ticks / 10_000_000
+    }
+
+    private func begin(url: URL, seekTo: Double?) {
+        teardownPlayer()
+        let asset = AVURLAsset(url: url)
+        let playerItem = AVPlayerItem(asset: asset)
+        playerItem.externalMetadata = metadata()
+        let p = AVPlayer(playerItem: playerItem)
+        player = p
+        vc?.player = p
+        statusObserver = playerItem.observe(\.status, options: [.new]) { [weak self] it, _ in
+            Task { @MainActor in
+                guard let self else { return }
+                if it.status == .readyToPlay {
+                    if let s = seekTo, s > 5 { await p.seek(to: CMTime(seconds: s, preferredTimescale: 600)) }
+                    self.loading = false
+                    p.play()
+                    self.report(event: "start")
+                } else if it.status == .failed {
+                    self.error = it.error?.localizedDescription ?? "Playback failed"
+                    self.loading = false
+                }
+            }
+        }
+        timeObserver = p.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] t in
+            Task { @MainActor in self?.tick(t.seconds) }
+        }
+        endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: playerItem, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.finished() }
+        }
+        setupSubtitlesForNewItem()
+        setupAudioArtwork()
+        buildMenus()
+    }
+
+    private func metadata() -> [AVMetadataItem] {
+        guard let item else { return [] }
+        func meta(_ id: AVMetadataIdentifier, _ value: String?) -> AVMetadataItem? {
+            guard let value, !value.isEmpty else { return nil }
+            let m = AVMutableMetadataItem()
+            m.identifier = id
+            m.value = value as NSString
+            m.extendedLanguageTag = "und"
+            return m
+        }
+        let title = item.type == "episode" ? "\(item.seriesTitle ?? "") · \(item.episodeLabel ?? "") \(item.displayTitle)" : item.displayTitle
+        return [meta(.commonIdentifierTitle, title), meta(.commonIdentifierDescription, item.overview ?? item.now?.desc)].compactMap { $0 }
+    }
+
+    // MARK: every quarter second
+
+    private func tick(_ t: Double) {
+        guard t.isFinite else { return }
+        subtitles.update(time: t)
+        updateContextualActions(t)
+        if Date().timeIntervalSince(lastReport) > 10 { report(event: "progress") }
+    }
+
+    private func currentSegment(_ t: Double) -> Segment? {
+        info?.segments?.first { t >= $0.start && t < $0.end - 1 && ["intro", "outro", "recap", "preview", "commercial"].contains($0.type) }
+    }
+
+    private func updateContextualActions(_ t: Double) {
+        guard let vc else { return }
+        var actions: [UIAction] = []
+        var key = ""
+        let prefs = app?.prefs
+        if let seg = currentSegment(t) {
+            let autoSkip = (seg.type == "intro" && prefs?.autoSkipIntro == true) || (seg.type == "outro" && prefs?.autoSkipCredits == true && nextItem == nil)
+            if autoSkip && !skippedSegments.contains(seg.start) {
+                skippedSegments.insert(seg.start)
+                seek(to: seg.end)
+                return
+            }
+            if seg.type == "outro", let next = nextItem {
+                key = "next-\(next.id)"
+                actions.append(UIAction(title: "Next Episode", image: UIImage(systemName: "forward.end.fill")) { [weak self] _ in self?.playNext() })
+            } else {
+                let title = ["intro": "Skip Intro", "outro": "Skip Credits", "recap": "Skip Recap", "preview": "Skip Preview", "commercial": "Skip Ad"][seg.type] ?? "Skip"
+                key = "skip-\(seg.start)"
+                actions.append(UIAction(title: title, image: UIImage(systemName: "forward.fill")) { [weak self] _ in self?.seek(to: seg.end) })
+            }
+        } else if let next = nextItem, let dur = player?.currentItem?.duration.seconds, dur.isFinite, dur - t < 40, dur > 120 {
+            key = "next-\(next.id)"
+            actions.append(UIAction(title: "Next Episode", image: UIImage(systemName: "forward.end.fill")) { [weak self] _ in self?.playNext() })
+        } else if item?.isLive == true, let ch = item?.channel {
+            key = "rec-\(ch.id)"
+            actions.append(UIAction(title: "Record", image: UIImage(systemName: "record.circle")) { [weak self] _ in
+                Task { @MainActor in
+                    do { try await API.shared.recordNow(channelId: ch.id); self?.app?.show("Recording \(self?.item?.displayTitle ?? "")") }
+                    catch { self?.app?.show(error.localizedDescription) }
+                }
+            })
+        }
+        if key != shownActions {
+            shownActions = key
+            vc.contextualActions = actions
+        }
+    }
+
+    private func seek(to seconds: Double) {
+        player?.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 1, preferredTimescale: 600))
+    }
+
+    private var nextItem: MediaItem? { queue.first ?? info?.nextUp }
+
+    private func playNext() {
+        guard let next = nextItem else { return }
+        if !queue.isEmpty { queue.removeFirst() }
+        load(next)
+    }
+
+    private func finished() {
+        report(event: "stop")
+        if item?.source == "recording", let id = item?.id {
+            Task { try? await API.shared.send("/api/recordings/\(id)/watched", ["watched": true]) }
+        }
+        if nextItem != nil && (app?.prefs.autoPlayNext ?? true || !queue.isEmpty) {
+            playNext()
+        } else {
+            close?()
+        }
+    }
+
+    // MARK: Jellyfin progress
+
+    private func report(event: String) {
+        guard isJellyfin, let item, let info, let p = player else { return }
+        lastReport = Date()
+        let secs = p.currentTime().seconds
+        guard secs.isFinite else { return }
+        let body: [String: AnyCodable] = [
+            "id": AnyCodable(item.id), "positionTicks": AnyCodable(Int(secs * 10_000_000)), "paused": AnyCodable(p.rate == 0),
+            "playSession": AnyCodable(info.playSession ?? ""), "mediaSourceId": AnyCodable(info.mediaSourceId ?? ""), "event": AnyCodable(event),
+        ]
+        Task { try? await API.shared.send("/api/jf/progress", body) }
+    }
+
+    private func reportStop() {
+        if player != nil { report(event: "stop") }
+        if let s = info?.session { Task { try? await API.shared.send("/api/session/\(s)", method: "DELETE") } }
+    }
+
+    // MARK: subtitles
+
+    private func setupSubtitlesForNewItem() {
+        subtitles.clear()
+        guard let subs = info?.subtitles, !subs.isEmpty else { selectedSubtitle = nil; return }
+        // Keep the language you had on, else pick a forced or default track.
+        let want = app?.prefs.subtitleLanguage ?? "eng"
+        if let keep = selectedSubtitle, let match = subs.first(where: { $0.index == keep && $0.isText == true }) {
+            loadSubtitle(match)
+        } else if let forced = subs.first(where: { $0.isForced == true && $0.isText == true && ($0.language ?? want) == want }) {
+            loadSubtitle(forced)
+        } else if let def = subs.first(where: { $0.isDefault == true && $0.isText == true }) {
+            loadSubtitle(def)
+        } else {
+            selectedSubtitle = nil
+        }
+    }
+
+    func selectSubtitle(_ s: SubtitleTrack?) {
+        guard let s else {
+            selectedSubtitle = nil
+            subtitles.clear()
+            buildMenus()
+            return
+        }
+        if s.isText == true {
+            loadSubtitle(s)
+        } else if let item {
+            // Picture-based subtitles (like Blu-ray PGS) have to be burned into the video by Jellyfin.
+            selectedSubtitle = s.index
+            let at = player?.currentTime().seconds
+            load(item, audioIndex: selectedAudio, burnSubtitle: s.index, seekTo: at)
+        }
+        buildMenus()
+    }
+
+    private func loadSubtitle(_ s: SubtitleTrack) {
+        selectedSubtitle = s.index
+        guard let path = s.url, let url = API.shared.url(path) else { return }
+        Task {
+            do {
+                let (data, _) = try await URLSession.shared.data(from: url)
+                subtitles.load(vtt: String(decoding: data, as: UTF8.self))
+            } catch {
+                app?.show("Couldn't load subtitles")
+            }
+        }
+    }
+
+    /// After downloading subtitles, ask Jellyfin again for the track list and switch to the new one.
+    func reloadSubtitleList(pickNewest: Bool) async {
+        guard let item, isJellyfin else { return }
+        let before = Set(info?.subtitles?.map(\.index) ?? [])
+        for _ in 0..<6 {
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            if let fresh: PlayInfo = try? await API.shared.play(["source": "jellyfin", "id": AnyCodable(item.id)]) {
+                let added = (fresh.subtitles ?? []).filter { !before.contains($0.index) }
+                info?.subtitles = fresh.subtitles
+                if let s = fresh.playSession { Task { try? await API.shared.send("/api/jf/progress", ["id": AnyCodable(item.id), "playSession": AnyCodable(s), "event": "stop"]) } }
+                if pickNewest, let newest = added.last {
+                    selectSubtitle(newest)
+                    app?.show("Subtitles added")
+                    return
+                }
+            }
+        }
+        buildMenus()
+    }
+
+    // MARK: audio-only (music)
+
+    private func setupAudioArtwork() {
+        audioOverlay?.view.removeFromSuperview()
+        audioOverlay = nil
+        guard info?.isAudio == true, let item, let overlayView = vc?.contentOverlayView else { return }
+        let host = UIHostingController(rootView: AudioArtwork(item: item))
+        host.view.backgroundColor = .clear
+        host.view.frame = overlayView.bounds
+        host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        overlayView.insertSubview(host.view, at: 0)
+        audioOverlay = host
+    }
+
+    // MARK: menus in the player's top bar
+
+    func buildMenus() {
+        guard let vc else { return }
+        var menus: [UIMenuElement] = []
+
+        if info?.isAudio != true {
+            var subItems: [UIMenuElement] = [UIAction(title: "Off", state: selectedSubtitle == nil ? .on : .off) { [weak self] _ in self?.selectSubtitle(nil) }]
+            for s in info?.subtitles ?? [] {
+                let name = (s.title ?? s.language ?? "Track \(s.index)") + (s.isText == true ? "" : " (burned in)")
+                subItems.append(UIAction(title: name, state: selectedSubtitle == s.index ? .on : .off) { [weak self] _ in self?.selectSubtitle(s) })
+            }
+            if isJellyfin {
+                subItems.append(UIAction(title: "Find Subtitles Online…", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in self?.showSubtitleSearch = true })
+            }
+            menus.append(UIMenu(title: "Subtitles", image: UIImage(systemName: "captions.bubble"), children: subItems))
+
+            let d = subtitles.delay
+            let timing = UIMenu(title: "Subtitle Timing", subtitle: d == 0 ? "In sync" : String(format: "%+.1fs", d), image: UIImage(systemName: "timer"), children: [
+                UIAction(title: "Show Earlier (−0.5s)") { [weak self] _ in self?.nudge(-0.5) },
+                UIAction(title: "Show Later (+0.5s)") { [weak self] _ in self?.nudge(0.5) },
+                UIAction(title: "Earlier (−0.1s)") { [weak self] _ in self?.nudge(-0.1) },
+                UIAction(title: "Later (+0.1s)") { [weak self] _ in self?.nudge(0.1) },
+                UIAction(title: "Reset") { [weak self] _ in self?.nudge(nil) },
+            ])
+            menus.append(timing)
+
+            let size = UIMenu(title: "Subtitle Size", image: UIImage(systemName: "textformat.size"), children: SubtitleModel.Size.allCases.map { s in
+                UIAction(title: s.label, state: subtitles.size == s ? .on : .off) { [weak self] _ in
+                    self?.subtitles.size = s
+                    UserDefaults.standard.set(s.rawValue, forKey: "subtitleSize")
+                    self?.buildMenus()
+                }
+            })
+            menus.append(size)
+        }
+
+        if let audio = info?.audio, audio.count > 1 {
+            menus.append(UIMenu(title: "Audio", image: UIImage(systemName: "speaker.wave.2"), children: audio.map { a in
+                UIAction(title: a.title ?? a.language ?? "Track \(a.index)", state: (selectedAudio ?? audio.first(where: { $0.isDefault == true })?.index) == a.index ? .on : .off) { [weak self] _ in
+                    guard let self, let item = self.item else { return }
+                    self.selectedAudio = a.index
+                    self.load(item, audioIndex: a.index, burnSubtitle: nil, seekTo: self.player?.currentTime().seconds)
+                }
+            }))
+        }
+
+        if item?.isLive == true, !favoriteChannels.isEmpty {
+            menus.append(UIMenu(title: "Favorite Channels", image: UIImage(systemName: "star"), children: favoriteChannels.map { c in
+                UIAction(title: "\(c.num)  \(c.name)", subtitle: c.now?.title) { [weak self] _ in self?.load(c.asItem) }
+            }))
+        }
+
+        vc.transportBarCustomMenuItems = menus
+    }
+
+    private func nudge(_ amount: Double?) {
+        if let amount { subtitles.delay = (subtitles.delay + amount * 10).rounded() / 10 } else { subtitles.delay = 0 }
+        if let t = player?.currentTime().seconds { subtitles.update(time: t) }
+        buildMenus()
+    }
+
+    // MARK: cleanup
+
+    private func teardownPlayer() {
+        if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
+        timeObserver = nil
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = nil
+        statusObserver = nil
+        player?.pause()
+        player = nil
+        shownActions = ""
+        vc?.contextualActions = []
+    }
+
+    func stop() {
+        reportStop()
+        teardownPlayer()
+        app?.homeVersion += 1
+    }
+}
+
+// MARK: - Subtitles drawn by PirateTV
+
+@MainActor
+final class SubtitleModel: ObservableObject {
+    enum Size: String, CaseIterable {
+        case small, medium, large, huge
+        var label: String { rawValue.capitalized }
+        var points: CGFloat { switch self { case .small: return 40; case .medium: return 50; case .large: return 62; case .huge: return 76 } }
+    }
+
+    struct Cue { let start: Double; let end: Double; let text: String }
+
+    @Published var text = ""
+    @Published var size: Size = Size(rawValue: UserDefaults.standard.string(forKey: "subtitleSize") ?? "") ?? .medium
+    /// Positive = subtitles appear later, negative = earlier.
+    @Published var delay: Double = 0
+    private var cues: [Cue] = []
+
+    func clear() { cues = []; text = "" }
+
+    func load(vtt: String) {
+        cues = SubtitleModel.parse(vtt)
+        text = ""
+    }
+
+    func update(time: Double) {
+        let t = time - delay
+        let current = cues.filter { t >= $0.start && t < $0.end }.map(\.text).joined(separator: "\n")
+        if current != text { text = current }
+    }
+
+    static func parse(_ vtt: String) -> [Cue] {
+        var out: [Cue] = []
+        let blocks = vtt.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n\n")
+        for block in blocks {
+            let lines = block.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            guard let i = lines.firstIndex(where: { $0.contains("-->") }) else { continue }
+            let parts = lines[i].components(separatedBy: "-->")
+            guard parts.count == 2, let s = time(parts[0]), let e = time(parts[1].split(separator: " ").first.map(String.init) ?? parts[1]) else { continue }
+            let text = lines[(i + 1)...].joined(separator: "\n")
+                .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+                .replacingOccurrences(of: "&amp;", with: "&").replacingOccurrences(of: "&lt;", with: "<").replacingOccurrences(of: "&gt;", with: ">")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { out.append(Cue(start: s, end: e, text: text)) }
+        }
+        return out.sorted { $0.start < $1.start }
+    }
+
+    private static func time(_ raw: String) -> Double? {
+        let s = raw.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+        let p = s.split(separator: ":").map(String.init)
+        guard let last = p.last, let sec = Double(last) else { return nil }
+        if p.count == 3, let h = Double(p[0]), let m = Double(p[1]) { return h * 3600 + m * 60 + sec }
+        if p.count == 2, let m = Double(p[0]) { return m * 60 + sec }
+        return sec
+    }
+}
+
+struct SubtitleOverlay: View {
+    @ObservedObject var model: SubtitleModel
+
+    var body: some View {
+        VStack {
+            Spacer()
+            if !model.text.isEmpty {
+                Text(model.text)
+                    .font(.system(size: model.size.points, weight: .semibold))
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.white)
+                    .shadow(color: .black, radius: 3, x: 0, y: 2)
+                    .padding(.horizontal, 18).padding(.vertical, 8)
+                    .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
+                    .padding(.bottom, 90)
+                    .padding(.horizontal, 160)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .allowsHitTesting(false)
+    }
+}
+
+struct AudioArtwork: View {
+    let item: MediaItem
+    var body: some View {
+        HStack(spacing: 70) {
+            RemoteImage(path: item.poster, width: 800, placeholder: item.displayTitle)
+                .frame(width: 600, height: 600)
+                .clipShape(RoundedRectangle(cornerRadius: 20))
+                .shadow(radius: 30)
+            VStack(alignment: .leading, spacing: 16) {
+                Text(item.displayTitle).font(.system(size: 60, weight: .bold))
+                if let a = item.artist { Text(a).font(.title2).foregroundStyle(Theme.dim) }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.bg)
+    }
+}
+
+// MARK: - Find subtitles online
+
+struct SubtitleSearchView: View {
+    @ObservedObject var model: PlayerModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var results: [RemoteSubtitle]?
+    @State private var error: String?
+    @State private var language = UserDefaults.standard.string(forKey: "subtitleSearchLang") ?? "eng"
+    private let languages = [("eng", "English"), ("spa", "Spanish"), ("fre", "French"), ("ger", "German"), ("ita", "Italian"), ("por", "Portuguese"), ("jpn", "Japanese")]
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 20) {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 16) {
+                        ForEach(languages, id: \.0) { code, name in
+                            Button(name) { language = code; UserDefaults.standard.set(code, forKey: "subtitleSearchLang"); Task { await search() } }
+                                .buttonStyle(.bordered)
+                                .tint(language == code ? Theme.accent : nil)
+                        }
+                    }
+                    .padding(20)
+                }
+                if let results {
+                    if results.isEmpty {
+                        Text("Nothing found. Make sure the OpenSubtitles plugin is set up in Jellyfin.").foregroundStyle(Theme.dim).padding()
+                    }
+                    List(results) { r in
+                        Button {
+                            Task {
+                                do {
+                                    try await API.shared.send("/api/subtitles/download", ["id": AnyCodable(model.item?.id ?? ""), "subtitleId": AnyCodable(r.id)])
+                                    model.app?.show("Downloading subtitles…")
+                                    dismiss()
+                                    await model.reloadSubtitleList(pickNewest: true)
+                                } catch { self.error = error.localizedDescription }
+                            }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(r.name ?? "Subtitle").lineLimit(2)
+                                Text([r.provider, r.format?.uppercased(), r.downloads.map { "\($0) downloads" }, r.hearingImpaired == true ? "SDH" : nil].compactMap { $0 }.joined(separator: " · "))
+                                    .font(.caption).foregroundStyle(Theme.dim)
+                            }
+                        }
+                    }
+                } else if let error {
+                    Text(error).foregroundStyle(Theme.live).padding()
+                } else {
+                    ProgressView().frame(maxWidth: .infinity)
+                }
+            }
+            .navigationTitle("Find Subtitles")
+        }
+        .task { await search() }
+    }
+
+    func search() async {
+        results = nil
+        error = nil
+        guard let id = model.item?.id else { return }
+        do { results = try await API.shared.get("/api/subtitles/search/\(id)?lang=\(language)") }
+        catch { self.error = error.localizedDescription }
+    }
+}

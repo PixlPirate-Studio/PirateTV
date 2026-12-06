@@ -1,0 +1,45 @@
+name: Build Apple TV app
+
+on:
+  push:
+    branches: [appletv]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Make the Xcode project
+        working-directory: appletv
+        run: xcodegen generate
+      - name: Build (unsigned — atvloadly signs it when installing)
+        working-directory: appletv
+        run: |
+          set -o pipefail
+          xcodebuild -project PirateTV.xcodeproj -scheme PirateTV -configuration Release \
+            -sdk appletvos -destination 'generic/platform=tvOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" -quiet build 2>&1 | tee build.log || (grep -E "error:" build.log | head -60; exit 1)
+      - name: Package as an .ipa
+        working-directory: appletv
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-appletvos/PirateTV.app Payload/
+          zip -qry PirateTV.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PirateTV-ipa
+          path: appletv/PirateTV.ipa
+      - name: Publish as the "latest" release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: appletv-latest
+          name: PirateTV for Apple TV (latest build)
+          prerelease: true
+          files: appletv/PirateTV.ipa
+          body: Latest Apple TV build from the appletv branch. Upload PirateTV.ipa to atvloadly.

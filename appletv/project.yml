@@ -1,0 +1,39 @@
+name: PirateTV
+options:
+  bundleIdPrefix: studio.pixlpirate
+  deploymentTarget:
+    tvOS: "18.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  PirateTV:
+    type: application
+    platform: tvOS
+    sources:
+      - path: PirateTV
+    info:
+      path: PirateTV/Info.plist
+      properties:
+        CFBundleDisplayName: PirateTV
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIUserInterfaceStyle: Dark
+        UIRequiredDeviceCapabilities: [arm64]
+        UIAppSupportsHDR: true
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: PirateTV connects to your PirateTV server on your home network.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: studio.pixlpirate.piratetv
+        TARGETED_DEVICE_FAMILY: "3"
+        ASSETCATALOG_COMPILER_APPICON_NAME: "App Icon & Top Shelf Image"
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_PREVIEWS: YES

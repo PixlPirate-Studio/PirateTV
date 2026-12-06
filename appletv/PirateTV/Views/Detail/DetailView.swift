@@ -1,0 +1,312 @@
+import SwiftUI
+
+/// The "More Info" page: big artwork, buttons, seasons and episodes, cast, and more like this.
+struct DetailView: View {
+    let item: MediaItem
+    @EnvironmentObject var app: AppState
+    @Environment(\.openItem) private var open
+    @State private var detail: DetailResponse?
+    @State private var error: String?
+    @State private var seasonIndex = 0
+    @State private var streamsFor: StreamTarget?
+
+    private var main: MediaItem { detail?.item ?? item }
+    private var isAddon: Bool { item.source == "addon" }
+
+    var body: some View {
+        ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: 44) {
+                header
+                if let seasons = detail?.seasons, !seasons.isEmpty { episodesSection(seasons) }
+                if let tracks = detail?.tracks, !tracks.isEmpty { tracksSection(tracks) }
+                if let cast = detail?.cast, !cast.isEmpty { castRow(cast) }
+                if let similar = detail?.similar, !similar.isEmpty {
+                    ItemRow(title: "More Like This", items: similar, style: .poster) { open($0) }
+                }
+                Spacer().frame(height: 60)
+            }
+        }
+        .ignoresSafeArea(edges: .top)
+        .background(Theme.bg.ignoresSafeArea())
+        .task { await load() }
+        .sheet(item: $streamsFor) { target in
+            StreamPicker(target: target).environmentObject(app)
+        }
+    }
+
+    func load() async {
+        do {
+            detail = try await API.shared.detail(item)
+            // Jump to the season of the episode you came from, or the first unfinished one.
+            if let seasons = detail?.seasons {
+                if let s = item.season, let i = seasons.firstIndex(where: { $0.number == s }) { seasonIndex = i }
+                else if let i = seasons.firstIndex(where: { $0.episodes.contains { $0.played != true } && ($0.number ?? 1) > 0 }) { seasonIndex = i }
+            }
+        } catch { self.error = error.localizedDescription }
+    }
+
+    // MARK: header
+
+    private var header: some View {
+        ZStack(alignment: .bottomLeading) {
+            RemoteImage(path: main.backdrop ?? main.thumb ?? main.poster, width: 1920)
+                .frame(height: 900)
+                .clipped()
+                .overlay(LinearGradient(stops: [.init(color: Theme.bg.opacity(0.95), location: 0), .init(color: Theme.bg.opacity(0.5), location: 0.45), .init(color: .clear, location: 0.75)], startPoint: .leading, endPoint: .trailing))
+                .overlay(LinearGradient(colors: [.clear, Theme.bg], startPoint: .init(x: 0.5, y: 0.6), endPoint: .bottom))
+
+            VStack(alignment: .leading, spacing: 18) {
+                if let logo = main.logo {
+                    RemoteImage(path: logo, width: 900, contentMode: .fit).frame(maxWidth: 700, maxHeight: 220, alignment: .leading)
+                } else {
+                    Text(main.displayTitle).font(.system(size: 72, weight: .heavy)).lineLimit(2).minimumScaleFactor(0.6)
+                }
+                HStack(spacing: 16) {
+                    if let s = main.score { Text(String(format: "★ %.1f", s)).foregroundStyle(.green) }
+                    if !main.metaLine.isEmpty { Text(main.metaLine) }
+                    if let r = main.rating { Text(r).font(.caption).padding(.horizontal, 8).padding(.vertical, 2).overlay(RoundedRectangle(cornerRadius: 4).stroke(.white.opacity(0.6))) }
+                }
+                .font(.callout).foregroundStyle(.white.opacity(0.85))
+                if let t = main.tagline { Text(t).font(.headline).italic().foregroundStyle(.white.opacity(0.85)) }
+                if let o = main.overview, !o.isEmpty {
+                    Text(o).font(.body).foregroundStyle(.white.opacity(0.85)).lineLimit(4).frame(maxWidth: 1000, alignment: .leading)
+                }
+                if let d = detail?.directors, !d.isEmpty {
+                    Text("Director: " + d.joined(separator: ", ")).font(.caption).foregroundStyle(Theme.dim)
+                }
+                buttons.padding(.top, 8)
+                if let error { Text(error).foregroundStyle(Theme.live) }
+            }
+            .padding(.leading, 80).padding(.bottom, 30)
+            .frame(maxWidth: 1200, alignment: .leading)
+        }
+        .focusSection()
+    }
+
+    private var buttons: some View {
+        HStack(spacing: 24) {
+            Button { playMain() } label: { Label(playLabel, systemImage: "play.fill").padding(.horizontal, 16) }
+            if main.hasTrailer == true {
+                Button { playTrailer() } label: { Label("Trailer", systemImage: "film") }
+            }
+            if main.type == "movie" || main.type == "series" {
+                Button {
+                    Task { do { let r = try await API.shared.download(main); app.show(r.note ?? "Sent to your server") } catch { app.show(error.localizedDescription) } }
+                } label: { Label("Get It on Server", systemImage: "arrow.down.circle") }
+            }
+            if main.source == "jellyfin" {
+                let fav = main.favorite == true
+                Button {
+                    Task {
+                        try? await API.shared.send("/api/jf/favorite", ["id": AnyCodable(main.id), "favorite": AnyCodable(!fav)])
+                        detail?.item.favorite = !fav
+                        app.show(fav ? "Removed from My List" : "Added to My List")
+                    }
+                } label: { Image(systemName: fav ? "checkmark" : "plus") }
+            }
+            Button {
+                Task { do { try await API.shared.hide(main); app.show("Hidden — undo it in Settings › Hidden"); app.homeVersion += 1 } catch { app.show(error.localizedDescription) } }
+            } label: { Image(systemName: "eye.slash") }
+        }
+    }
+
+    private var nextEpisode: MediaItem? {
+        guard let seasons = detail?.seasons else { return nil }
+        let all = seasons.filter { ($0.number ?? 1) > 0 }.flatMap(\.episodes)
+        return all.first { ($0.progress ?? 0) > 0.01 && $0.played != true } ?? all.first { $0.played != true } ?? all.first
+    }
+
+    private var playLabel: String {
+        if main.type == "series" {
+            if let e = nextEpisode, let l = e.episodeLabel { return ((e.progress ?? 0) > 0.01 ? "Resume " : "Play ") + l }
+            return "Play"
+        }
+        if isAddon { return "Play" }
+        return (main.progress ?? 0) > 0.01 ? "Resume" : "Play"
+    }
+
+    private func playMain() {
+        if main.type == "series" {
+            if let e = nextEpisode { playEpisode(e) }
+            return
+        }
+        if main.type == "album", let first = detail?.tracks?.first {
+            app.play(first, queue: detail?.tracks ?? [])
+            return
+        }
+        if isAddon {
+            streamsFor = StreamTarget(type: main.type ?? "movie", id: main.id, title: main.displayTitle, item: main)
+        } else {
+            app.play(main)
+        }
+    }
+
+    private func playEpisode(_ e: MediaItem) {
+        if isAddon {
+            streamsFor = StreamTarget(type: "series", id: e.id, title: "\(main.displayTitle) \(e.episodeLabel ?? "")", item: e)
+        } else {
+            app.play(e)
+        }
+    }
+
+    private func playTrailer() {
+        var t = main
+        t.type = "trailer"
+        app.play(t)
+    }
+
+    // MARK: seasons & episodes
+
+    private func episodesSection(_ seasons: [Season]) -> some View {
+        VStack(alignment: .leading, spacing: 20) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 20) {
+                    ForEach(seasons.indices, id: \.self) { i in
+                        Button { seasonIndex = i } label: {
+                            Text(seasons[i].title ?? "Season \(seasons[i].number ?? i + 1)")
+                                .fontWeight(i == seasonIndex ? .bold : .regular)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(i == seasonIndex ? Theme.accent : nil)
+                    }
+                    if main.type == "series", main.source == "jellyfin" || isAddon {
+                        Button {
+                            Task {
+                                do {
+                                    let n = seasons[seasonIndex].number ?? 1
+                                    _ = try await API.shared.post("/api/download", [
+                                        "kind": AnyCodable("series"), "title": AnyCodable(main.displayTitle), "seasons": AnyCodable([AnyCodable(n)]),
+                                        "providerIds": AnyCodable(["imdb": main.providerIds?.imdb ?? "", "tmdb": main.providerIds?.tmdb ?? "", "tvdb": main.providerIds?.tvdb ?? ""]),
+                                    ], as: DownloadResult.self)
+                                    app.show("Season \(n) sent to Sonarr")
+                                } catch { app.show(error.localizedDescription) }
+                            }
+                        } label: { Label("Get This Season", systemImage: "arrow.down.circle") }
+                        .buttonStyle(.bordered)
+                    }
+                }
+                .padding(.horizontal, 80).padding(.vertical, 20)
+            }
+            .focusSection()
+            let eps = seasons[min(seasonIndex, seasons.count - 1)].episodes
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 40) {
+                    ForEach(eps) { e in
+                        VStack(alignment: .leading, spacing: 10) {
+                            MediaCard(item: e, style: .wide) { playEpisode(e) }
+                                .itemMenu(e)
+                            Text("\(e.episode.map { "\($0). " } ?? "")\(e.displayTitle)").font(.callout.weight(.semibold)).lineLimit(1).frame(width: 400, alignment: .leading)
+                            Text(e.overview ?? "").font(.caption).foregroundStyle(Theme.dim).lineLimit(3).frame(width: 400, alignment: .topLeading)
+                        }
+                    }
+                }
+                .padding(.horizontal, 80).padding(.vertical, 30)
+            }
+            .scrollClipDisabled()
+            .focusSection()
+        }
+    }
+
+    private func tracksSection(_ tracks: [MediaItem]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(tracks.enumerated()), id: \.element.id) { i, t in
+                Button { app.play(t, queue: Array(tracks[i...])) } label: {
+                    HStack {
+                        Text("\(t.episode ?? i + 1)").foregroundStyle(Theme.dim).frame(width: 60, alignment: .leading)
+                        Text(t.displayTitle)
+                        Spacer()
+                        if let m = t.runtimeMin { Text("\(m) min").foregroundStyle(Theme.dim) }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 80)
+        .focusSection()
+    }
+
+    private func castRow(_ cast: [Person]) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("Cast").font(.title3.bold()).padding(.leading, 80)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 36) {
+                    ForEach(cast, id: \.self) { p in
+                        Button {} label: {
+                            VStack(spacing: 10) {
+                                RemoteImage(path: p.photo, width: 300, placeholder: String(p.name.prefix(1)))
+                                    .frame(width: 180, height: 180).clipShape(Circle())
+                                Text(p.name).font(.caption).lineLimit(1)
+                                Text(p.role ?? "").font(.caption2).foregroundStyle(Theme.dim).lineLimit(1)
+                            }
+                            .frame(width: 200)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+                .padding(.horizontal, 80).padding(.vertical, 20)
+            }
+        }
+        .focusSection()
+    }
+}
+
+// MARK: - Picking a stream from add-ons
+
+struct StreamTarget: Identifiable {
+    let type: String
+    let id: String
+    let title: String
+    let item: MediaItem
+}
+
+struct StreamPicker: View {
+    let target: StreamTarget
+    @EnvironmentObject var app: AppState
+    @Environment(\.dismiss) private var dismiss
+    @State private var streams: [StreamOption]?
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let streams {
+                    if streams.isEmpty {
+                        MessageView(icon: "magnifyingglass", title: "No streams found", message: "None of your add-ons had a stream for this.")
+                    } else {
+                        List(streams) { s in
+                            Button {
+                                dismiss()
+                                app.play(target.item, stream: s)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack {
+                                        Text(s.kind == "torrent" ? "Instant" : "Direct").font(.caption2.weight(.heavy))
+                                            .padding(.horizontal, 8).padding(.vertical, 2)
+                                            .background(s.kind == "torrent" ? Theme.accent.opacity(0.35) : Color.green.opacity(0.35), in: RoundedRectangle(cornerRadius: 4))
+                                        Text(s.addon ?? "").font(.caption).foregroundStyle(Theme.dim)
+                                    }
+                                    Text(s.label ?? "Stream").font(.callout).lineLimit(3)
+                                }
+                            }
+                            .contextMenu {
+                                if s.kind == "torrent" {
+                                    Button { Task { do { let r = try await API.shared.keepTorrent(s, title: target.title); app.show(r.note ?? "Sent to qBittorrent") } catch { app.show(error.localizedDescription) } } } label: {
+                                        Label("Keep on Server", systemImage: "arrow.down.circle")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if let error {
+                    MessageView(icon: "exclamationmark.triangle", title: "Couldn't get streams", message: error)
+                } else {
+                    VStack(spacing: 20) { ProgressView(); Text("Asking your add-ons…").foregroundStyle(Theme.dim) }
+                }
+            }
+            .navigationTitle(target.title)
+        }
+        .task {
+            do { streams = try await API.shared.streams(type: target.type, id: target.id) }
+            catch { self.error = error.localizedDescription }
+        }
+    }
+}
