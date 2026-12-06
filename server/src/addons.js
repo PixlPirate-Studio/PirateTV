@@ -79,22 +79,40 @@ export function normalizeMeta(m, addonUrl) {
 }
 
 // One row per add-on catalog, for the home screen.
-export async function rows({ max = 6 } = {}) {
+// Add-on rows come from websites that can be slow, so keep them for 20 minutes and refresh
+// in the background (Home never waits on them once they've loaded once).
+let rowsCache = { at: 0, key: '', value: null, pending: null };
+export async function rows(opts = {}) {
+  const key = JSON.stringify(getSettings().addons);
+  const fetchRows = () => {
+    if (!rowsCache.pending) {
+      rowsCache.pending = buildRows(opts).then((value) => { rowsCache = { at: Date.now(), key, value, pending: null }; return value; })
+        .catch((e) => { rowsCache.pending = null; throw e; });
+    }
+    return rowsCache.pending;
+  };
+  if (!rowsCache.value || rowsCache.key !== key) return fetchRows();
+  if (Date.now() - rowsCache.at > 20 * 60e3) fetchRows().catch(() => {});
+  return rowsCache.value;
+}
+
+async function buildRows({ max = 6 } = {}) {
   const out = [];
-  for (const url of getSettings().addons) {
+  await Promise.all(getSettings().addons.map(async (url, ai) => {
     const b = addonBase(url);
     let m;
-    try { m = await manifest(b); } catch { continue; }
+    try { m = await manifest(b); } catch { return; }
     const cats = (m.catalogs || []).filter((c) => !(c.extra || []).some((e) => e.isRequired) && !(c.extraRequired || []).length);
-    await Promise.all(cats.slice(0, max).map(async (c) => {
+    await Promise.all(cats.slice(0, max).map(async (c, ci) => {
       try {
         const r = await getJson(`${b}/catalog/${c.type}/${encodeURIComponent(c.id)}.json`);
         const items = (r.metas || []).slice(0, 30).map((x) => normalizeMeta(x, b));
-        if (items.length) out.push({ id: `addon:${b}:${c.type}:${c.id}`, title: c.name ? `${c.name}` : m.name, subtitle: m.name, style: 'poster', items });
+        if (items.length) out.push({ order: ai * 100 + ci, row: { id: `addon:${b}:${c.type}:${c.id}`, title: c.name ? `${c.name}` : m.name, subtitle: m.name, style: 'poster', items } });
       } catch {}
     }));
-  }
-  return out;
+  }));
+  // Keep the add-ons, and their rows, in their usual order.
+  return out.sort((x, y) => x.order - y.order).map((x) => x.row);
 }
 
 export async function search(q) {
@@ -143,7 +161,7 @@ export async function meta(type, id) {
 // Gathers every stream the add-ons offer for a movie or episode.
 export async function streams(type, id) {
   const out = [];
-  await Promise.all(getSettings().addons.map(async (url) => {
+  await Promise.all(getSettings().addons.map(async (url, ai) => {
     const b = addonBase(url);
     let m;
     try { m = await manifest(b); } catch { return; }

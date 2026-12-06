@@ -87,9 +87,12 @@ export function notHidden(list) {
 }
 
 // Your Jellyfin libraries, and whether each one shows in the app.
+let viewsCache = { at: 0, value: null };
 export async function libraries() {
   const u = await userId();
-  const r = await jf(`/Users/${u}/Views`);
+  // Every row asks which libraries exist, so remember the answer for a couple of minutes.
+  if (!viewsCache.value || Date.now() - viewsCache.at > 120e3) viewsCache = { at: Date.now(), value: await jf(`/Users/${u}/Views`) };
+  const r = viewsCache.value;
   const hidden = new Set(getState().hiddenLibraries);
   // Music and live TV come from PirateTV itself, so those Jellyfin libraries are left out.
   return (r.Items || [])
@@ -129,14 +132,42 @@ export async function homeRows() {
 // Rows like Netflix: Continue Watching, My List, New, Top 10, Because You Watched…, genre rows, Watch It Again.
 
 const TYPES = { home: 'Movie,Series', movies: 'Movie', shows: 'Series' };
-const cache = new Map(); // key -> { at, value }
-export function clearBrowseCache() { cache.clear(); }
+// Pages are built ahead of time and kept ready. When a copy gets old, you still get it
+// instantly and a fresh one is built in the background for next time. When something you
+// did changes a page (finished watching, hid a title, added to My List), the next request
+// waits for the rebuilt copy so it's never out of date.
+const cache = new Map(); // key -> { at, value, fn, ms, dirty, pending }
+function rebuild(key, entry) {
+  if (!entry.pending) {
+    entry.pending = entry.fn().then((value) => {
+      Object.assign(entry, { value, at: Date.now(), dirty: false, has: true });
+      return value;
+    }).finally(() => { entry.pending = null; });
+    entry.pending.catch((e) => console.warn(`Couldn't rebuild ${key}:`, e.message));
+  }
+  return entry.pending;
+}
 async function cached(key, ms, fn) {
-  const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < ms) return hit.value;
-  const value = await fn();
-  cache.set(key, { at: Date.now(), value });
-  return value;
+  let entry = cache.get(key);
+  if (!entry) { entry = { at: 0, fn, ms, dirty: false, has: false, pending: null }; cache.set(key, entry); }
+  entry.fn = fn; entry.ms = ms;
+  if (!entry.has || entry.dirty) return rebuild(key, entry);
+  if (Date.now() - entry.at > ms) rebuild(key, entry).catch(() => {});
+  return entry.value;
+}
+export function clearBrowseCache() {
+  for (const [key, entry] of cache) {
+    entry.dirty = true;
+    // Start rebuilding the main pages right away, so they're ready when you get back to them.
+    if (key.startsWith('browse:') || key.startsWith('banner:')) rebuild(key, entry).catch(() => {});
+  }
+}
+// Builds Home, Shows and Movies when the server starts and keeps them ready.
+export function keepPagesWarm() {
+  if (!configured()) return;
+  const warm = () => { for (const k of ['home', 'shows', 'movies']) browse(k).catch(() => {}); };
+  setTimeout(warm, 3000);
+  setInterval(warm, 4 * 60e3).unref();
 }
 const shuffle = (a) => a.map((x) => [Math.random(), x]).sort((p, q) => p[0] - q[0]).map((p) => p[1]);
 const safe = (p) => p.catch((e) => { console.warn('Jellyfin:', e.message); return []; });
@@ -200,7 +231,11 @@ export async function myList(kind = 'home', limit = 80) {
 
 // The big banner. source: mix | movies | shows | mylist | new | genre
 export async function banner(prefs = {}, kind = 'home') {
+  if (!configured()) return [];
   const src = prefs.bannerSource || 'mix';
+  return cached(`banner:${kind}:${src}:${prefs.bannerGenre || ''}`, 5 * 60e3, () => buildBanner(src, prefs, kind));
+}
+async function buildBanner(src, prefs, kind) {
   let type = TYPES[kind] || TYPES.home;
   if (kind === 'home' && src === 'movies') type = 'Movie';
   if (kind === 'home' && src === 'shows') type = 'Series';
@@ -216,32 +251,34 @@ export async function banner(prefs = {}, kind = 'home') {
 
 export async function browse(kind = 'home') {
   if (!configured()) return { rows: [] };
-  return cached(`browse:${kind}`, 45e3, async () => {
+  return cached(`browse:${kind}`, 3 * 60e3, async () => {
     const u = await userId();
     const type = TYPES[kind] || TYPES.home;
     const q = `Fields=${FIELDS}&EnableImageTypes=Primary,Backdrop,Thumb,Logo`;
     const word = kind === 'movies' ? 'Movies' : kind === 'shows' ? 'TV Shows' : '';
-    const genres = shuffle(await safe(allGenres(kind)));
-    const lastPlayed = await safe(inLibs(`IncludeItemTypes=${kind === 'shows' ? 'Episode' : kind === 'movies' ? 'Movie' : 'Movie,Episode'}&Filters=IsPlayed&SortBy=DatePlayed&SortOrder=Descending`, 3));
+    const [genreList, lastPlayed] = await Promise.all([safe(allGenres(kind)), safe(inLibs(`IncludeItemTypes=${kind === 'shows' ? 'Episode' : kind === 'movies' ? 'Movie' : 'Movie,Episode'}&Filters=IsPlayed&SortBy=DatePlayed&SortOrder=Descending`, 3))]);
+    const genres = shuffle(genreList);
     const anchor = lastPlayed[0];
     const anchorId = anchor ? (anchor.type === 'episode' ? anchor.seriesId : anchor.id) : null;
     const anchorTitle = anchor ? (anchor.type === 'episode' ? anchor.seriesTitle : anchor.title) : null;
 
-    const [resume, nextUp, mine, fresh, top, because, again, acclaimed, ...genreRows] = await Promise.all([
+    const [resume, nextUp, mine, fresh, top, topShows, because, again, acclaimed, ...genreRows] = await Promise.all([
       kind === 'shows' ? [] : safe(jf(`/Users/${u}/Items/Resume?Limit=20&MediaTypes=Video&${q}`).then((r) => notHidden(r.Items.map(normalize)).filter((i) => kind !== 'movies' || i.type === 'movie'))),
       kind === 'movies' ? [] : safe(jf(`/Shows/NextUp?UserId=${u}&Limit=20&${q}`).then((r) => notHidden(r.Items.map(normalize)))),
       safe(myList(kind, 30)),
       safe(inLibs(`IncludeItemTypes=${type}&SortBy=DateCreated&SortOrder=Descending`, 24)),
       safe(inLibs(`IncludeItemTypes=${kind === 'home' ? 'Movie' : type}&SortBy=CommunityRating,PlayCount&SortOrder=Descending&MinCommunityRating=6`, 10)),
+      kind === 'home' ? safe(inLibs('IncludeItemTypes=Series&SortBy=CommunityRating,PlayCount&SortOrder=Descending&MinCommunityRating=6', 10)) : [],
       anchorId ? safe(jf(`/Items/${anchorId}/Similar?UserId=${u}&Limit=20&${q}`).then((r) => notHidden(r.Items.map(normalize)).filter((i) => kind === 'home' || i.type === (kind === 'movies' ? 'movie' : 'series')))) : [],
       safe(inLibs(`IncludeItemTypes=${type}&Filters=IsPlayed&SortBy=DatePlayed&SortOrder=Descending`, 20)),
       safe(inLibs(`IncludeItemTypes=${type}&SortBy=CriticRating&SortOrder=Descending&MinCriticRating=80`, 20)),
       ...genres.slice(0, 8).map((g) => safe(inLibs(`IncludeItemTypes=${type}&Genres=${encodeURIComponent(g)}&SortBy=Random`, 20)).then((list) => ({ g, list }))),
     ]);
-    const topShows = kind === 'home' ? await safe(inLibs('IncludeItemTypes=Series&SortBy=CommunityRating,PlayCount&SortOrder=Descending&MinCommunityRating=6', 10)) : [];
     // Suggestions show the show, not each episode (and never the same title twice).
-    const [freshS, becauseS, againS, acclaimedS, topS] = await Promise.all([fresh, because, again, acclaimed, top].map((l) => safe(showsNotEpisodes(l))));
-    const genreRowsS = await Promise.all(genreRows.map(async (x) => x && ({ g: x.g, list: await safe(showsNotEpisodes(x.list)) })));
+    const [[freshS, becauseS, againS, acclaimedS, topS], genreRowsS] = await Promise.all([
+      Promise.all([fresh, because, again, acclaimed, top].map((l) => safe(showsNotEpisodes(l)))),
+      Promise.all(genreRows.map(async (x) => x && ({ g: x.g, list: await safe(showsNotEpisodes(x.list)) }))),
+    ]);
     const resumeIds = new Set(resume.map((i) => i.id));
     const gRow = (x) => x && x.list.length >= 5 ? { id: 'genre:' + x.g, title: word ? `${x.g} ${word}` : x.g, genre: x.g, style: 'wide', items: x.list } : null;
     const rows = [

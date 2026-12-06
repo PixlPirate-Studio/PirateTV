@@ -399,8 +399,10 @@ app.get('/api/home', wrap(async (req, res) => {
   const hiddenIds = new Set(getState().hiddenItems.map((h) => h.id));
   const [browse, addonRowsRaw, queue] = await Promise.all([
     jelly.browse('home').catch((e) => { console.warn('Home (Jellyfin):', e.message); return { rows: [] }; }),
-    addons.rows().catch(() => []),
-    downloads.queue().catch(() => []),
+    // Add-on rows are kept ready; the very first time, Home waits at most 4 seconds for them.
+    Promise.race([addons.rows(), new Promise((r) => setTimeout(() => r([]), 4000))]).catch(() => []),
+    // Home doesn't wait more than a couple of seconds for Radarr, Sonarr and qBittorrent.
+    Promise.race([downloads.queue(), new Promise((r) => setTimeout(() => r([]), 2500))]).catch(() => []),
   ]);
   const addonRows = addonRowsRaw.map((r) => ({ ...r, items: r.items.filter((i) => !hiddenIds.has(i.id)) })).filter((r) => r.items.length);
   const billboard = await bannerFor('home', addonRows);
@@ -457,4 +459,6 @@ app.listen(PORT, () => {
   iptv.startAutoRefresh();
   dvr.start();
   music.startAutoScan();
+  jelly.keepPagesWarm();
+  setTimeout(() => addons.rows().catch(() => {}), 3000);
 });
