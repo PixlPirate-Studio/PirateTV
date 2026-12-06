@@ -61,20 +61,20 @@ struct DetailView: View {
                 if let logo = main.logo {
                     RemoteImage(path: logo, width: 900, contentMode: .fit, transparentWhileMissing: true).frame(maxWidth: 700, maxHeight: 220, alignment: .leading)
                 } else {
-                    Text(main.displayTitle).font(.system(size: 72, weight: .heavy)).lineLimit(2).minimumScaleFactor(0.6)
+                    Text(main.displayTitle).font(.system(size: 60, weight: .bold)).lineLimit(2).minimumScaleFactor(0.6)
                 }
                 HStack(spacing: 16) {
                     if let s = main.score { Text(String(format: "★ %.1f", s)).foregroundStyle(.green) }
                     if !main.metaLine.isEmpty { Text(main.metaLine) }
-                    if let r = main.rating { Text(r).font(.caption).padding(.horizontal, 8).padding(.vertical, 2).overlay(RoundedRectangle(cornerRadius: 4).stroke(.white.opacity(0.6))) }
+                    if let r = main.rating { Text(r).font(Theme.small).padding(.horizontal, 8).padding(.vertical, 1).overlay(RoundedRectangle(cornerRadius: 4).stroke(Theme.dim)) }
                 }
-                .font(.callout).foregroundStyle(.white.opacity(0.85))
-                if let t = main.tagline { Text(t).font(.headline).italic().foregroundStyle(.white.opacity(0.85)) }
+                .font(Theme.meta).foregroundStyle(Theme.soft)
+                if let t = main.tagline { Text(t).font(Theme.body).italic().foregroundStyle(Theme.soft) }
                 if let o = main.overview, !o.isEmpty {
-                    Text(o).font(.body).foregroundStyle(.white.opacity(0.85)).lineLimit(4).frame(maxWidth: 1000, alignment: .leading)
+                    Text(o).font(Theme.body).foregroundStyle(Theme.text).lineLimit(4).lineSpacing(3).frame(maxWidth: 950, alignment: .leading)
                 }
                 if let d = detail?.directors, !d.isEmpty {
-                    Text("Director: " + d.joined(separator: ", ")).font(.caption).foregroundStyle(Theme.dim)
+                    Text("Director: " + d.joined(separator: ", ")).font(Theme.small).foregroundStyle(Theme.dim)
                 }
                 buttons.padding(.top, 8)
                 if let error { Text(error).foregroundStyle(Theme.live) }
@@ -228,7 +228,7 @@ struct DetailView: View {
 
     private func castRow(_ cast: [Person]) -> some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Cast").font(.title3.bold()).padding(.leading, 80)
+            Text("Cast").font(Theme.rowTitle).padding(.leading, 80)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 36) {
                     ForEach(cast, id: \.self) { p in

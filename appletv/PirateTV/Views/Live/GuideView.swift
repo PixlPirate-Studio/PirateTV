@@ -114,7 +114,7 @@ struct GuideView: View {
             VStack(alignment: .leading, spacing: 14) {
                 if let s = selected {
                     Text("\(s.channel.num) · \(s.channel.name)\(s.channel.favorite ? "  ★" : "")").font(.callout).foregroundStyle(Theme.dim)
-                    Text(s.programme?.title ?? "No guide information").font(.system(size: 52, weight: .bold)).lineLimit(2)
+                    Text(s.programme?.title ?? "No guide information").font(.system(size: 44, weight: .bold)).lineLimit(2)
                     if let p = s.programme {
                         HStack(spacing: 16) {
                             Text("\(p.startDate.formatted(date: .omitted, time: .shortened)) – \(p.stopDate.formatted(date: .omitted, time: .shortened))")
@@ -122,7 +122,7 @@ struct GuideView: View {
                             if let c = p.category, !c.isEmpty { Text(c) }
                         }
                         .font(.callout).foregroundStyle(.white.opacity(0.85))
-                        if let st = p.subtitle { Text(st).font(.headline) }
+                        if let st = p.subtitle { Text(st).font(Theme.body.weight(.semibold)) }
                         Text(p.desc ?? "").font(.body).foregroundStyle(.white.opacity(0.8)).lineLimit(4)
                     }
                     Text(s.programme?.isOnNow == false ? "Press to record · Hold for more" : "Press to watch · Hold for more").font(.caption).foregroundStyle(Theme.dim)

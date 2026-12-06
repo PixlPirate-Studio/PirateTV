@@ -77,7 +77,7 @@ struct DVRView: View {
 
     private func row(_ title: String, _ items: [MediaItem], _ onSelect: @escaping (MediaItem) -> Void) -> some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text(title).font(.title3.weight(.bold)).padding(.leading, 80)
+            Text(title).font(Theme.rowTitle).padding(.leading, 80)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 40) {
                     ForEach(items) { it in

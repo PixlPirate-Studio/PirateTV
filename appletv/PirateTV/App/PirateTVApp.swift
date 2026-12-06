@@ -59,10 +59,21 @@ struct PlayRequest: Identifiable {
     let queue: [MediaItem]
 }
 
+/// Colors and text sizes, tuned to look like Netflix on Apple TV: a charcoal background
+/// (not pure black), off-white text, and smaller, lighter type than tvOS's defaults.
 enum Theme {
-    static let bg = Color(red: 0.03, green: 0.035, blue: 0.05)
-    static let card = Color(red: 0.08, green: 0.09, blue: 0.12)
+    static let bg = Color(white: 0.078)                 // Netflix's #141414
+    static let card = Color(white: 0.14)
     static let accent = Color(red: 0.65, green: 0.55, blue: 0.98)
     static let live = Color(red: 0.9, green: 0.28, blue: 0.3)
-    static let dim = Color.white.opacity(0.62)
+    static let text = Color(white: 0.9)                 // off-white, easier on the eyes than pure white
+    static let soft = Color(white: 0.74)                // info lines and descriptions
+    static let dim = Color(white: 0.55)                 // the quietest text
+    static let score = Color(red: 0.27, green: 0.8, blue: 0.45)
+
+    static let pageTitle = Font.system(size: 40, weight: .bold)
+    static let rowTitle = Font.system(size: 29, weight: .semibold)
+    static let body = Font.system(size: 25)
+    static let meta = Font.system(size: 23, weight: .medium)
+    static let small = Font.system(size: 20, weight: .medium)
 }

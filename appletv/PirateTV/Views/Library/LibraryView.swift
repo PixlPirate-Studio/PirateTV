@@ -22,7 +22,7 @@ struct LibraryView: View {
     var body: some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 26) {
-                Text(title).font(.system(size: 46, weight: .bold))
+                Text(title).font(Theme.pageTitle)
                 controls
                 if let error {
                     MessageView(icon: "exclamationmark.triangle", title: "Can't load \(title)", message: error) { Task { await reload() } }

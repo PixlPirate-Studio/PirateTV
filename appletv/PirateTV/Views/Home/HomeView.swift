@@ -11,6 +11,13 @@ struct BrowseView: View {
     @State private var error: String?
     @State private var genres: [String] = []
 
+    init(kind: String) {
+        self.kind = kind
+        // Show the last copy of this page right away (even from the last time the app was open),
+        // then quietly refresh it in the background.
+        _page = State(initialValue: PageCache.get(kind))
+    }
+
     private var pageTitle: String? { kind == "movies" ? "Movies" : kind == "shows" ? "TV Shows" : nil }
 
     var body: some View {
@@ -42,8 +49,16 @@ struct BrowseView: View {
     }
 
     func load() async {
+        let changed = PageCache.version(kind).map { $0 != app.homeVersion } ?? false
+        // Coming back to a tab within a couple of minutes just shows what was there.
+        if page != nil, !changed, PageCache.isFresh(kind) { return }
         do {
-            page = kind == "home" ? try await API.shared.home() : try await API.shared.get("/api/browse/\(kind)")
+            var fresh: HomeResponse
+            if kind == "home" { fresh = try await API.shared.home() } else { fresh = try await API.shared.get("/api/browse/\(kind)") }
+            // Keep the banner you're looking at unless something actually changed (like its settings).
+            if let page, !changed, !page.billboard.isEmpty { fresh.billboard = page.billboard }
+            page = fresh
+            PageCache.put(kind, fresh, version: app.homeVersion)
             error = nil
         } catch {
             if page == nil { self.error = error.localizedDescription }
@@ -53,7 +68,7 @@ struct BrowseView: View {
     /// "Movies  Genres ▾" — the header Netflix shows on its Movies and Shows pages.
     private var genreHeader: some View {
         HStack(spacing: 30) {
-            if let pageTitle { Text(pageTitle).font(.system(size: 46, weight: .bold)) }
+            if let pageTitle { Text(pageTitle).font(Theme.pageTitle) }
             genreMenu
         }
     }
@@ -113,7 +128,7 @@ struct BillboardView: View {
             // "Movies  Genres ▾" on the Movies and Shows pages.
             if let pageTitle {
                 HStack(spacing: 30) {
-                    Text(pageTitle).font(.system(size: 46, weight: .bold))
+                    Text(pageTitle).font(Theme.pageTitle)
                     if let genreMenu { genreMenu }
                 }
                 .padding(.leading, 90)
@@ -124,22 +139,22 @@ struct BillboardView: View {
             VStack(alignment: .leading, spacing: 18) {
                 Spacer()
                 if slide.source == "addon" {
-                    Text("FROM YOUR ADD-ONS").font(.caption.weight(.heavy)).tracking(3).foregroundStyle(.yellow)
+                    Text("FROM YOUR ADD-ONS").font(.system(size: 19, weight: .bold)).tracking(5).foregroundStyle(Theme.soft)
                 } else {
-                    Text(slide.type == "series" ? "S E R I E S" : "F I L M").font(.caption.weight(.heavy)).foregroundStyle(Theme.accent)
+                    Text(slide.type == "series" ? "SERIES" : "FILM").font(.system(size: 19, weight: .bold)).tracking(6).foregroundStyle(Theme.soft)
                 }
                 if let logo = slide.logo {
                     RemoteImage(path: logo, width: 900, contentMode: .fit, transparentWhileMissing: true)
                         .frame(maxWidth: 640, maxHeight: 200, alignment: .leading)
                 } else {
                     Text(slide.displayTitle)
-                        .font(.system(size: 76, weight: .heavy))
+                        .font(.system(size: 62, weight: .bold))
                         .lineLimit(2)
                         .minimumScaleFactor(0.6)
                 }
-                InfoLine(item: slide).font(.callout)
+                InfoLine(item: slide).font(Theme.meta)
                 if let o = slide.overview, !o.isEmpty {
-                    Text(o).font(.body).foregroundStyle(.white.opacity(0.88)).lineLimit(3).frame(maxWidth: 880, alignment: .leading)
+                    Text(o).font(Theme.body).foregroundStyle(Theme.text).lineLimit(3).lineSpacing(3).frame(maxWidth: 820, alignment: .leading)
                 }
                 HStack(spacing: 22) {
                     Button { primary() } label: {
@@ -228,10 +243,10 @@ struct BannerButtonStyle: ButtonStyle {
         @Environment(\.isFocused) private var focused
         var body: some View {
             configuration.label
-                .font(.system(size: 28, weight: .bold))
-                .padding(.horizontal, 30).padding(.vertical, 16)
-                .foregroundStyle(primary || focused ? Color.black : Color.white)
-                .background(RoundedRectangle(cornerRadius: 10).fill(primary || focused ? Color.white : Color.white.opacity(0.25)))
+                .font(.system(size: 24, weight: .semibold))
+                .padding(.horizontal, 28).padding(.vertical, 14)
+                .foregroundStyle(primary || focused ? Color.black : Theme.text)
+                .background(RoundedRectangle(cornerRadius: 8).fill(primary || focused ? Color.white : Color(white: 0.43).opacity(0.7)))
                 .scaleEffect(focused ? 1.08 : 1)
                 .shadow(color: .black.opacity(focused ? 0.5 : 0), radius: 16, y: 8)
                 .animation(.easeOut(duration: 0.15), value: focused)
@@ -244,14 +259,14 @@ struct InfoLine: View {
     let item: MediaItem
     var body: some View {
         HStack(spacing: 14) {
-            if let s = item.score { Text("★ \(String(format: "%.1f", s))").foregroundStyle(.green).fontWeight(.semibold) }
+            if let s = item.score { Text("★ \(String(format: "%.1f", s))").foregroundStyle(Theme.score).fontWeight(.semibold) }
             if let y = item.year { Text(String(y)) }
             if item.type == "series", let n = item.childCount, n > 0 { Text(n == 1 ? "1 Season" : "\(n) Seasons") }
             else if let r = item.runtimeMin, r > 0 { Text(r >= 60 ? "\(r / 60)h \(r % 60)m" : "\(r)m") }
-            if let r = item.rating { Text(r).font(.caption).padding(.horizontal, 8).padding(.vertical, 2).overlay(RoundedRectangle(cornerRadius: 4).stroke(.white.opacity(0.6))) }
+            if let r = item.rating { Text(r).font(Theme.small).padding(.horizontal, 8).padding(.vertical, 1).overlay(RoundedRectangle(cornerRadius: 4).stroke(Theme.dim)) }
             if let g = item.genres?.prefix(3), !g.isEmpty { Text(g.joined(separator: " · ")) }
         }
-        .foregroundStyle(.white.opacity(0.85))
+        .foregroundStyle(Theme.soft)
         .lineLimit(1)
     }
 }
@@ -265,7 +280,7 @@ struct MyListView: View {
     var body: some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 30) {
-                Text("My List").font(.system(size: 46, weight: .bold))
+                Text("My List").font(Theme.pageTitle)
                 if let items {
                     if items.isEmpty {
                         MessageView(icon: "plus", title: "Your list is empty", message: "Press + on any movie or show, or hold the clickpad on it and choose Add to My List.")
@@ -302,4 +317,42 @@ struct MessageView: View {
         }
         .frame(maxWidth: .infinity, minHeight: 700)
     }
+}
+
+/// Remembers each browse page so switching tabs is instant, and saves it to disk so the
+/// app opens straight onto your last Home page while the new one loads.
+@MainActor
+enum PageCache {
+    private static var pages: [String: HomeResponse] = [:]
+    private static var loadedAt: [String: Date] = [:]
+    private static var versions: [String: Int] = [:]
+    private static let freshFor: TimeInterval = 120
+
+    private static func file(_ kind: String) -> URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("page-\(kind).json")
+    }
+
+    static func get(_ kind: String) -> HomeResponse? {
+        if let p = pages[kind] { return p }
+        guard let data = try? Data(contentsOf: file(kind)), let p = try? JSONDecoder().decode(HomeResponse.self, from: data) else { return nil }
+        pages[kind] = p
+        return p
+    }
+
+    static func put(_ kind: String, _ page: HomeResponse, version: Int) {
+        pages[kind] = page
+        loadedAt[kind] = Date()
+        versions[kind] = version
+        let url = file(kind)
+        Task.detached(priority: .background) {
+            if let data = try? JSONEncoder().encode(page) { try? data.write(to: url, options: .atomic) }
+        }
+    }
+
+    static func isFresh(_ kind: String) -> Bool {
+        guard let at = loadedAt[kind] else { return false }
+        return Date().timeIntervalSince(at) < freshFor
+    }
+
+    static func version(_ kind: String) -> Int? { versions[kind] }
 }

@@ -118,7 +118,7 @@ struct MediaCard: View {
         } else if let logo = item.logo {
             RemoteImage(path: logo, width: 500, contentMode: .fit, transparentWhileMissing: true).frame(maxWidth: 260, maxHeight: 80, alignment: .bottomLeading)
         } else {
-            Text(item.displayTitle).font(.system(size: 26, weight: .heavy)).lineLimit(2).shadow(radius: 6)
+            Text(item.displayTitle).font(.system(size: 24, weight: .bold)).lineLimit(2).shadow(color: .black.opacity(0.7), radius: 6)
         }
     }
 
@@ -180,8 +180,8 @@ struct ItemRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline, spacing: 14) {
-                Text(title).font(.system(size: 34, weight: .bold))
-                if let subtitle { Text(subtitle).font(.callout).foregroundStyle(Theme.dim) }
+                Text(title).font(Theme.rowTitle).foregroundStyle(Theme.text)
+                if let subtitle { Text(subtitle).font(Theme.small).foregroundStyle(Theme.dim) }
             }
             .padding(.leading, 90)
             ScrollView(.horizontal, showsIndicators: false) {
@@ -199,9 +199,9 @@ struct ItemRow: View {
             .scrollClipDisabled()
             if let f = focused, showsInfo(f) {
                 VStack(alignment: .leading, spacing: 8) {
-                    InfoLine(item: f).font(.callout)
+                    InfoLine(item: f).font(Theme.meta)
                     if let o = f.overview, !o.isEmpty {
-                        Text(o).font(.callout).foregroundStyle(.white.opacity(0.8)).lineLimit(2).frame(maxWidth: 1100, alignment: .leading)
+                        Text(o).font(Theme.body).foregroundStyle(Theme.soft).lineLimit(2).frame(maxWidth: 1000, alignment: .leading)
                     }
                 }
                 .padding(.leading, 90)

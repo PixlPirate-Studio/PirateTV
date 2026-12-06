@@ -27,6 +27,7 @@ struct RootView: View {
                 .animation(.easeInOut(duration: 0.2), value: app.detailDepth)
             }
         }
+        .foregroundStyle(Theme.text)
         .background(Theme.bg.ignoresSafeArea())
         .fullScreenCover(item: $app.playing) { req in
             PlayerScreen(request: req)
@@ -76,7 +77,7 @@ struct TopBar: View {
         HStack(spacing: 0) {
             Spacer()
             HStack(spacing: 10) {
-                Button { tab = "search" } label: { Image(systemName: "magnifyingglass").font(.system(size: 30, weight: .semibold)) }
+                Button { tab = "search" } label: { Image(systemName: "magnifyingglass").font(.system(size: 26, weight: .medium)) }
                     .buttonStyle(TopTabStyle(selected: tab == "search"))
                     .focused(focus, equals: "search")
                     .accessibilityLabel("Search")
@@ -87,7 +88,7 @@ struct TopBar: View {
                 }
             }
             Spacer()
-            Button { tab = "settings" } label: { Image(systemName: "gearshape.fill").font(.system(size: 30, weight: .semibold)) }
+            Button { tab = "settings" } label: { Image(systemName: "gearshape.fill").font(.system(size: 26, weight: .medium)) }
                 .buttonStyle(TopTabStyle(selected: tab == "settings"))
                 .focused(focus, equals: "settings")
                 .accessibilityLabel("Settings")
@@ -116,8 +117,8 @@ struct TopTabStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .font(.system(size: 29, weight: .semibold))
-                .foregroundStyle(focused ? Color.black : (selected ? Color.white : Color.white.opacity(0.65)))
+                .font(.system(size: 25, weight: selected ? .semibold : .medium))
+                .foregroundStyle(focused ? Color.black : (selected ? Theme.text : Theme.dim))
                 .padding(.horizontal, 26)
                 .padding(.vertical, 12)
                 .background(Capsule().fill(focused ? Color.white : (selected ? Color.white.opacity(0.16) : Color.clear)))

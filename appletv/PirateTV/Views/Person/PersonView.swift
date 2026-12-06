@@ -19,7 +19,7 @@ struct PersonView: View {
                         Text("Nothing with \(person.name) is in your library yet.")
                             .foregroundStyle(Theme.dim)
                     } else {
-                        Text("In Your Library").font(.title3.bold())
+                        Text("In Your Library").font(Theme.rowTitle)
                         LazyVGrid(columns: Array(repeating: GridItem(.fixed(CardStyle.poster.size.width), spacing: 44), count: 6),
                                   alignment: .leading, spacing: 50) {
                             ForEach(person.items) { item in
@@ -53,7 +53,7 @@ struct PersonView: View {
                 if let bio = person?.overview, !bio.isEmpty {
                     // The bio can be long, so show a few lines and open the rest on click.
                     Button { showBio = true } label: {
-                        Text(bio).font(.callout).lineLimit(5).multilineTextAlignment(.leading)
+                        Text(bio).font(Theme.body).foregroundStyle(Theme.soft).lineSpacing(3).lineLimit(5).multilineTextAlignment(.leading)
                             .frame(maxWidth: 1100, alignment: .leading)
                     }
                     .buttonStyle(.plain)
