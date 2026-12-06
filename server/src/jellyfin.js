@@ -173,6 +173,19 @@ async function showsNotEpisodes(list) {
   return notHidden(out);
 }
 
+// An actor's page: photo, bio, and everything they're in that's in your library.
+export async function person(id) {
+  const u = await userId();
+  const p = await jf(`/Users/${u}/Items/${id}?Fields=Overview,ProductionLocations`);
+  const credits = await showsNotEpisodes(await items(`PersonIds=${id}&IncludeItemTypes=Movie,Series,Episode&Recursive=true&SortBy=PremiereDate,ProductionYear&SortOrder=Descending&Limit=200`));
+  return {
+    id, name: p.Name, overview: p.Overview || '',
+    photo: p.ImageTags?.Primary ? `/api/jf/image/${id}/Primary` : null,
+    born: p.PremiereDate || null, birthplace: (p.ProductionLocations || [])[0] || null,
+    items: credits,
+  };
+}
+
 export async function allGenres(kind = 'home') {
   return cached(`genres:${kind}`, 10 * 60e3, async () => {
     const u = await userId();
@@ -280,7 +293,7 @@ export async function detail(id) {
   const item = normalize(raw);
   const out = {
     item, seasons: [], tracks: [], similar: [],
-    cast: (raw.People || []).filter((p) => p.Type === 'Actor').slice(0, 20).map((p) => ({ name: p.Name, role: p.Role || '', photo: p.PrimaryImageTag ? `/api/jf/image/${p.Id}/Primary` : null })),
+    cast: (raw.People || []).filter((p) => p.Type === 'Actor').slice(0, 20).map((p) => ({ id: p.Id, name: p.Name, role: p.Role || '', photo: p.PrimaryImageTag ? `/api/jf/image/${p.Id}/Primary` : null })),
     directors: (raw.People || []).filter((p) => p.Type === 'Director').map((p) => p.Name),
     studios: (raw.Studios || []).map((s2) => s2.Name),
   };
