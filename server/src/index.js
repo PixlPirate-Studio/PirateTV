@@ -1,0 +1,377 @@
+// PirateTV server — the "kitchen" the Apple TV app talks to.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import express from 'express';
+import { PORT, getSettings, saveSettings, getState, saveState } from './store.js';
+import * as iptv from './iptv.js';
+import * as tuner from './tuner.js';
+import * as dvr from './dvr.js';
+import * as jelly from './jellyfin.js';
+import * as addons from './addons.js';
+import * as torrent from './torrent.js';
+import * as sessions from './sessions.js';
+import * as downloads from './downloads.js';
+import * as trailers from './trailers.js';
+
+const app = express();
+app.disable('x-powered-by');
+app.use(express.json({ limit: '1mb' }));
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+// ---- access key --------------------------------------------------------
+// If you set an access key, every request needs it (header X-PirateTV-Key or ?key=).
+function keyOf(req) { return req.get('x-piratetv-key') || req.query.key || ''; }
+app.use('/api', (req, res, next) => {
+  const k = getSettings().accessKey;
+  if (!k || keyOf(req) === k) return next();
+  res.status(401).json({ error: 'Wrong or missing access key' });
+});
+
+const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((e) => {
+  const code = e instanceof tuner.TunerBusyError ? 409 : 500;
+  if (!res.headersSent) res.status(code).json({ error: e.message });
+});
+
+// Adds the access key to every address inside an HLS playlist, so the Apple TV player can fetch the pieces.
+function rewritePlaylist(text, key) {
+  if (!key) return text;
+  const add = (u) => (u.includes('key=') ? u : u + (u.includes('?') ? '&' : '?') + 'key=' + encodeURIComponent(key));
+  return text.split('\n').map((line) => {
+    const l = line.trim();
+    if (!l) return line;
+    if (l.startsWith('#')) return line.replace(/URI="([^"]+)"/g, (_, u) => `URI="${add(u)}"`);
+    return add(l);
+  }).join('\n');
+}
+
+function sendPlaylist(res, file, key) {
+  res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.send(rewritePlaylist(fs.readFileSync(file, 'utf8'), key));
+}
+
+function sendPiece(res, dir, name) {
+  if (!/^[\w.-]+$/.test(name)) return res.status(400).end();
+  const file = path.join(dir, name);
+  if (!fs.existsSync(file)) return res.status(404).end();
+  res.setHeader('Content-Type', name.endsWith('.ts') ? 'video/mp2t' : name.endsWith('.m3u8') ? 'application/vnd.apple.mpegurl' : 'video/mp4');
+  res.sendFile(file);
+}
+
+const selfUrl = (p, req) => `http://127.0.0.1:${PORT}${p}${getSettings().accessKey ? `${p.includes('?') ? '&' : '?'}key=${encodeURIComponent(keyOf(req))}` : ''}`;
+
+// ---- status & settings -------------------------------------------------
+
+app.get('/api/status', wrap(async (req, res) => {
+  const s = getSettings();
+  res.json({
+    version: '0.1.0',
+    liveTv: iptv.status(),
+    tuners: tuner.list(),
+    torrents: torrent.status(),
+    connected: {
+      liveTv: !!(s.iptv.m3uUrl || s.iptv.xtream.server),
+      jellyfin: jelly.configured(),
+      radarr: !!s.radarr.url, sonarr: !!s.sonarr.url, qbittorrent: !!s.qbittorrent.url,
+      addons: s.addons.length,
+    },
+  });
+}));
+
+app.get('/api/settings', (req, res) => res.json(getSettings()));
+app.put('/api/settings', wrap(async (req, res) => {
+  const before = JSON.stringify(getSettings().iptv);
+  const s = saveSettings(req.body || {});
+  if (JSON.stringify(s.iptv) !== before) iptv.refresh();
+  res.json(s);
+}));
+
+// ---- live TV -------------------------------------------------------------
+
+app.post('/api/iptv/refresh', wrap(async (req, res) => { await iptv.refresh(); res.json(iptv.status()); }));
+
+app.get('/api/channels', (req, res) => res.json(iptv.listChannels({ includeHidden: req.query.all === '1' })));
+
+app.get('/api/guide', (req, res) => {
+  const hours = Math.min(48, Number(req.query.hours) || 6);
+  const start = Number(req.query.start) || Math.floor(Date.now() / 1800000) * 1800000;
+  const end = start + hours * 3600e3;
+  const list = iptv.listChannels({ includeHidden: req.query.all === '1' }).map((c) => ({ ...c, programmes: iptv.programmesFor(c.id, start, end) }));
+  res.json({ start, end, channels: list });
+});
+
+function toggle(listName) {
+  return (req, res) => {
+    const st = getState();
+    const set = new Set(st[listName]);
+    const on = req.body?.on ?? !set.has(req.params.id);
+    on ? set.add(req.params.id) : set.delete(req.params.id);
+    st[listName] = [...set];
+    saveState();
+    res.json({ id: req.params.id, [listName === 'favorites' ? 'favorite' : 'hidden']: on });
+  };
+}
+app.post('/api/channels/:id/favorite', toggle('favorites'));
+app.post('/api/channels/:id/hidden', toggle('hidden'));
+
+app.get('/api/live/:id/index.m3u8', wrap(async (req, res) => {
+  const t = tuner.acquire(req.params.id, 'view');
+  const file = await tuner.waitForPlaylist(t);
+  sendPlaylist(res, file, keyOf(req));
+}));
+app.get('/api/live/:id/:piece', (req, res) => {
+  tuner.touch(req.params.id);
+  const dir = tuner.tunerDir(req.params.id);
+  if (!dir) return res.status(404).end();
+  sendPiece(res, dir, req.params.piece);
+});
+
+// ---- DVR ---------------------------------------------------------------
+
+app.get('/api/dvr', (req, res) => {
+  const o = dvr.overview();
+  const name = (id) => iptv.getChannel(id)?.name || '';
+  res.json({
+    schedules: o.schedules.map((s) => ({ ...s, channelName: name(s.channelId) })).sort((a, b) => a.start - b.start),
+    rules: o.rules.map((r) => ({ ...r, channelName: r.channelId ? name(r.channelId) : 'Any channel' })),
+    recordings: o.recordings,
+  });
+});
+app.post('/api/dvr/record', wrap(async (req, res) => {
+  const { channelId, start } = req.body || {};
+  if (start && Number(start) > Date.now()) {
+    const p = iptv.programmesFor(channelId, Number(start) - 1, Number(start) + 1).find((x) => x.start === Number(start));
+    if (!p) throw new Error('That show is not in the guide');
+    return res.json(dvr.addSchedule({ channelId, title: p.title, start: p.start, end: p.stop }));
+  }
+  res.json(dvr.recordNow(channelId, iptv.nowNext(channelId).now));
+}));
+app.post('/api/dvr/schedule', wrap(async (req, res) => res.json(dvr.addSchedule(req.body || {}))));
+app.delete('/api/dvr/schedule/:id', (req, res) => { dvr.removeSchedule(req.params.id); res.json({ ok: true }); });
+app.post('/api/dvr/rules', wrap(async (req, res) => res.json(dvr.addRule(req.body || {}))));
+app.delete('/api/dvr/rules/:id', (req, res) => { dvr.removeRule(req.params.id); res.json({ ok: true }); });
+app.delete('/api/recordings/:id', (req, res) => { dvr.deleteRecording(req.params.id); res.json({ ok: true }); });
+app.post('/api/recordings/:id/stop', (req, res) => { dvr.stopNow(req.params.id); res.json({ ok: true }); });
+app.post('/api/recordings/:id/watched', (req, res) => { dvr.markWatched(req.params.id, req.body?.watched ?? true); res.json({ ok: true }); });
+app.get('/api/recordings/:id/file', (req, res) => {
+  const rec = getState().recordings.find((r) => r.id === req.params.id);
+  if (!rec?.file || !fs.existsSync(rec.file)) return res.status(404).end();
+  res.sendFile(rec.file);
+});
+app.get('/api/recordings/:id/live/:piece', (req, res) => {
+  const dir = dvr.recordingPlaylistDir(req.params.id);
+  if (req.params.piece === 'index.m3u8') {
+    const f = path.join(dir, 'index.m3u8');
+    if (!fs.existsSync(f)) return res.status(404).end();
+    return sendPlaylist(res, f, keyOf(req));
+  }
+  sendPiece(res, dir, req.params.piece);
+});
+
+// ---- Jellyfin ------------------------------------------------------------
+
+app.get('/api/jf/image/:id/:type', wrap(async (req, res) => {
+  if (!['Primary', 'Backdrop', 'Thumb', 'Logo'].includes(req.params.type)) return res.status(400).end();
+  await jelly.passThrough(req, res, `Items/${req.params.id}/Images/${req.params.type}`);
+}));
+app.get('/api/jf/proxy/*splat', wrap(async (req, res) => {
+  const p = [].concat(req.params.splat).join('/');
+  if (/\.m3u8$/i.test(p)) {
+    // Playlists get the access key added to every address inside them.
+    const up = await jelly.upstream(req, p);
+    res.status(up.status).setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+    return res.send(rewritePlaylist(await up.text(), keyOf(req)));
+  }
+  await jelly.passThrough(req, res, p);
+}));
+app.post('/api/jf/progress', wrap(async (req, res) => { await jelly.reportProgress(req.body || {}); res.json({ ok: true }); }));
+app.post('/api/jf/played', wrap(async (req, res) => { await jelly.setPlayed(req.body.id, req.body.played ?? true); res.json({ ok: true }); }));
+app.post('/api/jf/favorite', wrap(async (req, res) => { await jelly.setFavorite(req.body.id, req.body.favorite ?? true); res.json({ ok: true }); }));
+app.get('/api/library/:kind', wrap(async (req, res) => res.json(await jelly.library(req.params.kind, {
+  start: Number(req.query.start) || 0, limit: Math.min(200, Number(req.query.limit) || 60), sort: req.query.sort || 'SortName',
+  parentId: req.query.parentId || '', genre: req.query.genre || '', unwatched: req.query.unwatched === '1',
+}))));
+
+// Libraries: show/hide them in the app, refresh them, or add a new one.
+app.get('/api/libraries', wrap(async (req, res) => res.json(await jelly.libraries())));
+app.post('/api/libraries/:id/hidden', (req, res) => {
+  const st = getState();
+  const set = new Set(st.hiddenLibraries);
+  const on = req.body?.on ?? !set.has(req.params.id);
+  on ? set.add(req.params.id) : set.delete(req.params.id);
+  st.hiddenLibraries = [...set];
+  saveState();
+  res.json({ id: req.params.id, hidden: on });
+});
+app.post('/api/libraries/refresh', wrap(async (req, res) => { await jelly.refreshLibrary(req.body?.id); res.json({ ok: true }); }));
+app.post('/api/libraries', wrap(async (req, res) => { await jelly.addLibrary(req.body || {}); res.json({ ok: true }); }));
+app.get('/api/browse', wrap(async (req, res) => res.json(await jelly.browse(req.query.path || ''))));
+
+// Hide individual movies, shows or add-on titles from everywhere in the app.
+app.get('/api/hidden', (req, res) => res.json(getState().hiddenItems));
+app.post('/api/hide', (req, res) => {
+  const { id, title = '', source = '', on = true } = req.body || {};
+  if (!id) return res.status(400).json({ error: 'id needed' });
+  const st = getState();
+  st.hiddenItems = st.hiddenItems.filter((h) => h.id !== id);
+  if (on) st.hiddenItems.push({ id, title, source, at: Date.now() });
+  saveState();
+  res.json({ id, hidden: on });
+});
+
+// Trailers
+app.post('/api/trailer', wrap(async (req, res) => {
+  const b = req.body || {};
+  if (b.source === 'jellyfin') {
+    const t = await jelly.trailerSource(b.id);
+    if (!t) return res.status(404).json({ error: 'No trailer for this one' });
+    if (t.kind === 'jellyfin') return res.json({ ...(await jelly.playInfo(t.id)), trailer: true });
+    return res.json(await trailers.playYouTube(t.url));
+  }
+  if (b.trailerYt) return res.json(await trailers.playYouTube(b.trailerYt));
+  res.status(404).json({ error: 'No trailer for this one' });
+}));
+
+// Subtitles found online (through Jellyfin's OpenSubtitles plugin)
+app.get('/api/subtitles/search/:id', wrap(async (req, res) => res.json(await jelly.searchSubtitles(req.params.id, req.query.lang || getSettings().playback.subtitleLanguage || 'eng'))));
+app.post('/api/subtitles/download', wrap(async (req, res) => { await jelly.downloadSubtitle(req.body.id, req.body.subtitleId); res.json({ ok: true }); }));
+app.get('/api/genres/:kind', wrap(async (req, res) => res.json(await jelly.genres(req.params.kind))));
+app.get('/api/genre/:kind/:genre', wrap(async (req, res) => res.json(await jelly.byGenre(req.params.kind, req.params.genre))));
+app.get('/api/item/jellyfin/:id', wrap(async (req, res) => res.json(await jelly.detail(req.params.id))));
+
+// ---- add-ons -------------------------------------------------------------
+
+app.get('/api/addons', wrap(async (req, res) => res.json(await addons.list())));
+app.post('/api/addons', wrap(async (req, res) => res.json(await addons.install(req.body.url))));
+app.delete('/api/addons', (req, res) => { addons.uninstall(req.query.url); res.json({ ok: true }); });
+app.get('/api/item/addon/:type/:id', wrap(async (req, res) => res.json(await addons.meta(req.params.type, req.params.id))));
+app.get('/api/streams/:type/:id', wrap(async (req, res) => res.json(await addons.streams(req.params.type, req.params.id))));
+
+// ---- playback ------------------------------------------------------------
+// The app asks "how do I play this?" and gets back one address it can hand to the player.
+
+app.post('/api/play', wrap(async (req, res) => {
+  const b = req.body || {};
+  if (b.source === 'jellyfin') return res.json(await jelly.playInfo(b.id, { audioIndex: b.audioIndex ?? null, burnSubtitleIndex: b.burnSubtitleIndex ?? null, startTicks: b.startTicks || 0 }));
+  if (b.source === 'live') {
+    const ch = iptv.getChannel(b.id);
+    if (!ch) throw new Error('Channel not found');
+    return res.json({ url: `/api/live/${ch.id}/index.m3u8`, live: true, title: ch.name });
+  }
+  if (b.source === 'recording') {
+    const rec = getState().recordings.find((r) => r.id === b.id);
+    if (!rec) throw new Error('Recording not found');
+    return res.json({ url: rec.status === 'recording' ? `/api/recordings/${rec.id}/live/index.m3u8` : `/api/recordings/${rec.id}/file`, title: rec.title });
+  }
+  if (b.source === 'stream') {
+    const s = b.stream || {};
+    if (s.kind === 'url') {
+      const direct = /\.(m3u8|mp4|m4v|mov)(\?|$)/i.test(s.url) && !s.headers;
+      if (direct) return res.json({ url: s.url });
+      const sess = await sessions.start(s.url);
+      return res.json({ url: `/api/session/${sess.id}/index.m3u8`, session: sess.id });
+    }
+    if (s.kind === 'torrent') {
+      const f = await torrent.prepare(s.infoHash, { fileIdx: s.fileIdx, sources: s.sources, filename: s.filename });
+      const raw = `/api/torrent/${f.infoHash}/${f.fileIdx}`;
+      if (f.mp4) return res.json({ url: raw, name: f.name });
+      const sess = await sessions.start(selfUrl(raw, req));
+      return res.json({ url: `/api/session/${sess.id}/index.m3u8`, session: sess.id, name: f.name });
+    }
+  }
+  res.status(400).json({ error: 'Unknown thing to play' });
+}));
+
+app.get('/api/session/:id/:piece', (req, res) => {
+  const s = sessions.get(req.params.id);
+  if (!s) return res.status(404).end();
+  if (req.params.piece === 'index.m3u8') return sendPlaylist(res, path.join(s.dir, 'index.m3u8'), keyOf(req));
+  sendPiece(res, s.dir, req.params.piece);
+});
+app.delete('/api/session/:id', (req, res) => { sessions.stop(req.params.id); res.json({ ok: true }); });
+app.all('/api/torrent/:hash/:idx', wrap(async (req, res) => torrent.serve(req, res, req.params.hash.toLowerCase(), req.params.idx)));
+
+// ---- downloads ("Get it on server") -----------------------------------
+
+app.post('/api/download', wrap(async (req, res) => {
+  const b = req.body || {};
+  const ids = b.providerIds || {};
+  if (b.kind === 'movie') return res.json(await downloads.addMovie({ imdb: ids.imdb, tmdb: ids.tmdb, title: b.title }));
+  if (b.kind === 'series') return res.json(await downloads.addSeries({ tvdb: ids.tvdb, imdb: ids.imdb, title: b.title, seasons: b.seasons || 'all' }));
+  if (b.kind === 'torrent') return res.json(await downloads.keepTorrent({ infoHash: b.infoHash, sources: b.sources, name: b.title }));
+  res.status(400).json({ error: 'kind must be movie, series or torrent' });
+}));
+app.get('/api/downloads', wrap(async (req, res) => res.json(await downloads.queue())));
+
+// ---- home screen & search ----------------------------------------------
+
+function liveSlide(c) {
+  return {
+    id: c.id, source: 'live', type: 'live', title: c.now?.title || c.name, overview: c.now?.desc || `Live on ${c.name}`,
+    backdrop: c.now?.icon || null, logo: c.logo || null, poster: c.logo || null, thumb: c.now?.icon || c.logo || null,
+    channel: { id: c.id, num: c.num, name: c.name, logo: c.logo }, now: c.now, next: c.next,
+    progress: c.now ? (Date.now() - c.now.start) / (c.now.stop - c.now.start) : 0,
+  };
+}
+
+app.get('/api/home', wrap(async (req, res) => {
+  const hiddenIds = new Set(getState().hiddenItems.map((h) => h.id));
+  const [jfHome, addonRowsRaw, queue] = await Promise.all([
+    jelly.homeRows().catch((e) => { console.warn('Home (Jellyfin):', e.message); return { billboard: [], rows: [] }; }),
+    addons.rows().catch(() => []),
+    downloads.queue().catch(() => []),
+  ]);
+  const addonRows = addonRowsRaw.map((r) => ({ ...r, items: r.items.filter((i) => !hiddenIds.has(i.id)) })).filter((r) => r.items.length);
+  const chans = iptv.listChannels();
+  const favs = chans.filter((c) => c.favorite);
+  const liveItems = [...favs, ...chans.filter((c) => !c.favorite && c.now)].slice(0, 30).map(liveSlide);
+  const st = getState();
+  const recs = st.recordings.filter((r) => r.status === 'done' || r.status === 'recording').slice(0, 24).map((r) => ({
+    id: r.id, source: 'recording', type: 'recording', title: r.title, overview: `${r.channelName} · ${new Date(r.start).toLocaleString()}`,
+    recording: r.status === 'recording', watched: r.watched, channel: { id: r.channelId, name: r.channelName, logo: iptv.getChannel(r.channelId)?.logo || null },
+    thumb: iptv.getChannel(r.channelId)?.logo || null,
+  }));
+
+  // The banner rotates through library picks with a live channel and an add-on title mixed in.
+  const billboard = [...jfHome.billboard.slice(0, 4)];
+  const liveForBanner = liveItems.find((l) => l.now);
+  if (liveForBanner) billboard.splice(1, 0, liveForBanner);
+  const addonPick = addonRows[0]?.items.find((i) => i.backdrop);
+  if (addonPick) billboard.splice(3, 0, addonPick);
+
+  const rows = [];
+  if (favs.length) rows.push({ id: 'fav-live', title: 'Favorite Channels', style: 'live', items: favs.map(liveSlide) });
+  const onNow = chans.filter((c) => !c.favorite && c.now).slice(0, 30).map(liveSlide);
+  if (onNow.length) rows.push({ id: 'on-now', title: 'On Now', style: 'live', items: onNow });
+  const [cont, ...restJf] = jfHome.rows;
+  if (cont?.id === 'continue') rows.push(cont); else if (cont) restJf.unshift(cont);
+  if (recs.length) rows.push({ id: 'recordings', title: 'Your Recordings', style: 'wide', items: recs });
+  rows.push(...restJf, ...addonRows);
+  if (queue.length) rows.push({ id: 'downloads', title: 'Coming to Your Server', style: 'download', items: queue.map((q, i) => ({ id: 'dl' + i, source: 'download', type: 'download', title: q.title, overview: `${q.source} · ${Math.round((q.progress || 0) * 100)}%`, progress: q.progress || 0 })) });
+  res.json({ billboard, rows });
+}));
+
+app.get('/api/search', wrap(async (req, res) => {
+  const q = String(req.query.q || '').trim();
+  if (!q) return res.json({ channels: [], library: [], addons: [] });
+  const needle = q.toLowerCase();
+  const channels = iptv.listChannels().filter((c) => c.name.toLowerCase().includes(needle) || c.now?.title?.toLowerCase().includes(needle)).slice(0, 30).map(liveSlide);
+  const [library, addonResults] = await Promise.all([
+    jelly.configured() ? jelly.search(q).catch(() => []) : [],
+    addons.search(q).catch(() => []),
+  ]);
+  const hiddenIds = new Set(getState().hiddenItems.map((h) => h.id));
+  res.json({ channels, library, addons: addonResults.filter((i) => !hiddenIds.has(i.id)) });
+}));
+
+// ---- web pages -----------------------------------------------------------
+
+app.use(express.static(path.join(here, '..', 'public')));
+app.get('/', (req, res) => res.sendFile(path.join(here, '..', 'public', 'index.html')));
+
+app.listen(PORT, () => {
+  console.log(`PirateTV server is running on port ${PORT}`);
+  iptv.startAutoRefresh();
+  dvr.start();
+});

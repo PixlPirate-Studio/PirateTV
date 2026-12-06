@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>PirateTV</Name>
+  <Repository>ghcr.io/pixlpirate-studio/piratetv:latest</Repository>
+  <Registry>https://github.com/PixlPirate-Studio/PirateTV</Registry>
+  <Network>bridge</Network>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Overview>PirateTV server: live TV from your IPTV provider with a TV guide, DVR, Jellyfin bridge, Stremio add-ons, instant torrent streaming and "Get it on server" downloads, for the PirateTV Apple TV app. Settings page is on the web UI port.</Overview>
+  <Category>MediaServer:Video</Category>
+  <WebUI>http://[IP]:[PORT:8790]/</WebUI>
+  <Icon>https://raw.githubusercontent.com/walkxcode/dashboard-icons/main/png/tv.png</Icon>
+  <ExtraParams>--device=/dev/dri</ExtraParams>
+  <Config Name="Web UI / app port" Target="8790" Default="8790" Mode="tcp" Description="The Apple TV app and settings page connect here." Type="Port" Display="always" Required="true" Mask="false">8790</Config>
+  <Config Name="Settings (appdata)" Target="/config" Default="/mnt/user/appdata/piratetv" Mode="rw" Description="Small: settings, favorites, guide cache." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/piratetv</Config>
+  <Config Name="Recordings" Target="/recordings" Default="/mnt/user/Recordings" Mode="rw" Description="Where the DVR saves shows. Add this folder to Jellyfin as a library." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/Recordings</Config>
+  <Config Name="Streaming cache" Target="/cache" Default="/mnt/user/piratetv-cache" Mode="rw" Description="Temporary pieces for live TV and instant streaming. Keep it OFF the appdata drive; it cleans itself up." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/piratetv-cache</Config>
+</Container>

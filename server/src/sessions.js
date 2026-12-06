@@ -1,0 +1,80 @@
+// Play sessions for things the Apple TV can't play directly (MKV files from add-ons or torrents).
+// ffmpeg repackages them into HLS on the fly. Video is copied when it's H.264/HEVC, so it's light on the CPU.
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawn, execFile } from 'node:child_process';
+import { DIRS, getSettings } from './store.js';
+import { inputArgs } from './tuner.js';
+
+const ROOT = path.join(DIRS.cache, 'sessions');
+fs.rmSync(ROOT, { recursive: true, force: true });
+fs.mkdirSync(ROOT, { recursive: true });
+const sessions = new Map();
+const IDLE_MS = 2 * 60_000;
+
+function probe(url) {
+  return new Promise((resolve) => {
+    execFile('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', url], { timeout: 20000 }, (err, out) => {
+      resolve(err ? '' : String(out).trim());
+    });
+  });
+}
+
+export async function start(url, { seconds = 0 } = {}) {
+  const id = crypto.randomBytes(6).toString('hex');
+  const dir = path.join(ROOT, id);
+  fs.mkdirSync(dir, { recursive: true });
+  const codec = await probe(url);
+  const mode = getSettings().iptv.videoMode;
+  let video = ['-c:v', 'copy'];
+  if (!['h264', 'hevc'].includes(codec)) {
+    video = mode === 'vaapi'
+      ? ['-vaapi_device', '/dev/dri/renderD128', '-vf', 'format=nv12,hwupload', '-c:v', 'h264_vaapi', '-b:v', '8M']
+      : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20'];
+  }
+  const args = [
+    ...(seconds ? ['-ss', String(seconds)] : []),
+    ...inputArgs(url, ''),
+    '-map', '0:v:0?', '-map', '0:a:0?', ...video,
+    ...(codec === 'hevc' ? ['-tag:v', 'hvc1'] : []),
+    '-c:a', 'aac', '-b:a', '256k', '-ac', '2',
+    '-f', 'hls', '-hls_time', '6', '-hls_playlist_type', 'event',
+    // Apple TV needs HEVC in fMP4 pieces; everything else uses plain .ts pieces.
+    '-hls_segment_type', codec === 'hevc' ? 'fmp4' : 'mpegts',
+    '-hls_segment_filename', path.join(dir, codec === 'hevc' ? 'seg%06d.m4s' : 'seg%06d.ts'),
+    path.join(dir, 'index.m3u8'),
+  ];
+  const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+  const s = { id, dir, proc, last: Date.now(), error: '' };
+  proc.stderr.on('data', (d) => { s.error = String(d).slice(-500); });
+  sessions.set(id, s);
+  // Wait for the first piece so the player has something to start with.
+  const until = Date.now() + 30000;
+  while (Date.now() < until) {
+    try { if (fs.readFileSync(path.join(dir, 'index.m3u8'), 'utf8').includes('#EXTINF')) return s; } catch {}
+    if (proc.exitCode !== null && proc.exitCode !== 0) break;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  if (proc.exitCode === 0) return s;
+  stop(id);
+  throw new Error('Could not start playback: ' + (s.error || 'timed out'));
+}
+
+export function get(id) {
+  const s = sessions.get(id);
+  if (s) s.last = Date.now();
+  return s;
+}
+
+export function stop(id) {
+  const s = sessions.get(id);
+  if (!s) return;
+  sessions.delete(id);
+  try { s.proc.kill('SIGTERM'); } catch {}
+  setTimeout(() => fs.rmSync(s.dir, { recursive: true, force: true }), 2000);
+}
+
+setInterval(() => {
+  for (const s of sessions.values()) if (Date.now() - s.last > IDLE_MS) stop(s.id);
+}, 30_000);

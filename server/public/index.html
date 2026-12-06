@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>PirateTV Server</title>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
+<style>
+  :root { --bg:#0A0C10; --card:#11141C; --line:#1F2433; --text:#E8EAF0; --dim:#8A91A6; --accent:#A78BFA; --red:#E5484D; --green:#86EFAC; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 Inter, system-ui, -apple-system, sans-serif; }
+  header { display:flex; align-items:center; gap:24px; padding:16px 28px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  .logo { font-weight:800; font-size:24px; } .logo span { color:var(--accent); }
+  nav { display:flex; gap:6px; flex-wrap:wrap; }
+  nav button { background:none; border:0; color:var(--dim); font:inherit; font-weight:600; padding:10px 14px; border-radius:8px; cursor:pointer; }
+  nav button.on { background:#1C2130; color:#fff; }
+  main { max-width:1100px; margin:0 auto; padding:24px 20px 80px; }
+  section { display:none; } section.on { display:block; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px 20px; margin-bottom:16px; }
+  h2 { margin:0 0 4px; font-size:18px; } .hint { color:var(--dim); font-size:13px; margin:0 0 14px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:12px; }
+  label { display:flex; flex-direction:column; gap:5px; font-size:13px; color:var(--dim); }
+  input, select { height:42px; border-radius:8px; border:1px solid #2A3042; background:#0A0C10; color:#fff; padding:0 12px; font:inherit; }
+  button.main { height:42px; padding:0 18px; border-radius:8px; border:0; background:var(--accent); color:#120A26; font-weight:700; cursor:pointer; }
+  button.ghost { height:36px; padding:0 12px; border-radius:8px; border:1px solid #2A3042; background:none; color:#fff; cursor:pointer; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .pill { font-size:12px; font-weight:700; padding:3px 9px; border-radius:999px; border:1px solid currentColor; }
+  .ok { color:var(--green); } .bad { color:#FF9B9E; }
+  .list > div { display:flex; gap:12px; align-items:center; padding:10px 0; border-top:1px solid var(--line); }
+  .list > div:first-child { border-top:0; }
+  .grow { flex:1; min-width:0; } .sub { color:var(--dim); font-size:13px; }
+  video { width:100%; aspect-ratio:16/9; background:#000; border-radius:12px; }
+  .chan { cursor:pointer; } .chan:hover { background:#161A24; }
+  .toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:#1C2130; padding:12px 18px; border-radius:10px; display:none; }
+  img.logo-sm { width:44px; height:30px; object-fit:contain; background:#1A1F2C; border-radius:5px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">Pirate<span>TV</span> <span style="color:var(--dim);font-size:14px;font-weight:500">server</span></div>
+  <nav>
+    <button data-tab="status" class="on">Status</button>
+    <button data-tab="watch">Watch</button>
+    <button data-tab="dvr">DVR</button>
+    <button data-tab="settings">Settings</button>
+    <button data-tab="addons">Add-ons</button>
+  </nav>
+</header>
+<main>
+  <section id="status" class="on">
+    <div class="card"><h2>Connections</h2><p class="hint">What PirateTV is hooked up to right now.</p><div id="conn" class="row"></div></div>
+    <div class="card"><h2>Live TV</h2><div id="livestat" class="sub"></div>
+      <div class="row" style="margin-top:12px"><button class="ghost" onclick="refreshTv()">Reload channels and guide</button></div></div>
+    <div class="card"><h2>In use</h2><div id="inuse" class="list sub"></div></div>
+  </section>
+
+  <section id="watch">
+    <div class="card"><video id="video" controls playsinline></video><div id="nowplaying" class="sub" style="margin-top:8px">Pick a channel below.</div></div>
+    <div class="card"><div class="row" style="margin-bottom:10px"><input id="filter" placeholder="Search channels" style="flex:1"><label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="favonly" style="height:auto"> Favorites only</label></div><div id="channels" class="list"></div></div>
+  </section>
+
+  <section id="dvr">
+    <div class="card"><h2>Recordings</h2><div id="recs" class="list"></div></div>
+    <div class="card"><h2>Coming up</h2><div id="scheds" class="list"></div></div>
+    <div class="card"><h2>Series &amp; repeating recordings</h2><div id="rules" class="list"></div>
+      <div class="grid" style="margin-top:14px">
+        <label>Show title (records every airing)<input id="ruleTitle" placeholder="e.g. Evening Headlines"></label>
+        <label>Keep newest (0 = keep all)<input id="ruleKeep" type="number" value="0"></label>
+      </div>
+      <div class="row" style="margin-top:12px"><button class="main" onclick="addRule()">Add series recording</button></div>
+    </div>
+  </section>
+
+  <section id="settings">
+    <div class="card"><h2>Live TV provider</h2><p class="hint">Paste what your IPTV provider gave you: an M3U link, or an Xtream Codes login.</p>
+      <div class="grid">
+        <label>Type<select id="iptv.type"><option value="m3u">M3U playlist link</option><option value="xtream">Xtream Codes login</option></select></label>
+        <label class="m3u">M3U link<input id="iptv.m3uUrl"></label>
+        <label class="xtream">Server address<input id="iptv.xtream.server" placeholder="http://provider.example:8080"></label>
+        <label class="xtream">Username<input id="iptv.xtream.username"></label>
+        <label class="xtream">Password<input id="iptv.xtream.password" type="password"></label>
+        <label>Guide (XMLTV) link — optional<input id="iptv.epgUrl" placeholder="Leave empty to use the provider's"></label>
+        <label>Channels you can watch at once<input id="iptv.maxConnections" type="number" min="1"></label>
+        <label>Video<select id="iptv.videoMode"><option value="copy">Pass through (lightest)</option><option value="vaapi">Convert with AMD graphics</option><option value="cpu">Convert with CPU</option></select></label>
+        <label>User agent — optional<input id="iptv.userAgent"></label>
+      </div></div>
+    <div class="card"><h2>Jellyfin</h2><p class="hint">Use the local address, like http://192.168.0.185:8096. Make an API key in Jellyfin → Dashboard → API Keys.</p>
+      <div class="grid"><label>Address<input id="jellyfin.url"></label><label>API key<input id="jellyfin.apiKey" type="password"></label></div></div>
+    <div class="card"><h2>Get it on server</h2><p class="hint">Where "Get it on server" sends things. API keys are in each app under Settings → General.</p>
+      <div class="grid">
+        <label>Radarr address<input id="radarr.url"></label><label>Radarr API key<input id="radarr.apiKey" type="password"></label>
+        <label>Sonarr address<input id="sonarr.url"></label><label>Sonarr API key<input id="sonarr.apiKey" type="password"></label>
+        <label>qBittorrent address<input id="qbittorrent.url"></label><label>qBittorrent username<input id="qbittorrent.username"></label>
+        <label>qBittorrent password<input id="qbittorrent.password" type="password"></label><label>qBittorrent category<input id="qbittorrent.category"></label>
+      </div></div>
+    <div class="card"><h2>DVR &amp; instant streaming</h2>
+      <div class="grid">
+        <label>Start recordings early (minutes)<input id="dvr.paddingBeforeMin" type="number"></label>
+        <label>Keep recording after (minutes)<input id="dvr.paddingAfterMin" type="number"></label>
+        <label>Instant-stream cache limit (GB)<input id="torrent.cacheGB" type="number"></label>
+        <label>Forget a stream after (minutes idle)<input id="torrent.idleMinutes" type="number"></label>
+      </div></div>
+    <div class="card"><h2>Access key</h2><p class="hint">Optional. If set, the Apple TV app and this page need it. Recommended if you open PirateTV to the internet.</p>
+      <div class="grid"><label>Access key<input id="accessKey" type="password"></label></div></div>
+    <div class="row"><button class="main" onclick="saveAll()">Save settings</button></div>
+  </section>
+
+  <section id="addons">
+    <div class="card"><h2>Add-ons</h2><p class="hint">Paste a Stremio add-on link (it ends in manifest.json). Its catalogs show up as rows in the app.</p>
+      <div class="row"><input id="addonUrl" placeholder="https://…/manifest.json" style="flex:1"><button class="main" onclick="addAddon()">Install</button></div>
+      <div id="addonList" class="list" style="margin-top:14px"></div></div>
+  </section>
+</main>
+<div class="toast" id="toast"></div>
+<script>
+let KEY = localStorage.getItem('ptvKey') || '';
+const $ = (id) => document.getElementById(id);
+const toast = (m) => { const t = $('toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', 3000); };
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', 'X-PirateTV-Key': KEY, ...(opts.headers || {}) } });
+  if (r.status === 401) { KEY = prompt('Access key') || ''; localStorage.setItem('ptvKey', KEY); return api(path, opts); }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || r.status);
+  return data;
+}
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const time = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const when = (ms) => new Date(ms).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+document.querySelectorAll('nav button').forEach((b) => b.onclick = () => {
+  document.querySelectorAll('nav button, section').forEach((x) => x.classList.remove('on'));
+  b.classList.add('on'); $(b.dataset.tab).classList.add('on'); load(b.dataset.tab);
+});
+
+async function load(tab) {
+  try {
+    if (tab === 'status') {
+      const s = await api('/api/status');
+      const c = s.connected;
+      $('conn').innerHTML = [['Live TV', c.liveTv], ['Jellyfin', c.jellyfin], ['Radarr', c.radarr], ['Sonarr', c.sonarr], ['qBittorrent', c.qbittorrent], [`${c.addons} add-ons`, c.addons > 0]]
+        .map(([n, ok]) => `<span class="pill ${ok ? 'ok' : 'bad'}">${ok ? '✓' : '–'} ${n}</span>`).join('');
+      const l = s.liveTv;
+      $('livestat').innerHTML = `${l.channels} channels · guide for ${l.guideChannels}` + (l.lastRefresh ? ` · updated ${when(l.lastRefresh)}` : '') + (l.lastError ? `<br><span class="bad">${esc(l.lastError)}</span>` : '') + (l.refreshing ? ' · loading…' : '');
+      $('inuse').innerHTML = [...s.tuners.map((t) => `<div><span class="pill bad">LIVE</span><span class="grow">${esc(t.name)}</span>${t.recording ? 'recording' : 'watching'}</div>`),
+        ...s.torrents.map((t) => `<div><span class="pill ok">STREAM</span><span class="grow">${esc(t.name)}</span>${t.progress}% · ${t.peers} peers</div>`)].join('') || 'Nothing playing.';
+    }
+    if (tab === 'watch') renderChannels(await api('/api/channels'));
+    if (tab === 'dvr') renderDvr(await api('/api/dvr'));
+    if (tab === 'settings') fillSettings(await api('/api/settings'));
+    if (tab === 'addons') renderAddons(await api('/api/addons'));
+  } catch (e) { toast(e.message); }
+}
+
+let CHANNELS = [];
+function renderChannels(list) {
+  CHANNELS = list || CHANNELS;
+  const f = $('filter').value.toLowerCase(), favOnly = $('favonly').checked;
+  $('channels').innerHTML = CHANNELS.filter((c) => (!favOnly || c.favorite) && (!f || c.name.toLowerCase().includes(f))).slice(0, 300).map((c) => `
+    <div class="chan" onclick="play('${c.id}', '${esc(c.name).replace(/'/g, '')}')">
+      <span class="sub" style="width:40px">${esc(c.num)}</span>${c.logo ? `<img class="logo-sm" src="${esc(c.logo)}" alt="">` : ''}
+      <div class="grow"><div>${esc(c.name)}</div><div class="sub">${c.now ? `${esc(c.now.title)} · until ${time(c.now.stop)}` : 'No guide info'}</div></div>
+      <button class="ghost" onclick="event.stopPropagation();fav('${c.id}')">${c.favorite ? '★' : '☆'}</button>
+      <button class="ghost" onclick="event.stopPropagation();hide('${c.id}')">Hide</button>
+      <button class="ghost" onclick="event.stopPropagation();rec('${c.id}')">● Rec</button>
+    </div>`).join('') || '<div class="sub">No channels yet — add your provider in Settings.</div>';
+}
+$('filter').oninput = () => renderChannels(); $('favonly').onchange = () => renderChannels();
+let hls;
+async function play(id, name) {
+  const url = `/api/live/${id}/index.m3u8` + (KEY ? `?key=${encodeURIComponent(KEY)}` : '');
+  $('nowplaying').textContent = 'Tuning ' + name + '…';
+  const v = $('video');
+  if (hls) hls.destroy();
+  if (window.Hls && Hls.isSupported()) { hls = new Hls(); hls.loadSource(url); hls.attachMedia(v); }
+  else v.src = url;
+  v.play().catch(() => {});
+  $('nowplaying').textContent = 'Watching ' + name;
+}
+async function fav(id) { await api(`/api/channels/${id}/favorite`, { method: 'POST', body: '{}' }); load('watch'); }
+async function hide(id) { await api(`/api/channels/${id}/hidden`, { method: 'POST', body: '{}' }); toast('Hidden. Show it again from the Apple TV guide.'); load('watch'); }
+async function rec(id) { try { await api('/api/dvr/record', { method: 'POST', body: JSON.stringify({ channelId: id }) }); toast('Recording what’s on now'); } catch (e) { toast(e.message); } }
+
+function renderDvr(d) {
+  $('recs').innerHTML = d.recordings.map((r) => `<div><span class="pill ${r.status === 'recording' ? 'bad' : r.status === 'done' ? 'ok' : 'bad'}">${r.status.toUpperCase()}</span>
+    <div class="grow"><div>${esc(r.title)}</div><div class="sub">${esc(r.channelName)} · ${when(r.start)}${r.size ? ` · ${(r.size / 1e9).toFixed(1)} GB` : ''}${r.error ? ' · ' + esc(r.error) : ''}</div></div>
+    ${r.status === 'recording' ? `<button class="ghost" onclick="act('/api/recordings/${r.id}/stop','POST')">Stop</button>` : ''}
+    <button class="ghost" onclick="if(confirm('Delete this recording?'))act('/api/recordings/${r.id}','DELETE')">Delete</button></div>`).join('') || '<div class="sub">No recordings yet.</div>';
+  $('scheds').innerHTML = d.schedules.map((s) => `<div><div class="grow"><div>${esc(s.title)}</div><div class="sub">${esc(s.channelName)} · ${when(s.start)} – ${time(s.end)}</div></div>
+    <button class="ghost" onclick="act('/api/dvr/schedule/${s.id}','DELETE')">Cancel</button></div>`).join('') || '<div class="sub">Nothing scheduled.</div>';
+  $('rules').innerHTML = d.rules.map((r) => `<div><div class="grow"><div>${esc(r.title || r.channelName)}</div><div class="sub">${r.kind === 'series' ? 'Every airing' : 'Repeats at ' + esc(r.startTime)} · ${esc(r.channelName)}${r.keep ? ` · keep ${r.keep}` : ''}</div></div>
+    <button class="ghost" onclick="act('/api/dvr/rules/${r.id}','DELETE')">Remove</button></div>`).join('') || '<div class="sub">No series recordings.</div>';
+}
+async function act(path, method) { try { await api(path, { method }); load('dvr'); } catch (e) { toast(e.message); } }
+async function addRule() {
+  try { await api('/api/dvr/rules', { method: 'POST', body: JSON.stringify({ kind: 'series', title: $('ruleTitle').value, keep: Number($('ruleKeep').value) }) }); $('ruleTitle').value = ''; load('dvr'); }
+  catch (e) { toast(e.message); }
+}
+
+const FIELDS = [...document.querySelectorAll('#settings input, #settings select')].map((el) => el.id);
+const getPath = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);
+function fillSettings(s) {
+  for (const id of FIELDS) { const v = getPath(s, id); $(id).value = v ?? ''; }
+  syncType();
+}
+function syncType() {
+  const x = $('iptv.type').value === 'xtream';
+  document.querySelectorAll('.xtream').forEach((e) => e.style.display = x ? '' : 'none');
+  document.querySelectorAll('.m3u').forEach((e) => e.style.display = x ? 'none' : '');
+}
+$('iptv.type').onchange = syncType;
+async function saveAll() {
+  const out = {};
+  for (const id of FIELDS) {
+    const el = $(id); const val = el.type === 'number' ? Number(el.value) : el.value.trim();
+    const keys = id.split('.'); let o = out;
+    keys.slice(0, -1).forEach((k) => o = (o[k] ||= {}));
+    o[keys.at(-1)] = val;
+  }
+  try { await api('/api/settings', { method: 'PUT', body: JSON.stringify(out) }); if (out.accessKey !== undefined) { KEY = out.accessKey; localStorage.setItem('ptvKey', KEY); } toast('Saved'); }
+  catch (e) { toast(e.message); }
+}
+
+function renderAddons(list) {
+  $('addonList').innerHTML = list.map((a) => `<div>${a.logo ? `<img class="logo-sm" src="${esc(a.logo)}" alt="">` : ''}<div class="grow"><div>${esc(a.name)} ${a.ok ? '' : '<span class="bad">(not answering)</span>'}</div><div class="sub">${esc(a.description || a.url)}</div></div>
+    <button class="ghost" onclick="removeAddon('${encodeURIComponent(a.url)}')">Remove</button></div>`).join('') || '<div class="sub">No add-ons installed.</div>';
+}
+async function addAddon() { try { const r = await api('/api/addons', { method: 'POST', body: JSON.stringify({ url: $('addonUrl').value }) }); toast('Installed ' + r.name); $('addonUrl').value = ''; load('addons'); } catch (e) { toast('Could not install: ' + e.message); } }
+async function removeAddon(u) { await api('/api/addons?url=' + u, { method: 'DELETE' }); load('addons'); }
+async function refreshTv() { toast('Reloading…'); await api('/api/iptv/refresh', { method: 'POST' }); load('status'); }
+
+load('status');
+setInterval(() => { if ($('status').classList.contains('on')) load('status'); }, 10000);
+</script>
+</body>
+</html>

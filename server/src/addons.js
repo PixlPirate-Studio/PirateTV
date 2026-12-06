@@ -1,0 +1,162 @@
+// Stremio-style add-ons. An add-on is just a web address that answers with lists of titles and streams.
+import { getSettings, saveSettings } from './store.js';
+
+const manifests = new Map(); // url -> manifest
+
+function addonBase(url) {
+  return String(url).trim().replace(/^stremio:\/\//i, 'https://').replace(/\/manifest\.json.*$/i, '').replace(/\/+$/, '');
+}
+
+async function getJson(url, timeout = 15000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeout);
+  try {
+    const r = await fetch(url, { signal: ctrl.signal });
+    if (!r.ok) throw new Error(`${r.status}`);
+    return await r.json();
+  } finally { clearTimeout(timer); }
+}
+
+async function manifest(b) {
+  if (!manifests.has(b)) manifests.set(b, await getJson(`${b}/manifest.json`));
+  return manifests.get(b);
+}
+
+export async function list() {
+  const out = [];
+  for (const url of getSettings().addons) {
+    const b = addonBase(url);
+    try {
+      const m = await manifest(b);
+      out.push({ url: b, name: m.name, description: m.description || '', logo: m.logo || '', catalogs: (m.catalogs || []).length, types: m.types || [], ok: true });
+    } catch (e) {
+      out.push({ url: b, name: b, ok: false, error: e.message });
+    }
+  }
+  return out;
+}
+
+export async function install(url) {
+  const b = addonBase(url);
+  const m = await getJson(`${b}/manifest.json`);
+  manifests.set(b, m);
+  const addons = getSettings().addons.filter((a) => addonBase(a) !== b);
+  saveSettings({ addons: [...addons, b] });
+  return { url: b, name: m.name };
+}
+
+export function uninstall(url) {
+  const b = addonBase(url);
+  manifests.delete(b);
+  saveSettings({ addons: getSettings().addons.filter((a) => addonBase(a) !== b) });
+}
+
+function provides(m, resource, type) {
+  return (m.resources || []).some((r) => (typeof r === 'string' ? r === resource : r.name === resource && (!r.types || r.types.includes(type))))
+    && (!type || (m.types || []).includes(type) || (m.resources || []).some((r) => typeof r === 'object' && r.types?.includes(type)));
+}
+
+export function normalizeMeta(m, addonUrl) {
+  return {
+    id: m.id,
+    source: 'addon',
+    addon: addonUrl,
+    type: m.type === 'series' ? 'series' : m.type === 'movie' ? 'movie' : m.type,
+    title: m.name,
+    overview: m.description || '',
+    year: m.releaseInfo ? parseInt(m.releaseInfo, 10) || null : (m.year || null),
+    score: m.imdbRating ? Number(m.imdbRating) : null,
+    genres: m.genres || m.genre || [],
+    runtimeMin: m.runtime ? parseInt(m.runtime, 10) || null : null,
+    poster: m.poster || null,
+    backdrop: m.background || null,
+    thumb: m.background || m.poster || null,
+    logo: m.logo || null,
+    trailerYt: m.trailerStreams?.[0]?.ytId || (m.trailers || []).find((t) => !t.type || t.type === 'Trailer')?.source || null,
+    hasTrailer: !!(m.trailerStreams?.length || m.trailers?.length),
+    providerIds: { imdb: /^tt\d+/.test(m.imdb_id || m.id) ? (m.imdb_id || m.id).split(':')[0] : null, tmdb: m.moviedb_id ? String(m.moviedb_id) : null, tvdb: m.tvdb_id ? String(m.tvdb_id) : null },
+  };
+}
+
+// One row per add-on catalog, for the home screen.
+export async function rows({ max = 6 } = {}) {
+  const out = [];
+  for (const url of getSettings().addons) {
+    const b = addonBase(url);
+    let m;
+    try { m = await manifest(b); } catch { continue; }
+    const cats = (m.catalogs || []).filter((c) => !(c.extra || []).some((e) => e.isRequired) && !(c.extraRequired || []).length);
+    await Promise.all(cats.slice(0, max).map(async (c) => {
+      try {
+        const r = await getJson(`${b}/catalog/${c.type}/${encodeURIComponent(c.id)}.json`);
+        const items = (r.metas || []).slice(0, 30).map((x) => normalizeMeta(x, b));
+        if (items.length) out.push({ id: `addon:${b}:${c.type}:${c.id}`, title: c.name ? `${c.name}` : m.name, subtitle: m.name, style: 'poster', items });
+      } catch {}
+    }));
+  }
+  return out;
+}
+
+export async function search(q) {
+  const results = [];
+  for (const url of getSettings().addons) {
+    const b = addonBase(url);
+    let m;
+    try { m = await manifest(b); } catch { continue; }
+    const cats = (m.catalogs || []).filter((c) => (c.extra || []).some((e) => e.name === 'search') || (c.extraSupported || []).includes('search'));
+    await Promise.all(cats.map(async (c) => {
+      try {
+        const r = await getJson(`${b}/catalog/${c.type}/${encodeURIComponent(c.id)}/search=${encodeURIComponent(q)}.json`);
+        for (const x of (r.metas || []).slice(0, 20)) results.push(normalizeMeta(x, b));
+      } catch {}
+    }));
+  }
+  const seen = new Set();
+  return results.filter((r) => (seen.has(r.type + r.id) ? false : seen.add(r.type + r.id)));
+}
+
+export async function meta(type, id) {
+  for (const url of getSettings().addons) {
+    const b = addonBase(url);
+    let m;
+    try { m = await manifest(b); } catch { continue; }
+    if (!provides(m, 'meta', type)) continue;
+    if (m.idPrefixes && !m.idPrefixes.some((p) => id.startsWith(p))) continue;
+    try {
+      const r = await getJson(`${b}/meta/${type}/${encodeURIComponent(id)}.json`);
+      if (!r.meta) continue;
+      const item = normalizeMeta(r.meta, b);
+      const seasons = {};
+      for (const v of r.meta.videos || []) {
+        const s = v.season ?? 1;
+        (seasons[s] ||= []).push({ id: v.id, source: 'addon', type: 'episode', title: v.title || v.name || `Episode ${v.episode}`, season: s, episode: v.episode ?? null, overview: v.overview || v.description || '', thumb: v.thumbnail || null, released: v.released || null });
+      }
+      return {
+        item,
+        seasons: Object.keys(seasons).map(Number).sort((a, b2) => (a === 0 ? 1 : b2 === 0 ? -1 : a - b2)).map((n) => ({ id: `${id}:s${n}`, number: n, title: n === 0 ? 'Specials' : `Season ${n}`, episodes: seasons[n].sort((a, b2) => (a.episode || 0) - (b2.episode || 0)) })),
+      };
+    } catch {}
+  }
+  throw new Error('No add-on had details for this title');
+}
+
+// Gathers every stream the add-ons offer for a movie or episode.
+export async function streams(type, id) {
+  const out = [];
+  await Promise.all(getSettings().addons.map(async (url) => {
+    const b = addonBase(url);
+    let m;
+    try { m = await manifest(b); } catch { return; }
+    if (!provides(m, 'stream', type)) return;
+    if (m.idPrefixes && !m.idPrefixes.some((p) => id.startsWith(p))) return;
+    try {
+      const r = await getJson(`${b}/stream/${type}/${encodeURIComponent(id)}.json`, 25000);
+      for (const s of r.streams || []) {
+        const label = [s.name, s.title || s.description].filter(Boolean).join(' — ');
+        if (s.url) out.push({ addon: m.name, label, kind: 'url', url: s.url, headers: s.behaviorHints?.proxyHeaders?.request || null });
+        else if (s.infoHash) out.push({ addon: m.name, label, kind: 'torrent', infoHash: s.infoHash.toLowerCase(), fileIdx: s.fileIdx ?? null, sources: s.sources || [], filename: s.behaviorHints?.filename || '' });
+      }
+    } catch {}
+  }));
+  return out;
+}

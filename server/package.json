@@ -1,0 +1,19 @@
+{
+  "name": "piratetv-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PirateTV server: live TV (IPTV), TV guide, DVR, Jellyfin bridge, Stremio add-ons, instant torrent streaming and downloads for the PirateTV Apple TV app.",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "sax": "^1.4.1",
+    "webtorrent": "^2.5.0"
+  }
+}
