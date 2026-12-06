@@ -66,11 +66,6 @@ struct TopBar: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Image("Logo")
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(height: 62)
-                .accessibilityLabel("PirateTV")
             Spacer()
             HStack(spacing: 10) {
                 Button { tab = "search" } label: { Image(systemName: "magnifyingglass").font(.system(size: 30, weight: .semibold)) }

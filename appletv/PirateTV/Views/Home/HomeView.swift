@@ -26,7 +26,7 @@ struct HomeView: View {
                 }
             }
         }
-        .ignoresSafeArea(edges: .top)
+        .ignoresSafeArea()
         .background(Theme.bg.ignoresSafeArea())
         .task(id: app.homeVersion) { await load() }
         .onAppear { if home != nil { Task { await load() } } }

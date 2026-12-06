@@ -26,7 +26,7 @@ struct DetailView: View {
                 Spacer().frame(height: 60)
             }
         }
-        .ignoresSafeArea(edges: .top)
+        .ignoresSafeArea()
         .background(Theme.bg.ignoresSafeArea())
         .task { await load() }
         .onAppear { app.detailDepth += 1 }
