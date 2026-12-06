@@ -178,7 +178,7 @@ final class PlayerModel: ObservableObject {
                     p.play()
                     self.report(event: "start")
                 } else if it.status == .failed {
-                    self.error = it.error?.localizedDescription ?? "Playback failed"
+                    self.error = PlayerModel.describe(it)
                     self.loading = false
                 }
             }
@@ -192,6 +192,25 @@ final class PlayerModel: ObservableObject {
         setupSubtitlesForNewItem()
         setupAudioArtwork()
         buildMenus()
+    }
+
+    /// A readable error that also says exactly what failed, so problems are easy to track down.
+    static func describe(_ item: AVPlayerItem) -> String {
+        var parts: [String] = []
+        if let e = item.error as NSError? {
+            parts.append(e.localizedDescription)
+            parts.append("(\(e.domain) \(e.code))")
+            if let u = e.userInfo[NSUnderlyingErrorKey] as? NSError { parts.append("because \(u.domain) \(u.code)") }
+        }
+        if let ev = item.errorLog()?.events.last {
+            if ev.errorStatusCode != 0 { parts.append("Server code \(ev.errorStatusCode)") }
+            if let c = ev.errorComment, !c.isEmpty { parts.append(c) }
+            if let uri = ev.uri {
+                let short = uri.components(separatedBy: "?").first ?? uri
+                parts.append("Address: \(short)")
+            }
+        }
+        return parts.isEmpty ? "Playback failed" : parts.joined(separator: " · ")
     }
 
     private func metadata() -> [AVMetadataItem] {

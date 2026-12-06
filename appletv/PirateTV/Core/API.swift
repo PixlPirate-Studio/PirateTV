@@ -59,7 +59,12 @@ final class API {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if !accessKey.isEmpty { req.setValue(accessKey, forHTTPHeaderField: "X-PirateTV-Key") }
         if let body { req.httpBody = try JSONEncoder().encode(AnyEncodable(body)) }
-        let (data, resp) = try await session.data(for: req)
+        let data: Data, resp: URLResponse
+        do {
+            (data, resp) = try await session.data(for: req)
+        } catch let e as URLError {
+            throw APIError.server("Couldn't reach PirateTV at \(base) (\(e.code.rawValue)): \(e.localizedDescription)")
+        }
         if let http = resp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             if let err = try? JSONDecoder().decode([String: String].self, from: data), let m = err["error"] {
                 throw APIError.server(m)
