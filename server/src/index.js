@@ -239,6 +239,12 @@ app.post('/api/trailer', wrap(async (req, res) => {
   res.status(404).json({ error: 'No trailer for this one' });
 }));
 
+app.get('/api/trailers/:file', (req, res) => {
+  const f = trailers.filePath(req.params.file);
+  if (!f) return res.status(404).end();
+  res.sendFile(f);
+});
+
 // Subtitles from OpenSubtitles, fetched by PirateTV itself.
 // search: ?source=jellyfin&id=… or ?imdb=tt…&season=&episode=&title=   download: { key, fileId, lang, title }
 app.get('/api/subtitles/search', wrap(async (req, res) => {

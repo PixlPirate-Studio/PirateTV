@@ -292,10 +292,13 @@ export async function trailerSource(id) {
 
 // Fetches something from Jellyfin with the key attached, keeping the original query and byte range.
 export function upstream(req, jfPath) {
-  const qs = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
-  const sep = qs ? '&' : '?';
-  const target = `${base(cfg().url)}/${jfPath}${qs}${sep}api_key=${encodeURIComponent(cfg().apiKey)}`;
-  const headers = {};
+  // Newer Jellyfin (10.11+) refuses keys sent in the address (api_key=…), so the key always goes in a header.
+  // Any key the address already carries is removed, because Jellyfin rejects both at once.
+  const params = new URLSearchParams(req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?') + 1) : '');
+  for (const k of [...params.keys()]) if (['api_key', 'apikey', 'key'].includes(k.toLowerCase())) params.delete(k);
+  const qs = params.toString();
+  const target = `${base(cfg().url)}/${jfPath}${qs ? '?' + qs : ''}`;
+  const headers = { Authorization: authHeader() };
   if (req.headers.range) headers.Range = req.headers.range;
   return fetch(target, { headers });
 }
