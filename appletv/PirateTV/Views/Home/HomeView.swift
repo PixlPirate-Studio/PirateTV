@@ -129,7 +129,7 @@ struct BillboardView: View {
                     Text(slide.type == "series" ? "S E R I E S" : "F I L M").font(.caption.weight(.heavy)).foregroundStyle(Theme.accent)
                 }
                 if let logo = slide.logo {
-                    RemoteImage(path: logo, width: 900, contentMode: .fit)
+                    RemoteImage(path: logo, width: 900, contentMode: .fit, transparentWhileMissing: true)
                         .frame(maxWidth: 640, maxHeight: 200, alignment: .leading)
                 } else {
                     Text(slide.displayTitle)

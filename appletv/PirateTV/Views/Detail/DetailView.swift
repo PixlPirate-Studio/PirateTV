@@ -59,7 +59,7 @@ struct DetailView: View {
 
             VStack(alignment: .leading, spacing: 18) {
                 if let logo = main.logo {
-                    RemoteImage(path: logo, width: 900, contentMode: .fit).frame(maxWidth: 700, maxHeight: 220, alignment: .leading)
+                    RemoteImage(path: logo, width: 900, contentMode: .fit, transparentWhileMissing: true).frame(maxWidth: 700, maxHeight: 220, alignment: .leading)
                 } else {
                     Text(main.displayTitle).font(.system(size: 72, weight: .heavy)).lineLimit(2).minimumScaleFactor(0.6)
                 }

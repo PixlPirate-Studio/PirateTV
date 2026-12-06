@@ -6,6 +6,8 @@ struct RemoteImage: View {
     var width: Int = 600
     var contentMode: ContentMode = .fill
     var placeholder: String? = nil
+    /// Logos sit on top of artwork, so if one is missing nothing should be drawn (not a dark box).
+    var transparentWhileMissing = false
 
     var body: some View {
         AsyncImage(url: API.shared.imageURL(path, width: width), transaction: Transaction(animation: .easeIn(duration: 0.25))) { phase in
@@ -13,6 +15,9 @@ struct RemoteImage: View {
             case .success(let img):
                 img.resizable().aspectRatio(contentMode: contentMode)
             default:
+                if transparentWhileMissing {
+                    Color.clear
+                } else {
                 ZStack {
                     Theme.card
                     if let placeholder {
@@ -22,6 +27,7 @@ struct RemoteImage: View {
                             .foregroundStyle(.white.opacity(0.85))
                             .padding(16)
                     }
+                }
                 }
             }
         }
@@ -103,14 +109,14 @@ struct MediaCard: View {
         } else if item.type == "episode" {
             VStack(alignment: .leading, spacing: 2) {
                 if let logo = item.logo {
-                    RemoteImage(path: logo, width: 400, contentMode: .fit).frame(maxWidth: 220, maxHeight: 60, alignment: .leading)
+                    RemoteImage(path: logo, width: 400, contentMode: .fit, transparentWhileMissing: true).frame(maxWidth: 220, maxHeight: 60, alignment: .leading)
                 } else if let s = item.seriesTitle {
                     Text(s).font(.callout.weight(.bold)).lineLimit(1)
                 }
                 Text("\(item.episodeLabel ?? "") \(item.displayTitle)").font(.caption).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
             }
         } else if let logo = item.logo {
-            RemoteImage(path: logo, width: 500, contentMode: .fit).frame(maxWidth: 260, maxHeight: 80, alignment: .bottomLeading)
+            RemoteImage(path: logo, width: 500, contentMode: .fit, transparentWhileMissing: true).frame(maxWidth: 260, maxHeight: 80, alignment: .bottomLeading)
         } else {
             Text(item.displayTitle).font(.system(size: 26, weight: .heavy)).lineLimit(2).shadow(radius: 6)
         }

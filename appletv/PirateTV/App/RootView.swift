@@ -97,7 +97,7 @@ struct TopBar: View {
         .frame(height: TopBar.height, alignment: .top)
         .frame(maxWidth: .infinity)
         .background(
-            LinearGradient(colors: [Color.black.opacity(0.85), Color.black.opacity(0.4), .clear], startPoint: .top, endPoint: .bottom)
+            LinearGradient(stops: [.init(color: Theme.bg.opacity(0.97), location: 0), .init(color: Theme.bg.opacity(0.85), location: 0.6), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
         )
         .ignoresSafeArea(edges: .top) // sits right at the top of the screen, like Netflix
         .focusSection()
