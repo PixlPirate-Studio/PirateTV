@@ -47,7 +47,16 @@ struct GuideView: View {
         }
         .background(Theme.bg.ignoresSafeArea())
         .task { await load() }
-        .onDisappear { preview.stop() }
+        .onDisappear { preview.stop(); previewChannel = nil }
+        // The little preview stops while a channel plays full screen, and comes back afterwards.
+        .onChange(of: app.playing?.id) { _, now in
+            if now != nil {
+                preview.stop()
+                previewChannel = nil
+            } else if let s = selected {
+                select(s.channel, s.programme)
+            }
+        }
         .confirmationDialog(askRecord?.programme.title ?? "", isPresented: Binding(get: { askRecord != nil }, set: { if !$0 { askRecord = nil } })) {
             if let a = askRecord {
                 Button("Record This Show") { record(a.channel, a.programme, series: false) }

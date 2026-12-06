@@ -169,6 +169,7 @@ final class PlayerModel: ObservableObject {
         let p = AVPlayer(playerItem: playerItem)
         player = p
         vc?.player = p
+        loading = false // Apple's player shows its own spinner from here on
         statusObserver = playerItem.observe(\.status, options: [.new]) { [weak self] it, _ in
             Task { @MainActor in
                 guard let self else { return }

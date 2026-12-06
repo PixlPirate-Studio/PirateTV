@@ -114,6 +114,10 @@ struct BillboardView: View {
             rotation?.cancel()
             preview.stop()
         }
+        // Nothing plays in the banner while something is playing full screen.
+        .onChange(of: app.playing?.id) { _, now in
+            if now != nil { rotation?.cancel(); preview.stop() } else { restart() }
+        }
     }
 
     @ViewBuilder private var kicker: some View {

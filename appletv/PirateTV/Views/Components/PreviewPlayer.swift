@@ -40,7 +40,8 @@ final class PreviewController: ObservableObject {
             do {
                 var info: PlayInfo?
                 if item.isLive {
-                    info = try await API.shared.play(["source": "live", "id": AnyCodable(item.id)])
+                    // Marked as a preview, so it never takes the IPTV connection away from what you're watching.
+                    info = try await API.shared.play(["source": "live", "id": AnyCodable(item.id), "preview": true])
                 } else if allowTrailers, item.hasTrailer == true {
                     var body: [String: AnyCodable] = ["source": AnyCodable(item.source ?? ""), "id": AnyCodable(item.id)]
                     if let yt = item.trailerYt { body["trailerYt"] = AnyCodable(yt) }
