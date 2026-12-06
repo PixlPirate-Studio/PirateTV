@@ -21,7 +21,6 @@ struct LibraryView: View {
     var body: some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 26) {
-                Text(title).font(.system(size: 64, weight: .heavy))
                 controls
                 if let error {
                     MessageView(icon: "exclamationmark.triangle", title: "Can't load \(title)", message: error) { Task { await reload() } }
@@ -35,7 +34,7 @@ struct LibraryView: View {
                 }
                 if loading { ProgressView().frame(maxWidth: .infinity) }
             }
-            .padding(.horizontal, 80).padding(.vertical, 50)
+            .padding(.horizontal, 80).padding(.top, 10).padding(.bottom, 50)
         }
         .background(Theme.bg.ignoresSafeArea())
         .task {

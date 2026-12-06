@@ -10,8 +10,7 @@ struct DVRView: View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 30) {
                 HStack(spacing: 18) {
-                    Text("DVR").font(.system(size: 64, weight: .heavy)).padding(.trailing, 30)
-                    ForEach(["Recorded", "Coming Up", "Series"], id: \.self) { t in
+                                        ForEach(["Recorded", "Coming Up", "Series"], id: \.self) { t in
                         Button(t) { tab = t }.buttonStyle(.bordered).tint(tab == t ? Theme.accent : nil)
                     }
                 }
@@ -29,7 +28,7 @@ struct DVRView: View {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 500)
                 }
             }
-            .padding(.horizontal, 80).padding(.vertical, 50)
+            .padding(.horizontal, 80).padding(.top, 10).padding(.bottom, 50)
         }
         .background(Theme.bg.ignoresSafeArea())
         .task { await load() }

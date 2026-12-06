@@ -29,6 +29,8 @@ struct DetailView: View {
         .ignoresSafeArea(edges: .top)
         .background(Theme.bg.ignoresSafeArea())
         .task { await load() }
+        .onAppear { app.detailDepth += 1 }
+        .onDisappear { app.detailDepth = max(0, app.detailDepth - 1) }
         .sheet(item: $streamsFor) { target in
             StreamPicker(target: target).environmentObject(app)
         }

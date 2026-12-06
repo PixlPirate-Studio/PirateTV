@@ -10,17 +10,17 @@ struct RootView: View {
             if serverURL.isEmpty {
                 ConnectView()
             } else {
-                TabView(selection: $tab) {
-                    Tab("Search", systemImage: "magnifyingglass", value: "search") { BrowseStack { SearchView() } }
-                    Tab("Home", systemImage: "house.fill", value: "home") { BrowseStack { HomeView() } }
-                    Tab("Live TV", systemImage: "dot.radiowaves.left.and.right", value: "live") { BrowseStack { GuideView() } }
-                    Tab("Movies", systemImage: "film", value: "movies") { BrowseStack { LibraryView(kind: "movies", title: "Movies") } }
-                    Tab("Shows", systemImage: "tv", value: "shows") { BrowseStack { LibraryView(kind: "shows", title: "Shows") } }
-                    Tab("Music", systemImage: "music.note", value: "music") { BrowseStack { LibraryView(kind: "music", title: "Music") } }
-                    Tab("DVR", systemImage: "record.circle", value: "dvr") { BrowseStack { DVRView() } }
-                    Tab("Settings", systemImage: "gearshape", value: "settings") { NavigationStack { SettingsView() } }
+                // Netflix-style: tabs across the top, small logo on the left, settings on the right.
+                ZStack(alignment: .top) {
+                    content
+                        .padding(.top, tab == "home" || app.detailDepth > 0 ? 0 : TopBar.height)
+                        .id(tab)
+                    if app.detailDepth == 0 {
+                        TopBar(tab: $tab)
+                            .transition(.opacity)
+                    }
                 }
-                .tabViewStyle(.sidebarAdaptable)
+                .animation(.easeInOut(duration: 0.2), value: app.detailDepth)
             }
         }
         .background(Theme.bg.ignoresSafeArea())
@@ -28,18 +28,95 @@ struct RootView: View {
             PlayerScreen(request: req)
                 .environmentObject(app)
         }
-        .overlay(alignment: .top) {
+        .overlay(alignment: .bottom) {
             if let t = app.toast {
                 Text(t)
                     .font(.headline)
                     .padding(.horizontal, 30).padding(.vertical, 16)
                     .background(.ultraThinMaterial, in: Capsule())
-                    .padding(.top, 40)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .padding(.bottom, 50)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .animation(.easeInOut, value: app.toast)
         .task { await app.loadPrefs() }
+    }
+}
+
+extension RootView {
+    @ViewBuilder var content: some View {
+        switch tab {
+        case "search": BrowseStack { SearchView() }
+        case "live": BrowseStack { GuideView() }
+        case "movies": BrowseStack { LibraryView(kind: "movies", title: "Movies") }
+        case "shows": BrowseStack { LibraryView(kind: "shows", title: "Shows") }
+        case "music": BrowseStack { LibraryView(kind: "music", title: "Music") }
+        case "dvr": BrowseStack { DVRView() }
+        case "settings": NavigationStack { SettingsView() }
+        default: BrowseStack { HomeView() }
+        }
+    }
+}
+
+/// The bar across the top: logo on the left, tabs in the middle, settings on the right.
+struct TopBar: View {
+    static let height: CGFloat = 150
+    @Binding var tab: String
+    private let tabs: [(id: String, title: String)] = [("home", "Home"), ("live", "Live TV"), ("movies", "Movies"), ("shows", "Shows"), ("music", "Music"), ("dvr", "DVR")]
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Image("Logo")
+                .resizable()
+                .frame(width: 64, height: 64)
+                .accessibilityLabel("PirateTV")
+            Spacer()
+            HStack(spacing: 10) {
+                Button { tab = "search" } label: { Image(systemName: "magnifyingglass").font(.system(size: 30, weight: .semibold)) }
+                    .buttonStyle(TopTabStyle(selected: tab == "search"))
+                    .accessibilityLabel("Search")
+                ForEach(tabs, id: \.id) { t in
+                    Button(t.title) { tab = t.id }
+                        .buttonStyle(TopTabStyle(selected: tab == t.id))
+                }
+            }
+            Spacer()
+            Button { tab = "settings" } label: { Image(systemName: "gearshape.fill").font(.system(size: 30, weight: .semibold)) }
+                .buttonStyle(TopTabStyle(selected: tab == "settings"))
+                .accessibilityLabel("Settings")
+        }
+        .padding(.horizontal, 80)
+        .padding(.top, 40)
+        .frame(height: TopBar.height, alignment: .top)
+        .frame(maxWidth: .infinity)
+        .background(
+            LinearGradient(colors: [Theme.bg.opacity(0.95), Theme.bg.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+        )
+        .focusSection()
+    }
+}
+
+/// A tab in the top bar: plain text, a soft pill when it's the open tab, white when highlighted.
+struct TopTabStyle: ButtonStyle {
+    let selected: Bool
+    func makeBody(configuration: Configuration) -> some View { Pill(configuration: configuration, selected: selected) }
+
+    private struct Pill: View {
+        let configuration: ButtonStyleConfiguration
+        let selected: Bool
+        @Environment(\.isFocused) private var focused
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: 29, weight: .semibold))
+                .foregroundStyle(focused ? Color.black : (selected ? Color.white : Color.white.opacity(0.65)))
+                .padding(.horizontal, 26)
+                .padding(.vertical, 12)
+                .background(Capsule().fill(focused ? Color.white : (selected ? Color.white.opacity(0.16) : Color.clear)))
+                .scaleEffect(focused ? 1.06 : 1)
+                .animation(.easeOut(duration: 0.15), value: focused)
+        }
     }
 }
 

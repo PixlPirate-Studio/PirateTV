@@ -26,6 +26,7 @@ final class AppState: ObservableObject {
     @Published var toast: String?
     @Published var prefs = PlaybackPrefs(autoSkipIntro: false, autoSkipCredits: false, autoPlayNext: true, autoPlayTrailers: true, subtitleLanguage: "eng")
     @Published var homeVersion = 0   // bump to make Home reload (after hiding something, etc.)
+    @Published var detailDepth = 0   // details pages open; the top bar hides while one is showing
 
     func play(_ item: MediaItem, stream: StreamOption? = nil, queue: [MediaItem] = []) {
         playing = PlayRequest(item: item, stream: stream, queue: queue)
