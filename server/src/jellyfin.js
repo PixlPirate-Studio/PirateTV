@@ -290,6 +290,24 @@ export async function trailerSource(id) {
   return null;
 }
 
+// ---- watch progress, watched, My List ------------------------------------
+
+export async function reportProgress({ id, positionTicks, paused, playSession, mediaSourceId, event }) {
+  const body = JSON.stringify({ ItemId: id, PositionTicks: Math.round(positionTicks || 0), IsPaused: !!paused, PlaySessionId: playSession, MediaSourceId: mediaSourceId, CanSeek: true });
+  const path = event === 'start' ? '/Sessions/Playing' : event === 'stop' ? '/Sessions/Playing/Stopped' : '/Sessions/Playing/Progress';
+  await jf(path, { method: 'POST', body });
+}
+
+export async function setPlayed(id, played) {
+  const u = await userId();
+  await jf(`/Users/${u}/PlayedItems/${id}`, { method: played ? 'POST' : 'DELETE' });
+}
+
+export async function setFavorite(id, fav) {
+  const u = await userId();
+  await jf(`/Users/${u}/FavoriteItems/${id}`, { method: fav ? 'POST' : 'DELETE' });
+}
+
 // Fetches something from Jellyfin with the key attached, keeping the original query and byte range.
 export function upstream(req, jfPath) {
   // Newer Jellyfin (10.11+) refuses keys sent in the address (api_key=…), so the key always goes in a header.
