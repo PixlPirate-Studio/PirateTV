@@ -86,6 +86,8 @@ final class PlayerModel: ObservableObject {
     private var audioOverlay: UIHostingController<AudioArtwork>?
 
     var isJellyfin: Bool { item?.source == "jellyfin" && item?.type != "trailer" }
+    /// Movies and episodes (from Jellyfin or add-ons) can look for subtitles online.
+    var canFindSubtitles: Bool { item?.type != "trailer" && (isJellyfin || stream != nil) && info?.isAudio != true }
 
     func attach(_ vc: AVPlayerViewController) {
         self.vc = vc
@@ -145,7 +147,8 @@ final class PlayerModel: ObservableObject {
             return try await API.shared.post("/api/trailer", body)
         }
         if let stream {
-            return try await API.shared.play(["source": "stream", "stream": AnyCodable(stream)])
+            // The title's id lets the server add downloaded subtitles and skip-intro times.
+            return try await API.shared.play(["source": "stream", "stream": AnyCodable(stream), "key": AnyCodable(item.id), "type": AnyCodable(item.type ?? "movie")])
         }
         var body: [String: AnyCodable] = ["source": AnyCodable(item.source ?? "jellyfin"), "id": AnyCodable(item.id)]
         if let audioIndex { body["audioIndex"] = AnyCodable(audioIndex) }
@@ -348,24 +351,22 @@ final class PlayerModel: ObservableObject {
         }
     }
 
-    /// After downloading subtitles, ask Jellyfin again for the track list and switch to the new one.
-    func reloadSubtitleList(pickNewest: Bool) async {
-        guard let item, isJellyfin else { return }
-        let before = Set(info?.subtitles?.map(\.index) ?? [])
-        for _ in 0..<6 {
-            try? await Task.sleep(nanoseconds: 2_500_000_000)
-            if let fresh: PlayInfo = try? await API.shared.play(["source": "jellyfin", "id": AnyCodable(item.id)]) {
-                let added = (fresh.subtitles ?? []).filter { !before.contains($0.index) }
-                info?.subtitles = fresh.subtitles
-                if let s = fresh.playSession { Task { try? await API.shared.send("/api/jf/progress", ["id": AnyCodable(item.id), "playSession": AnyCodable(s), "event": "stop"]) } }
-                if pickNewest, let newest = added.last {
-                    selectSubtitle(newest)
-                    app?.show("Subtitles added")
-                    return
-                }
-            }
-        }
-        buildMenus()
+    /// A subtitle you just downloaded: add it to the list and switch to it.
+    func addDownloadedSubtitle(_ track: SubtitleTrack) {
+        if info?.subtitles == nil { info?.subtitles = [] }
+        info?.subtitles?.removeAll { $0.index == track.index }
+        info?.subtitles?.append(track)
+        selectSubtitle(track)
+        app?.show("Subtitles added")
+    }
+
+    /// What the server needs to find subtitles for whatever is playing.
+    var subtitleSearchQuery: String {
+        guard let item else { return "" }
+        if isJellyfin { return "source=jellyfin&id=\(item.id)" }
+        var q = "id=\(API.esc(item.id))&type=\(item.type ?? "movie")"
+        if let t = (item.seriesTitle ?? item.title)?.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) { q += "&title=\(t)" }
+        return q
     }
 
     // MARK: audio-only (music)
@@ -394,7 +395,7 @@ final class PlayerModel: ObservableObject {
                 let name = (s.title ?? s.language ?? "Track \(s.index)") + (s.isText == true ? "" : " (burned in)")
                 subItems.append(UIAction(title: name, state: selectedSubtitle == s.index ? .on : .off) { [weak self] _ in self?.selectSubtitle(s) })
             }
-            if isJellyfin {
+            if canFindSubtitles {
                 subItems.append(UIAction(title: "Find Subtitles Online…", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in self?.showSubtitleSearch = true })
             }
             menus.append(UIMenu(title: "Subtitles", image: UIImage(systemName: "captions.bubble"), children: subItems))
@@ -589,16 +590,18 @@ struct SubtitleSearchView: View {
                 }
                 if let results {
                     if results.isEmpty {
-                        Text("Nothing found. Make sure the OpenSubtitles plugin is set up in Jellyfin.").foregroundStyle(Theme.dim).padding()
+                        Text("Nothing found in this language. Try another one above.").foregroundStyle(Theme.dim).padding()
                     }
                     List(results) { r in
                         Button {
                             Task {
                                 do {
-                                    try await API.shared.send("/api/subtitles/download", ["id": AnyCodable(model.item?.id ?? ""), "subtitleId": AnyCodable(r.id)])
-                                    model.app?.show("Downloading subtitles…")
+                                    let track: SubtitleTrack = try await API.shared.post("/api/subtitles/download", [
+                                        "key": AnyCodable(model.item?.id ?? ""), "fileId": AnyCodable(r.id),
+                                        "lang": AnyCodable(language), "title": AnyCodable(r.name ?? ""),
+                                    ])
                                     dismiss()
-                                    await model.reloadSubtitleList(pickNewest: true)
+                                    model.addDownloadedSubtitle(track)
                                 } catch { self.error = error.localizedDescription }
                             }
                         } label: {
@@ -623,8 +626,8 @@ struct SubtitleSearchView: View {
     func search() async {
         results = nil
         error = nil
-        guard let id = model.item?.id else { return }
-        do { results = try await API.shared.get("/api/subtitles/search/\(id)?lang=\(language)") }
+        guard model.item != nil else { return }
+        do { results = try await API.shared.get("/api/subtitles/search?\(model.subtitleSearchQuery)&lang=\(language)") }
         catch { self.error = error.localizedDescription }
     }
 }

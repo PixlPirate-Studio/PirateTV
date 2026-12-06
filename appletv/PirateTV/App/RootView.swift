@@ -137,7 +137,10 @@ extension AppState {
         case "download":
             return true
         case "jellyfin":
-            if item.type == "episode" || item.type == "track" { play(item); return true }
+            if item.type == "episode" { play(item); return true }
+            return false
+        case "music":
+            if item.type == "track" { play(item); return true }
             return false
         default:
             return false

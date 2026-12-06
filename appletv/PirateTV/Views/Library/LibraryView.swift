@@ -40,7 +40,7 @@ struct LibraryView: View {
         .background(Theme.bg.ignoresSafeArea())
         .task {
             if items.isEmpty { await reload() }
-            if kind != "music" { genres = (try? await API.shared.get("/api/genres/\(kind)")) ?? [] }
+            genres = (try? await API.shared.get("/api/genres/\(kind)")) ?? []
         }
         .onChange(of: app.homeVersion) { _, _ in Task { await reload() } }
     }
@@ -55,6 +55,8 @@ struct LibraryView: View {
                     Button { unwatched.toggle(); Task { await reload() } } label: {
                         Label(unwatched ? "Unwatched" : "All", systemImage: unwatched ? "eye.slash" : "eye")
                     }
+                }
+                if !genres.isEmpty {
                     Menu {
                         Button("All Genres") { genre = ""; Task { await reload() } }
                         ForEach(genres, id: \.self) { g in Button(g) { genre = g; Task { await reload() } } }

@@ -35,7 +35,7 @@ struct SettingsView: View {
                 Button("Change Server", role: .destructive) { serverURL = "" }
             }
             Section {
-                Text("Hidden live channels are under Live TV › Hidden Channels. Provider, Jellyfin, Radarr, Sonarr and add-on settings are on the server's web page: \(serverURL)")
+                Text("Hidden live channels are under Live TV › Hidden Channels. Provider, Jellyfin, OpenSubtitles, Radarr, Sonarr and add-on settings are on the server's web page: \(serverURL)")
                     .font(.caption).foregroundStyle(Theme.dim)
             }
         }
@@ -73,9 +73,6 @@ struct LibrariesView: View {
                     }
                 }
             } header: { Text("Turn off a library to keep it out of PirateTV. Hold on one to refresh it.") }
-            Section {
-                NavigationLink("Add a Library…") { AddLibraryView { Task { await load() } } }
-            }
             if let error { Text(error).foregroundStyle(Theme.live) }
         }
         .navigationTitle("Libraries")
@@ -91,68 +88,6 @@ struct LibrariesView: View {
         try? await API.shared.send("/api/libraries/\(lib.id)/hidden", ["on": hidden])
         if let i = libraries.firstIndex(of: lib) { libraries[i].hidden = hidden }
         app.homeVersion += 1
-    }
-}
-
-struct AddLibraryView: View {
-    var onAdded: () -> Void
-    @EnvironmentObject var app: AppState
-    @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    @State private var type = "movies"
-    @State private var folder = ""
-    @State private var folders: [FolderEntry] = []
-    @State private var saving = false
-
-    var body: some View {
-        Form {
-            Section("Library") {
-                TextField("Name (like Kids Movies)", text: $name)
-                Picker("Type", selection: $type) {
-                    Text("Movies").tag("movies")
-                    Text("Shows").tag("shows")
-                    Text("Music").tag("music")
-                    Text("Home Videos").tag("homevideos")
-                    Text("Mixed").tag("mixed")
-                }
-            }
-            Section("Folder on your server: \(folder.isEmpty ? "pick one below" : folder)") {
-                if !folder.isEmpty {
-                    Button { Task { await browse(parent(of: folder)) } } label: { Label("Up a level", systemImage: "arrow.up") }
-                }
-                ForEach(folders) { f in
-                    Button { Task { await browse(f.path) } } label: { Label(f.name, systemImage: "folder") }
-                }
-            }
-            Section {
-                Button(saving ? "Adding…" : "Add Library") { Task { await save() } }
-                    .disabled(name.isEmpty || folder.isEmpty || saving)
-            }
-        }
-        .navigationTitle("Add a Library")
-        .task { await browse("") }
-    }
-
-    private func parent(of p: String) -> String {
-        let trimmed = p.hasSuffix("/") ? String(p.dropLast()) : p
-        guard let i = trimmed.lastIndex(of: "/"), i != trimmed.startIndex else { return "" }
-        return String(trimmed[..<i])
-    }
-
-    func browse(_ path: String) async {
-        folder = path
-        folders = (try? await API.shared.get("/api/browse?path=" + (path.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? path))) ?? []
-    }
-
-    func save() async {
-        saving = true
-        defer { saving = false }
-        do {
-            try await API.shared.send("/api/libraries", ["name": name, "type": type, "path": folder])
-            app.show("\(name) added — Jellyfin is scanning it")
-            onAdded()
-            dismiss()
-        } catch { app.show(error.localizedDescription) }
     }
 }
 

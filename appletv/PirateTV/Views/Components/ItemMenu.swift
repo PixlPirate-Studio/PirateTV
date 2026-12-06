@@ -23,6 +23,10 @@ struct ItemMenu: ViewModifier {
                     Button { run("Stopping recording") { try await API.shared.send("/api/recordings/\(item.id)/stop") } } label: { Label("Stop Recording", systemImage: "stop.circle") }
                 }
                 Button(role: .destructive) { run("Recording deleted") { try await API.shared.send("/api/recordings/\(item.id)", method: "DELETE") } } label: { Label("Delete Recording", systemImage: "trash") }
+            } else if item.source == "music" {
+                if item.type == "track" {
+                    Button { app.play(item) } label: { Label("Play", systemImage: "play.fill") }
+                }
             } else if item.source == "jellyfin" || item.source == "addon" {
                 if item.source == "jellyfin" && item.type != "series" && item.type != "album" {
                     Button { app.play(item) } label: { Label(item.progress ?? 0 > 0.01 ? "Resume" : "Play", systemImage: "play.fill") }
