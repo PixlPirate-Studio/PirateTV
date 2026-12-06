@@ -12,6 +12,9 @@ fs.rmSync(ROOT, { recursive: true, force: true });
 fs.mkdirSync(ROOT, { recursive: true });
 
 const VIEW_IDLE_MS = 45_000;
+const PREVIEW_IDLE_MS = 15_000;
+// Many IPTV providers turn away ffmpeg's default name, so streams are opened as VLC unless you set your own.
+const DEFAULT_UA = 'VLC/3.0.21 LibVLC/3.0.21';
 
 export class TunerBusyError extends Error {}
 
@@ -26,7 +29,7 @@ function videoArgs(mode) {
 export function inputArgs(url, userAgent) {
   const a = ['-hide_banner', '-loglevel', 'error', '-fflags', '+genpts+discardcorrupt'];
   if (/^https?:/i.test(url)) a.push('-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_on_network_error', '1', '-reconnect_delay_max', '5');
-  if (userAgent) a.push('-user_agent', userAgent);
+  a.push('-user_agent', userAgent || DEFAULT_UA);
   a.push('-i', url);
   return a;
 }
@@ -49,7 +52,7 @@ function startTuner(ch, keep = null) {
     path.join(dir, 'index.m3u8'),
   ];
   const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
-  const t = keep || { channelId: ch.id, name: ch.name, dir, holders: new Set(), lastView: 0, started: Date.now(), error: '', restarts: 0 };
+  const t = keep || { channelId: ch.id, name: ch.name, dir, holders: new Set(), lastView: 0, lastPreview: 0, started: Date.now(), error: '', restarts: 0 };
   t.proc = proc;
   t.stopping = false;
   proc.stderr.on('data', (d) => { t.error = String(d).slice(-500); });
@@ -76,11 +79,14 @@ function stopTuner(t) {
   setTimeout(() => fs.rmSync(t.dir, { recursive: true, force: true }), 3000);
 }
 
+const watched = (t) => Date.now() - t.lastView < VIEW_IDLE_MS;
 function inUse(t) {
-  return t.holders.size > 0 || Date.now() - t.lastView < VIEW_IDLE_MS;
+  return t.holders.size > 0 || watched(t) || Date.now() - t.lastPreview < PREVIEW_IDLE_MS;
 }
 
-// Gets a running tuner for a channel. holder is 'view' or 'rec:<id>'.
+// Gets a running tuner for a channel. holder is 'view' (full screen), 'preview' (the small muted
+// previews in the banner and guide) or 'rec:<id>' (a recording).
+// Who wins when there aren't enough lines: recordings, then what you're watching, then previews.
 export function acquire(channelId, holder) {
   const ch = getChannel(channelId);
   if (!ch) throw new Error('Channel not found');
@@ -88,14 +94,20 @@ export function acquire(channelId, holder) {
   if (!t) {
     const max = Math.max(1, Number(getSettings().iptv.maxConnections) || 1);
     if (tuners.size >= max) {
-      // Free a line: drop a channel that's only being watched (you changed channels).
-      const victim = [...tuners.values()].find((x) => x.holders.size === 0);
-      if (!victim) throw new TunerBusyError('All your IPTV connections are busy recording');
+      const free = [...tuners.values()].filter((x) => x.holders.size === 0);
+      const previewOnly = free.filter((x) => !watched(x));
+      const victim = holder === 'preview' ? previewOnly[0] : (previewOnly[0] || free[0]);
+      if (!victim) {
+        throw new TunerBusyError(holder === 'preview'
+          ? 'No free connection for a preview'
+          : 'All your IPTV connections are busy recording');
+      }
       stopTuner(victim);
     }
     t = startTuner(ch);
   }
   if (holder === 'view') t.lastView = Date.now();
+  else if (holder === 'preview') t.lastPreview = Date.now();
   else t.holders.add(holder);
   return t;
 }
@@ -120,9 +132,10 @@ export async function waitForPlaylist(t, ms = 20000) {
 
 export function tunerDir(channelId) { return tuners.get(channelId)?.dir; }
 
-export function touch(channelId) {
+export function touch(channelId, preview = false) {
   const t = tuners.get(channelId);
-  if (t) t.lastView = Date.now();
+  if (!t) return;
+  if (preview) t.lastPreview = Date.now(); else t.lastView = Date.now();
 }
 
 export function list() {

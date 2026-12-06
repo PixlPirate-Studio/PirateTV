@@ -38,9 +38,10 @@ const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((e) => {
 });
 
 // Adds the access key to every address inside an HLS playlist, so the Apple TV player can fetch the pieces.
-function rewritePlaylist(text, key) {
-  if (!key) return text;
-  const add = (u) => (u.includes('key=') ? u : u + (u.includes('?') ? '&' : '?') + 'key=' + encodeURIComponent(key));
+function rewritePlaylist(text, key, extra = '') {
+  if (!key && !extra) return text;
+  const params = [key ? 'key=' + encodeURIComponent(key) : '', extra].filter(Boolean).join('&');
+  const add = (u) => (u.includes('key=') ? u : u + (u.includes('?') ? '&' : '?') + params);
   return text.split('\n').map((line) => {
     const l = line.trim();
     if (!l) return line;
@@ -49,10 +50,10 @@ function rewritePlaylist(text, key) {
   }).join('\n');
 }
 
-function sendPlaylist(res, file, key) {
+function sendPlaylist(res, file, key, extra = '') {
   res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
   res.setHeader('Cache-Control', 'no-cache');
-  res.send(rewritePlaylist(fs.readFileSync(file, 'utf8'), key));
+  res.send(rewritePlaylist(fs.readFileSync(file, 'utf8'), key, extra));
 }
 
 function sendPiece(res, dir, name) {
@@ -121,12 +122,13 @@ app.post('/api/channels/:id/favorite', toggle('favorites'));
 app.post('/api/channels/:id/hidden', toggle('hidden'));
 
 app.get('/api/live/:id/index.m3u8', wrap(async (req, res) => {
-  const t = tuner.acquire(req.params.id, 'view');
+  const preview = req.query.preview === '1';
+  const t = tuner.acquire(req.params.id, preview ? 'preview' : 'view');
   const file = await tuner.waitForPlaylist(t);
-  sendPlaylist(res, file, keyOf(req));
+  sendPlaylist(res, file, keyOf(req), preview ? 'preview=1' : '');
 }));
 app.get('/api/live/:id/:piece', (req, res) => {
-  tuner.touch(req.params.id);
+  tuner.touch(req.params.id, req.query.preview === '1');
   const dir = tuner.tunerDir(req.params.id);
   if (!dir) return res.status(404).end();
   sendPiece(res, dir, req.params.piece);
@@ -302,7 +304,16 @@ app.post('/api/play', wrap(async (req, res) => {
   if (b.source === 'live') {
     const ch = iptv.getChannel(b.id);
     if (!ch) throw new Error('Channel not found');
-    return res.json({ url: `/api/live/${ch.id}/index.m3u8`, live: true, title: ch.name });
+    // Start the channel now, so a problem comes back as a clear message instead of a player error.
+    const preview = !!b.preview;
+    const t = tuner.acquire(ch.id, preview ? 'preview' : 'view');
+    try {
+      await tuner.waitForPlaylist(t);
+    } catch (e) {
+      console.warn(`Channel ${ch.name} failed to start: ${e.message}`);
+      throw new Error(`${ch.name} didn't start. ${e.message}`);
+    }
+    return res.json({ url: `/api/live/${ch.id}/index.m3u8${preview ? '?preview=1' : ''}`, live: true, title: ch.name });
   }
   if (b.source === 'recording') {
     const rec = getState().recordings.find((r) => r.id === b.id);
