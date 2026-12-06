@@ -4,6 +4,7 @@ struct RootView: View {
     @EnvironmentObject var app: AppState
     @AppStorage("serverURL") private var serverURL = ""
     @State private var tab = "home"
+    @FocusState private var focusedTab: String?
 
     var body: some View {
         Group {
@@ -15,8 +16,11 @@ struct RootView: View {
                     content
                         .padding(.top, tab == "home" || app.detailDepth > 0 ? 0 : TopBar.height)
                         .id(tab)
+                        // Back on a tab's main page goes up to the top bar. Pressing Back again
+                        // from the top bar closes the app, like Netflix.
+                        .onExitCommand(perform: app.pageDepth == 0 ? { focusedTab = tab } : nil)
                     if app.detailDepth == 0 {
-                        TopBar(tab: $tab)
+                        TopBar(tab: $tab, focus: $focusedTab)
                             .transition(.opacity)
                     }
                 }
@@ -62,6 +66,7 @@ extension RootView {
 struct TopBar: View {
     static let height: CGFloat = 150
     @Binding var tab: String
+    var focus: FocusState<String?>.Binding
     private let tabs: [(id: String, title: String)] = [("home", "Home"), ("live", "Live TV"), ("movies", "Movies"), ("shows", "Shows"), ("music", "Music"), ("dvr", "DVR")]
 
     var body: some View {
@@ -70,15 +75,18 @@ struct TopBar: View {
             HStack(spacing: 10) {
                 Button { tab = "search" } label: { Image(systemName: "magnifyingglass").font(.system(size: 30, weight: .semibold)) }
                     .buttonStyle(TopTabStyle(selected: tab == "search"))
+                    .focused(focus, equals: "search")
                     .accessibilityLabel("Search")
                 ForEach(tabs, id: \.id) { t in
                     Button(t.title) { tab = t.id }
                         .buttonStyle(TopTabStyle(selected: tab == t.id))
+                        .focused(focus, equals: t.id)
                 }
             }
             Spacer()
             Button { tab = "settings" } label: { Image(systemName: "gearshape.fill").font(.system(size: 30, weight: .semibold)) }
                 .buttonStyle(TopTabStyle(selected: tab == "settings"))
+                .focused(focus, equals: "settings")
                 .accessibilityLabel("Settings")
         }
         .padding(.horizontal, 80)

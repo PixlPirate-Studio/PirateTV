@@ -76,6 +76,7 @@ struct LibrariesView: View {
             if let error { Text(error).foregroundStyle(Theme.live) }
         }
         .navigationTitle("Libraries")
+        .countsAsPage()
         .task { await load() }
     }
 
@@ -116,6 +117,7 @@ struct HiddenView: View {
             }
         }
         .navigationTitle("Hidden Titles")
+        .countsAsPage()
         .task { hidden = (try? await API.shared.get("/api/hidden")) ?? [] }
     }
 }
@@ -138,11 +140,26 @@ struct DownloadsView: View {
             } else { ProgressView() }
         }
         .navigationTitle("Coming to Your Server")
+        .countsAsPage()
         .task {
             while !Task.isCancelled {
                 list = (try? await API.shared.get("/api/downloads")) ?? []
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
             }
         }
+    }
+}
+
+extension View {
+    /// Marks a page opened on top of a tab, so the remote's Back button returns to the previous page.
+    func countsAsPage() -> some View { modifier(PageCounter()) }
+}
+
+private struct PageCounter: ViewModifier {
+    @EnvironmentObject var app: AppState
+    func body(content: Content) -> some View {
+        content
+            .onAppear { app.pageDepth += 1 }
+            .onDisappear { app.pageDepth = max(0, app.pageDepth - 1) }
     }
 }

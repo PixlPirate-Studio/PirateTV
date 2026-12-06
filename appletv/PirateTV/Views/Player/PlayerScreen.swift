@@ -63,7 +63,7 @@ struct PlayerControllerView: UIViewControllerRepresentable {
 // MARK: - The player's brain
 
 @MainActor
-final class PlayerModel: ObservableObject {
+final class PlayerModel: NSObject, ObservableObject {
     @Published var loading = true
     @Published var loadingText = "Loading…"
     @Published var error: String?
@@ -85,7 +85,8 @@ final class PlayerModel: ObservableObject {
     private var lastReport = Date.distantPast
     private var shownActions = ""
     private var skippedSegments = Set<Double>()
-    private var favoriteChannels: [Channel] = []
+    private var favoriteChannels: [Channel] { channels.filter(\.favorite) }
+    private var channels: [Channel] = []   // the guide's channels, in order, for channel up/down
 
     // Subtitles
     let subtitles = SubtitleModel()
@@ -100,6 +101,13 @@ final class PlayerModel: ObservableObject {
 
     func attach(_ vc: AVPlayerViewController) {
         self.vc = vc
+        // Live TV: double-click left/right on the remote's clickpad for the previous/next channel.
+        for (press, action) in [(UIPress.PressType.leftArrow, #selector(previousChannel)), (UIPress.PressType.rightArrow, #selector(nextChannel))] {
+            let g = UITapGestureRecognizer(target: self, action: action)
+            g.allowedPressTypes = [NSNumber(value: press.rawValue)]
+            g.numberOfTapsRequired = 2
+            vc.view.addGestureRecognizer(g)
+        }
         vc.speeds = [AVPlaybackSpeed(rate: 0.75, localizedName: "0.75×"), AVPlaybackSpeed(rate: 1, localizedName: "1×"), AVPlaybackSpeed(rate: 1.25, localizedName: "1.25×"), AVPlaybackSpeed(rate: 1.5, localizedName: "1.5×"), AVPlaybackSpeed(rate: 2, localizedName: "2×")]
         let host = UIHostingController(rootView: SubtitleOverlay(model: subtitles))
         host.view.backgroundColor = .clear
@@ -115,11 +123,25 @@ final class PlayerModel: ObservableObject {
         setupAudioArtwork()
     }
 
+    @objc private func previousChannel() { changeChannel(by: -1) }
+    @objc private func nextChannel() { changeChannel(by: 1) }
+
+    private func changeChannel(by step: Int) {
+        guard let item, item.isLive, !channels.isEmpty else { return }
+        let i = channels.firstIndex { $0.id == item.id } ?? 0
+        let next = channels[(i + step + channels.count) % channels.count]
+        app?.show("\(next.num)  \(next.name)")
+        load(next.asItem)
+    }
+
     func start(_ req: PlayRequest) {
         queue = req.queue.filter { $0.id != req.item.id }
         load(req.item, stream: req.stream)
         if req.item.isLive {
-            Task { favoriteChannels = ((try? await API.shared.get("/api/channels", as: [Channel].self)) ?? []).filter(\.favorite) }
+            Task {
+                channels = (try? await API.shared.get("/api/channels", as: [Channel].self)) ?? []
+                buildMenus()
+            }
         }
     }
 
