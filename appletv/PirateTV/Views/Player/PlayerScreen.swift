@@ -17,6 +17,7 @@ struct PlayerScreen: View {
                 MessageView(icon: "exclamationmark.triangle", title: "Can't play this", message: error) { model.retry() }
             } else {
                 PlayerControllerView(model: model).ignoresSafeArea()
+                    .disabled(model.showSubtitleSearch)
                 if model.loading {
                     VStack(spacing: 20) {
                         ProgressView()
@@ -24,10 +25,14 @@ struct PlayerScreen: View {
                     }
                 }
             }
+            // Find Subtitles opens as a solid panel on top of the paused video (not a see-through sheet).
+            if model.showSubtitleSearch {
+                SubtitleSearchView(model: model)
+                    .transition(.opacity)
+                    .onExitCommand { model.closeSubtitleSearch() }
+            }
         }
-        .sheet(isPresented: $model.showSubtitleSearch) {
-            SubtitleSearchView(model: model)
-        }
+        .animation(.easeInOut(duration: 0.2), value: model.showSubtitleSearch)
         .onAppear {
             model.app = app
             model.close = { dismiss() }
@@ -371,6 +376,17 @@ final class PlayerModel: ObservableObject {
         }
     }
 
+    private var wasPlayingBeforeSearch = false
+    func openSubtitleSearch() {
+        wasPlayingBeforeSearch = (player?.rate ?? 0) > 0
+        player?.pause()
+        showSubtitleSearch = true
+    }
+    func closeSubtitleSearch() {
+        showSubtitleSearch = false
+        if wasPlayingBeforeSearch { player?.play() }
+    }
+
     /// A subtitle you just downloaded: add it to the list and switch to it.
     func addDownloadedSubtitle(_ track: SubtitleTrack) {
         if info?.subtitles == nil { info?.subtitles = [] }
@@ -416,7 +432,7 @@ final class PlayerModel: ObservableObject {
                 subItems.append(UIAction(title: name, state: selectedSubtitle == s.index ? .on : .off) { [weak self] _ in self?.selectSubtitle(s) })
             }
             if canFindSubtitles {
-                subItems.append(UIAction(title: "Find Subtitles Online…", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in self?.showSubtitleSearch = true })
+                subItems.append(UIAction(title: "Find Subtitles Online…", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in self?.openSubtitleSearch() })
             }
             menus.append(UIMenu(title: "Subtitles", image: UIImage(systemName: "captions.bubble"), children: subItems))
 
@@ -589,58 +605,100 @@ struct AudioArtwork: View {
 
 struct SubtitleSearchView: View {
     @ObservedObject var model: PlayerModel
-    @Environment(\.dismiss) private var dismiss
     @State private var results: [RemoteSubtitle]?
     @State private var error: String?
+    @State private var downloading: String?
     @State private var language = UserDefaults.standard.string(forKey: "subtitleSearchLang") ?? "eng"
+    @FocusState private var focusedLanguage: String?
     private let languages = [("eng", "English"), ("spa", "Spanish"), ("fre", "French"), ("ger", "German"), ("ita", "Italian"), ("por", "Portuguese"), ("jpn", "Japanese")]
 
     var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 20) {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 16) {
-                        ForEach(languages, id: \.0) { code, name in
-                            Button(name) { language = code; UserDefaults.standard.set(code, forKey: "subtitleSearchLang"); Task { await search() } }
-                                .buttonStyle(.bordered)
-                                .tint(language == code ? Theme.accent : nil)
-                        }
-                    }
-                    .padding(20)
+        ZStack {
+            // Solid background so the movie's info never shows through.
+            Theme.bg.opacity(0.97).ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 24) {
+                HStack {
+                    Text("Find Subtitles").font(.system(size: 52, weight: .bold))
+                    Spacer()
+                    Button("Close") { model.closeSubtitleSearch() }
                 }
-                if let results {
-                    if results.isEmpty {
-                        Text("Nothing found in this language. Try another one above.").foregroundStyle(Theme.dim).padding()
-                    }
-                    List(results) { r in
-                        Button {
-                            Task {
-                                do {
-                                    let track: SubtitleTrack = try await API.shared.post("/api/subtitles/download", [
-                                        "key": AnyCodable(model.item?.id ?? ""), "fileId": AnyCodable(r.id),
-                                        "lang": AnyCodable(language), "title": AnyCodable(r.name ?? ""),
-                                    ])
-                                    dismiss()
-                                    model.addDownloadedSubtitle(track)
-                                } catch { self.error = error.localizedDescription }
-                            }
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(r.name ?? "Subtitle").lineLimit(2)
-                                Text([r.provider, r.format?.uppercased(), r.downloads.map { "\($0) downloads" }, r.hearingImpaired == true ? "SDH" : nil].compactMap { $0 }.joined(separator: " · "))
-                                    .font(.caption).foregroundStyle(Theme.dim)
-                            }
+                Text(model.item?.seriesTitle ?? model.item?.displayTitle ?? "").font(.headline).foregroundStyle(Theme.dim)
+                HStack(spacing: 16) {
+                    ForEach(languages, id: \.0) { code, name in
+                        Button(name) {
+                            language = code
+                            UserDefaults.standard.set(code, forKey: "subtitleSearchLang")
+                            Task { await search() }
                         }
+                        .buttonStyle(.bordered)
+                        .tint(language == code ? Theme.accent : nil)
+                        .focused($focusedLanguage, equals: code)
                     }
-                } else if let error {
-                    Text(error).foregroundStyle(Theme.live).padding()
-                } else {
-                    ProgressView().frame(maxWidth: .infinity)
                 }
+                .focusSection()
+
+                Group {
+                    if let error {
+                        Text(error).foregroundStyle(Theme.live)
+                    } else if let results {
+                        if results.isEmpty {
+                            Text("Nothing found in this language. Try another one above.").foregroundStyle(Theme.dim)
+                        } else {
+                            ScrollView(.vertical) {
+                                LazyVStack(alignment: .leading, spacing: 12) {
+                                    ForEach(results) { r in row(r) }
+                                }
+                                .padding(.vertical, 10)
+                            }
+                            .focusSection()
+                        }
+                    } else {
+                        ProgressView().frame(maxWidth: .infinity, minHeight: 200)
+                    }
+                }
+                Spacer(minLength: 0)
             }
-            .navigationTitle("Find Subtitles")
+            .padding(.horizontal, 120)
+            .padding(.vertical, 70)
         }
-        .task { await search() }
+        .task {
+            focusedLanguage = language
+            await search()
+        }
+    }
+
+    private func row(_ r: RemoteSubtitle) -> some View {
+        Button {
+            Task { await download(r) }
+        } label: {
+            HStack(spacing: 20) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(r.name ?? "Subtitle").font(.callout.weight(.semibold)).lineLimit(1)
+                    Text([r.format?.uppercased(), r.downloads.map { "\($0) downloads" }, r.hearingImpaired == true ? "For the hard of hearing (SDH)" : nil].compactMap { $0 }.joined(separator: " · "))
+                        .font(.caption).foregroundStyle(Theme.dim)
+                }
+                Spacer()
+                if downloading == r.id { ProgressView() }
+            }
+            .padding(.horizontal, 20).padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .disabled(downloading != nil)
+    }
+
+    private func download(_ r: RemoteSubtitle) async {
+        downloading = r.id
+        defer { downloading = nil }
+        do {
+            let track: SubtitleTrack = try await API.shared.post("/api/subtitles/download", [
+                "key": AnyCodable(model.item?.id ?? ""), "fileId": AnyCodable(r.id),
+                "lang": AnyCodable(language), "title": AnyCodable(r.name ?? ""),
+            ])
+            model.addDownloadedSubtitle(track)
+            model.closeSubtitleSearch()
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 
     func search() async {
