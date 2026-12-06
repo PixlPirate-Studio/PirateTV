@@ -29,7 +29,8 @@ const DEFAULT_SETTINGS = {
   sonarr: { url: '', apiKey: '' },
   qbittorrent: { url: '', username: '', password: '', category: 'piratetv' },
   addons: [],
-  dvr: { paddingBeforeMin: 1, paddingAfterMin: 5, refreshJellyfin: true },
+  dvr: { paddingBeforeMin: 1, paddingAfterMin: 5 },
+  opensubtitles: { apiKey: '', username: '', password: '' },
   torrent: { cacheGB: 20, idleMinutes: 10 },
   playback: { autoSkipIntro: false, autoSkipCredits: false, autoPlayNext: true, autoPlayTrailers: true, subtitleLanguage: 'eng' },
 };

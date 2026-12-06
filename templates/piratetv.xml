@@ -13,6 +13,7 @@
   <ExtraParams>--device=/dev/dri</ExtraParams>
   <Config Name="Web UI / app port" Target="8790" Default="8790" Mode="tcp" Description="The Apple TV app and settings page connect here." Type="Port" Display="always" Required="true" Mask="false">8790</Config>
   <Config Name="Settings (appdata)" Target="/config" Default="/mnt/user/appdata/piratetv" Mode="rw" Description="Small: settings, favorites, guide cache." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/piratetv</Config>
-  <Config Name="Recordings" Target="/recordings" Default="/mnt/user/Recordings" Mode="rw" Description="Where the DVR saves shows. Add this folder to Jellyfin as a library." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/Recordings</Config>
+  <Config Name="Recordings" Target="/recordings" Default="/mnt/user/Recordings" Mode="rw" Description="Where the DVR saves shows. They only show up in PirateTV." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/Recordings</Config>
+  <Config Name="Music" Target="/music" Default="/mnt/disks/Music/Music" Mode="ro" Description="Your music folder. PirateTV reads it directly (it never changes your files)." Type="Path" Display="always" Required="false" Mask="false">/mnt/disks/Music/Music</Config>
   <Config Name="Streaming cache" Target="/cache" Default="/mnt/user/piratetv-cache" Mode="rw" Description="Temporary pieces for live TV and instant streaming. Keep it OFF the appdata drive; it cleans itself up." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/piratetv-cache</Config>
 </Container>

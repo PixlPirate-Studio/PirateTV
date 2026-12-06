@@ -13,7 +13,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY src ./src
 COPY public ./public
 
-ENV PORT=8790 CONFIG_DIR=/config RECORDINGS_DIR=/recordings CACHE_DIR=/cache NODE_ENV=production
+ENV PORT=8790 CONFIG_DIR=/config RECORDINGS_DIR=/recordings CACHE_DIR=/cache MUSIC_DIR=/music NODE_ENV=production
 VOLUME ["/config", "/recordings", "/cache"]
 EXPOSE 8790
 HEALTHCHECK --interval=60s --timeout=5s CMD curl -fs http://127.0.0.1:8790/ >/dev/null || exit 1

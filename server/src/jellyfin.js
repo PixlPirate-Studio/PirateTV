@@ -3,6 +3,8 @@
 import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
 import { getSettings, saveSettings, getState, base } from './store.js';
+import * as subs from './subtitles.js';
+import * as intros from './intros.js';
 
 const DEVICE_ID = 'piratetv-' + crypto.createHash('sha1').update('piratetv').digest('hex').slice(0, 8);
 
@@ -88,7 +90,10 @@ export async function libraries() {
   const u = await userId();
   const r = await jf(`/Users/${u}/Views`);
   const hidden = new Set(getState().hiddenLibraries);
-  return (r.Items || []).map((v) => ({ id: v.Id, name: v.Name, type: v.CollectionType || 'mixed', hidden: hidden.has(v.Id), image: v.ImageTags?.Primary ? `/api/jf/image/${v.Id}/Primary` : null }));
+  // Music and live TV come from PirateTV itself, so those Jellyfin libraries are left out.
+  return (r.Items || [])
+    .filter((v) => !['music', 'livetv', 'playlists'].includes(v.CollectionType))
+    .map((v) => ({ id: v.Id, name: v.Name, type: v.CollectionType || 'mixed', hidden: hidden.has(v.Id), image: v.ImageTags?.Primary ? `/api/jf/image/${v.Id}/Primary` : null }));
 }
 
 export async function homeRows() {
@@ -124,27 +129,8 @@ export async function refreshLibrary(id) {
   else await jf('/Library/Refresh', { method: 'POST' });
 }
 
-// Adds a new library to Jellyfin, pointed at a folder on your server.
-export async function addLibrary({ name, type, path: folder }) {
-  if (!name || !folder) throw new Error('A library needs a name and a folder');
-  const collectionType = { movies: 'movies', shows: 'tvshows', tvshows: 'tvshows', music: 'music', homevideos: 'homevideos', mixed: 'mixed' }[type] || 'movies';
-  const qs = new URLSearchParams({ name, collectionType, refreshLibrary: 'true' });
-  if (collectionType === 'mixed') qs.delete('collectionType');
-  await jf(`/Library/VirtualFolders?${qs}`, { method: 'POST', body: JSON.stringify({ LibraryOptions: { PathInfos: [{ Path: folder }], EnableRealtimeMonitor: true } }) });
-}
-
-// Lets you browse the server's folders when picking one for a new library.
-export async function browse(folder) {
-  if (!folder) {
-    const drives = await jf('/Environment/Drives');
-    return drives.map((d) => ({ name: d.Name, path: d.Path }));
-  }
-  const list = await jf(`/Environment/DirectoryContents?path=${encodeURIComponent(folder)}&includeFiles=false&includeDirectories=true`);
-  return list.map((d) => ({ name: d.Name, path: d.Path }));
-}
-
 export async function library(kind, { start = 0, limit = 60, sort = 'SortName', parentId = '', genre = '', unwatched = false } = {}) {
-  const type = { movies: 'Movie', shows: 'Series', music: 'MusicAlbum', artists: 'MusicArtist' }[kind] || 'Movie,Series';
+  const type = { movies: 'Movie', shows: 'Series' }[kind] || 'Movie,Series';
   const order = sort === 'SortName' ? 'Ascending' : 'Descending';
   const extra = (parentId ? `&ParentId=${parentId}` : '') + (genre ? `&Genres=${encodeURIComponent(genre)}` : '') + (unwatched ? '&IsPlayed=false' : '');
   return notHidden(await items(`IncludeItemTypes=${type}&Recursive=true&SortBy=${sort}&SortOrder=${order}&StartIndex=${start}&Limit=${limit}${extra}`));
@@ -192,7 +178,7 @@ export async function detail(id) {
 }
 
 export async function search(q) {
-  return notHidden(await items(`SearchTerm=${encodeURIComponent(q)}&IncludeItemTypes=Movie,Series,Episode,MusicAlbum,MusicArtist,Audio&Recursive=true&Limit=40`));
+  return notHidden(await items(`SearchTerm=${encodeURIComponent(q)}&IncludeItemTypes=Movie,Series,Episode&Recursive=true&Limit=40`));
 }
 
 // Returns a playable address on PirateTV that forwards to Jellyfin's HLS stream,
@@ -226,9 +212,16 @@ export async function playInfo(id, { audioIndex = null, burnSubtitleIndex = null
   const audio = streams.filter((s) => s.Type === 'Audio').map((s) => ({
     index: s.Index, language: s.Language || '', title: s.DisplayTitle || s.Language || `Track ${s.Index}`, isDefault: s.Index === (audioIndex ?? src.DefaultAudioStreamIndex),
   }));
-  const [segments, item] = await Promise.all([mediaSegments(id).catch(() => []), jf(`/Users/${u}/Items/${id}?Fields=Chapters`).catch(() => null)]);
+  // Subtitles you downloaded from OpenSubtitles for this title.
+  subtitles.push(...subs.localTracks(id));
+  // Intro/credits times: what Jellyfin already has, then the file's chapters, then IntroDB.
+  const [segments, item] = await Promise.all([mediaSegments(id).catch(() => []), jf(`/Users/${u}/Items/${id}?Fields=Chapters,ProviderIds`).catch(() => null)]);
   let segs = segments;
   if (!segs.length && item?.Chapters?.length) segs = chapterSegments(item.Chapters, item.RunTimeTicks);
+  if (!segs.length && item) {
+    const ids = await lookupIds(item).catch(() => null);
+    if (ids?.imdb) segs = await intros.lookup({ imdb: ids.imdb, season: ids.season, episode: ids.episode, isMovie: !ids.isEpisode });
+  }
   return {
     url, playSession, mediaSourceId: src.Id, isAudio, subtitles, audio, segments: segs,
     startTicks, durationTicks: src.RunTimeTicks || item?.RunTimeTicks || 0,
@@ -242,20 +235,25 @@ async function mediaSegments(id) {
   const toSec = (t) => t / 1e7;
   try {
     const r = await jf(`/MediaSegments/${id}`);
-    const list = (r.Items || []).map((x) => ({ type: String(x.Type).toLowerCase(), start: toSec(x.StartTicks), end: toSec(x.EndTicks) }));
-    if (list.length) return list;
-  } catch {}
-  try {
-    const r = await jf(`/Episode/${id}/IntroSkipperSegments`);
-    const out = [];
-    for (const [k, v] of Object.entries(r || {})) if (v?.Valid !== false && v?.End > v?.Start) out.push({ type: k.toLowerCase() === 'credits' ? 'outro' : k.toLowerCase(), start: v.Start, end: v.End });
-    if (out.length) return out;
-  } catch {}
-  try {
-    const r = await jf(`/Episode/${id}/IntroTimestamps/v1`);
-    if (r?.Valid) return [{ type: 'intro', start: r.IntroStart, end: r.IntroEnd }];
-  } catch {}
-  return [];
+    return (r.Items || []).map((x) => ({ type: String(x.Type).toLowerCase(), start: toSec(x.StartTicks), end: toSec(x.EndTicks) }));
+  } catch {
+    return [];
+  }
+}
+
+// IMDb/TMDB ids plus season and episode, for IntroDB and OpenSubtitles.
+async function lookupIds(item) {
+  const u = await userId();
+  if (item.Type === 'Episode' && item.SeriesId) {
+    const series = await jf(`/Users/${u}/Items/${item.SeriesId}?Fields=ProviderIds`);
+    return { isEpisode: true, imdb: series.ProviderIds?.Imdb || null, tmdb: series.ProviderIds?.Tmdb || null, season: item.ParentIndexNumber, episode: item.IndexNumber, query: series.Name };
+  }
+  return { isEpisode: false, imdb: item.ProviderIds?.Imdb || null, tmdb: item.ProviderIds?.Tmdb || null, query: item.Name };
+}
+
+export async function subtitleIds(id) {
+  const u = await userId();
+  return lookupIds(await jf(`/Users/${u}/Items/${id}?Fields=ProviderIds`));
 }
 
 function chapterSegments(chapters, runTicks) {
@@ -290,34 +288,6 @@ export async function trailerSource(id) {
   const remote = (item.RemoteTrailers || []).map((t) => t.Url).find((x) => /youtu/.test(x));
   if (remote) return { kind: 'youtube', url: remote };
   return null;
-}
-
-// ---- subtitles -----------------------------------------------------------
-// Finds subtitles online through Jellyfin (needs the OpenSubtitles plugin in Jellyfin).
-
-export async function searchSubtitles(id, language = 'eng') {
-  const r = await jf(`/Items/${id}/RemoteSearch/Subtitles/${encodeURIComponent(language)}`);
-  return (r || []).map((x) => ({ id: x.Id, name: x.Name, provider: x.ProviderName, format: x.Format, downloads: x.DownloadCount || 0, rating: x.CommunityRating || null, hearingImpaired: !!x.IsHearingImpaired }));
-}
-
-export async function downloadSubtitle(id, subtitleId) {
-  await jf(`/Items/${id}/RemoteSearch/Subtitles/${encodeURIComponent(subtitleId)}`, { method: 'POST' });
-}
-
-export async function reportProgress({ id, positionTicks, paused, playSession, mediaSourceId, event }) {
-  const body = JSON.stringify({ ItemId: id, PositionTicks: Math.round(positionTicks || 0), IsPaused: !!paused, PlaySessionId: playSession, MediaSourceId: mediaSourceId, CanSeek: true });
-  const path = event === 'start' ? '/Sessions/Playing' : event === 'stop' ? '/Sessions/Playing/Stopped' : '/Sessions/Playing/Progress';
-  await jf(path, { method: 'POST', body });
-}
-
-export async function setPlayed(id, played) {
-  const u = await userId();
-  await jf(`/Users/${u}/PlayedItems/${id}`, { method: played ? 'POST' : 'DELETE' });
-}
-
-export async function setFavorite(id, fav) {
-  const u = await userId();
-  await jf(`/Users/${u}/FavoriteItems/${id}`, { method: fav ? 'POST' : 'DELETE' });
 }
 
 // Fetches something from Jellyfin with the key attached, keeping the original query and byte range.

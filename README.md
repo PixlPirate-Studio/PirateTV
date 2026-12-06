@@ -12,10 +12,11 @@ A Netflix-style live TV and media app for Apple TV, with a self-hosted server th
 | Live TV + TV guide | Your IPTV provider (M3U link or Xtream Codes login) plus the XMLTV guide |
 | Favorite and hidden channels | Saved on the server |
 | "Switchboard" | Opens one provider connection per channel and shares it between watching and recording. Respects your "channels at once" limit |
-| DVR | Record now, record a show from the guide, scheduled times, and "record every airing" series rules. Saves MP4s that Jellyfin picks up |
-| Jellyfin | Movies, shows and music, Continue Watching, Next Up, watch progress, favorites, libraries (show/hide/refresh/add) |
-| Skip intro/credits | Uses Jellyfin media segments (Intro Skipper plugin), with chapter names as a fallback |
-| Subtitles | Text subtitles drawn by the app (adjustable timing and size). Online subtitle search and download through Jellyfin's OpenSubtitles plugin. Image subtitles get burned in |
+| DVR | Record now, record a show from the guide, scheduled times, and "record every airing" series rules. Recordings stay in PirateTV (nothing is added to Jellyfin) |
+| Jellyfin | Your movies and shows, Continue Watching, Next Up, watch progress, favorites, and show/hide/refresh libraries. Nothing new is added to Jellyfin |
+| Music | Read straight from your music folder: tags, album art and FLAC conversion done by PirateTV |
+| Skip intro/credits | Intro/credits times Jellyfin already has, then the file's chapters, then IntroDB (free, no key) |
+| Subtitles | Drawn by the app (adjustable timing and size). Search and download from OpenSubtitles built in, with no Jellyfin plugins (paste your OpenSubtitles app key on the settings page once). Image subtitles get burned in |
 | Trailers | Jellyfin trailer files, or YouTube trailers through yt-dlp |
 | Add-ons | Stremio add-on links: catalogs become rows, streams become play options |
 | Instant streaming | Torrents play while they load. Temporary files clean themselves up |
@@ -30,7 +31,7 @@ A Netflix-style live TV and media app for Apple TV, with a self-hosted server th
    - Live TV provider (M3U link, or Xtream server/username/password) and how many channels you can watch at once
    - Jellyfin address and API key (use the local address, like `http://192.168.0.185:8096`)
    - Radarr, Sonarr and qBittorrent addresses and keys for "Get it on server"
-4. Add the Recordings folder to Jellyfin as a TV library, so recordings show up there too.
+4. Point the **Music** path at your music folder (`/mnt/disks/Music/Music`). PirateTV only reads it.
 
 ### Running it through your VPN (optional)
 
@@ -47,9 +48,10 @@ All addresses start with `/api`. If you set an access key, send it as the `X-Pir
 - `GET /home` — banner slides and rows
 - `GET /channels`, `GET /guide?hours=6`, `POST /channels/:id/favorite`, `POST /channels/:id/hidden`
 - `POST /play` — `{source: jellyfin|live|recording|stream, …}` → `{url, subtitles, audio, segments, nextUp}`
-- `POST /trailer`, `GET /subtitles/search/:id`, `POST /subtitles/download`
+- `POST /trailer`, `GET /subtitles/search?source=&id=` (or `imdb/season/episode`), `POST /subtitles/download {key, fileId}`
 - `GET /dvr`, `POST /dvr/record`, `POST /dvr/schedule`, `POST /dvr/rules`, `DELETE /recordings/:id`
-- `GET /libraries`, `POST /libraries/:id/hidden`, `POST /libraries/refresh`, `POST /libraries`
+- `GET /libraries`, `POST /libraries/:id/hidden`, `POST /libraries/refresh`
+- `GET /library/music`, `GET /item/music/:id`, `GET /music/track/:id/stream`, `GET /music/art/:id`
 - `POST /hide`, `GET /hidden`
 - `GET /item/jellyfin/:id`, `GET /item/addon/:type/:id`, `GET /streams/:type/:id`, `GET /search?q=`
 - `POST /download` — `{kind: movie|series|torrent, …}`, `GET /downloads`

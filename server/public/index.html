@@ -49,6 +49,8 @@
 <main>
   <section id="status" class="on">
     <div class="card"><h2>Connections</h2><p class="hint">What PirateTV is hooked up to right now.</p><div id="conn" class="row"></div></div>
+    <div class="card"><h2>Music</h2><div id="musicstat" class="sub"></div>
+      <div class="row" style="margin-top:12px"><button class="ghost" onclick="rescanMusic()">Scan music folder now</button></div></div>
     <div class="card"><h2>Live TV</h2><div id="livestat" class="sub"></div>
       <div class="row" style="margin-top:12px"><button class="ghost" onclick="refreshTv()">Reload channels and guide</button></div></div>
     <div class="card"><h2>In use</h2><div id="inuse" class="list sub"></div></div>
@@ -92,6 +94,12 @@
         <label>Sonarr address<input id="sonarr.url"></label><label>Sonarr API key<input id="sonarr.apiKey" type="password"></label>
         <label>qBittorrent address<input id="qbittorrent.url"></label><label>qBittorrent username<input id="qbittorrent.username"></label>
         <label>qBittorrent password<input id="qbittorrent.password" type="password"></label><label>qBittorrent category<input id="qbittorrent.category"></label>
+      </div></div>
+    <div class="card"><h2>Subtitles (OpenSubtitles)</h2><p class="hint">Paste the app key from opensubtitles.com › API consumers once. Username and password are only needed if you hit the daily download limit.</p>
+      <div class="grid">
+        <label>OpenSubtitles app key<input id="opensubtitles.apiKey" type="password"></label>
+        <label>OpenSubtitles username — optional<input id="opensubtitles.username"></label>
+        <label>OpenSubtitles password — optional<input id="opensubtitles.password" type="password"></label>
       </div></div>
     <div class="card"><h2>DVR &amp; instant streaming</h2>
       <div class="grid">
@@ -141,6 +149,8 @@ async function load(tab) {
         .map(([n, ok]) => `<span class="pill ${ok ? 'ok' : 'bad'}">${ok ? '✓' : '–'} ${n}</span>`).join('');
       const l = s.liveTv;
       $('livestat').innerHTML = `${l.channels} channels · guide for ${l.guideChannels}` + (l.lastRefresh ? ` · updated ${when(l.lastRefresh)}` : '') + (l.lastError ? `<br><span class="bad">${esc(l.lastError)}</span>` : '') + (l.refreshing ? ' · loading…' : '');
+      const m = s.music;
+      $('musicstat').innerHTML = m.found ? `${m.songs} songs${m.scanning ? ' · scanning…' : ''}${m.lastScan ? ` · last scan ${when(m.lastScan)}` : ''}` : '<span class="bad">Music folder not found. Map your music folder to /music in the container settings.</span>';
       $('inuse').innerHTML = [...s.tuners.map((t) => `<div><span class="pill bad">LIVE</span><span class="grow">${esc(t.name)}</span>${t.recording ? 'recording' : 'watching'}</div>`),
         ...s.torrents.map((t) => `<div><span class="pill ok">STREAM</span><span class="grow">${esc(t.name)}</span>${t.progress}% · ${t.peers} peers</div>`)].join('') || 'Nothing playing.';
     }
@@ -226,6 +236,7 @@ function renderAddons(list) {
 }
 async function addAddon() { try { const r = await api('/api/addons', { method: 'POST', body: JSON.stringify({ url: $('addonUrl').value }) }); toast('Installed ' + r.name); $('addonUrl').value = ''; load('addons'); } catch (e) { toast('Could not install: ' + e.message); } }
 async function removeAddon(u) { await api('/api/addons?url=' + u, { method: 'DELETE' }); load('addons'); }
+async function rescanMusic() { await api('/api/music/rescan', { method: 'POST' }); toast('Scanning your music…'); setTimeout(() => load('status'), 3000); }
 async function refreshTv() { toast('Reloading…'); await api('/api/iptv/refresh', { method: 'POST' }); load('status'); }
 
 load('status');

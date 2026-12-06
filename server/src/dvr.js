@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { DIRS, getSettings, getState, saveState, base } from './store.js';
+import { DIRS, getSettings, getState, saveState } from './store.js';
 import { getChannel, allProgrammes } from './iptv.js';
 import * as tuner from './tuner.js';
 
@@ -183,7 +183,6 @@ async function finish(scheduleId, rec, work, err) {
   applyKeepLimits();
   saveState();
   console.log(`Recording ${rec.status}: ${rec.title}`);
-  if (rec.status === 'done' && getSettings().dvr.refreshJellyfin) refreshJellyfin();
 }
 
 function applyKeepLimits() {
@@ -193,12 +192,6 @@ function applyKeepLimits() {
     const mine = st.recordings.filter((rec) => rec.status === 'done' && rec.title.toLowerCase() === (r.title || '').toLowerCase());
     for (const old of mine.slice(r.keep)) deleteRecording(old.id, { save: false });
   }
-}
-
-async function refreshJellyfin() {
-  const jf = getSettings().jellyfin;
-  if (!jf.url || !jf.apiKey) return;
-  try { await fetch(`${base(jf.url)}/Library/Refresh`, { method: 'POST', headers: { 'X-Emby-Token': jf.apiKey } }); } catch {}
 }
 
 export function deleteRecording(id, { save = true } = {}) {
