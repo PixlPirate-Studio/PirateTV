@@ -70,7 +70,7 @@ export function normalize(i) {
     poster: i.ImageTags?.Primary ? `/api/jf/image/${i.Id}/Primary` : (i.SeriesId ? `/api/jf/image/${i.SeriesId}/Primary` : (i.AlbumId ? `/api/jf/image/${i.AlbumId}/Primary` : null)),
     thumb: i.ImageTags?.Thumb ? `/api/jf/image/${i.Id}/Thumb` : (i.ImageTags?.Primary && i.Type === 'Episode' ? `/api/jf/image/${i.Id}/Primary` : (backdropId ? `/api/jf/image/${backdropId}/Backdrop` : null)),
     backdrop: backdropId ? `/api/jf/image/${backdropId}/Backdrop` : null,
-    logo: i.ImageTags?.Logo ? `/api/jf/image/${i.Id}/Logo` : (i.SeriesId ? `/api/jf/image/${i.SeriesId}/Logo` : null),
+    logo: i.ImageTags?.Logo ? `/api/jf/image/${i.Id}/Logo` : (i.ParentLogoImageTag && i.ParentLogoItemId ? `/api/jf/image/${i.ParentLogoItemId}/Logo` : null),
   };
 }
 
@@ -151,6 +151,28 @@ async function inLibs(query, limit) {
   return notHidden(parts.flat().filter((i) => (seen.has(i.id) ? false : seen.add(i.id)))).slice(0, limit);
 }
 
+// Turns any episodes in a list into their show, and drops repeats (same item, or the same
+// title and year sitting in two libraries).
+async function showsNotEpisodes(list) {
+  const seriesIds = [...new Set(list.filter((i) => i.type === 'episode' && i.seriesId).map((i) => i.seriesId))];
+  const shows = new Map();
+  if (seriesIds.length) {
+    for (const sh of await items(`Ids=${seriesIds.join(',')}`)) shows.set(sh.id, sh);
+  }
+  const seen = new Set();
+  const out = [];
+  for (const i of list) {
+    const it = i.type === 'episode' ? shows.get(i.seriesId) : i;
+    if (!it) continue;
+    const key = it.id;
+    const twin = `${(it.title || '').toLowerCase()}|${it.year || ''}|${it.type}`;
+    if (seen.has(key) || seen.has(twin)) continue;
+    seen.add(key); seen.add(twin);
+    out.push(it);
+  }
+  return notHidden(out);
+}
+
 export async function allGenres(kind = 'home') {
   return cached(`genres:${kind}`, 10 * 60e3, async () => {
     const u = await userId();
@@ -176,7 +198,7 @@ export async function banner(prefs = {}, kind = 'home') {
   else q += '&SortBy=Random';
   let list = await safe(inLibs(q, 8));
   if (!list.length && src !== 'mix') list = await safe(inLibs(`IncludeItemTypes=${type}&HasOverview=true&ImageTypes=Backdrop&SortBy=Random`, 8));
-  return list.slice(0, 7);
+  return (await safe(showsNotEpisodes(list))).slice(0, 7);
 }
 
 export async function browse(kind = 'home') {
@@ -204,22 +226,25 @@ export async function browse(kind = 'home') {
       ...genres.slice(0, 8).map((g) => safe(inLibs(`IncludeItemTypes=${type}&Genres=${encodeURIComponent(g)}&SortBy=Random`, 20)).then((list) => ({ g, list }))),
     ]);
     const topShows = kind === 'home' ? await safe(inLibs('IncludeItemTypes=Series&SortBy=CommunityRating,PlayCount&SortOrder=Descending&MinCommunityRating=6', 10)) : [];
+    // Suggestions show the show, not each episode (and never the same title twice).
+    const [freshS, becauseS, againS, acclaimedS, topS] = await Promise.all([fresh, because, again, acclaimed, top].map((l) => safe(showsNotEpisodes(l))));
+    const genreRowsS = await Promise.all(genreRows.map(async (x) => x && ({ g: x.g, list: await safe(showsNotEpisodes(x.list)) })));
     const resumeIds = new Set(resume.map((i) => i.id));
     const gRow = (x) => x && x.list.length >= 5 ? { id: 'genre:' + x.g, title: word ? `${x.g} ${word}` : x.g, genre: x.g, style: 'wide', items: x.list } : null;
     const rows = [
       { id: 'continue', title: 'Continue Watching', style: 'wide', items: resume },
       { id: 'nextup', title: 'Next Up', style: 'wide', items: nextUp.filter((i) => !resumeIds.has(i.id)) },
       { id: 'mylist', title: 'My List', style: 'wide', items: mine },
-      { id: 'new', title: kind === 'home' ? 'New on PirateTV' : `New ${word}`, style: 'wide', items: fresh },
-      kind === 'home' ? { id: 'top-shows', title: 'Top 10 TV Shows in Your Library', style: 'top10', items: topShows.slice(0, 10) } : { id: 'top', title: `Top 10 ${word} in Your Library`, style: 'top10', items: top.slice(0, 10) },
-      anchorTitle ? { id: 'because', title: `Because You Watched ${anchorTitle}`, style: 'wide', items: because } : null,
-      gRow(genreRows[0]), gRow(genreRows[1]),
-      kind === 'home' ? { id: 'top-movies', title: 'Top 10 Movies in Your Library', style: 'top10', items: top.slice(0, 10) } : null,
-      gRow(genreRows[2]),
-      { id: 'again', title: 'Watch It Again', style: 'wide', items: again },
-      gRow(genreRows[3]), gRow(genreRows[4]),
-      { id: 'acclaimed', title: 'Critically Acclaimed', style: 'wide', items: acclaimed },
-      gRow(genreRows[5]), gRow(genreRows[6]), gRow(genreRows[7]),
+      { id: 'new', title: kind === 'home' ? 'New on PirateTV' : `New ${word}`, style: 'wide', items: freshS },
+      kind === 'home' ? { id: 'top-shows', title: 'Top 10 TV Shows in Your Library', style: 'top10', items: topShows.slice(0, 10) } : { id: 'top', title: `Top 10 ${word} in Your Library`, style: 'top10', items: topS.slice(0, 10) },
+      anchorTitle ? { id: 'because', title: `Because You Watched ${anchorTitle}`, style: 'wide', items: becauseS } : null,
+      gRow(genreRowsS[0]), gRow(genreRowsS[1]),
+      kind === 'home' ? { id: 'top-movies', title: 'Top 10 Movies in Your Library', style: 'top10', items: topS.slice(0, 10) } : null,
+      gRow(genreRowsS[2]),
+      { id: 'again', title: 'Watch It Again', style: 'wide', items: againS },
+      gRow(genreRowsS[3]), gRow(genreRowsS[4]),
+      { id: 'acclaimed', title: 'Critically Acclaimed', style: 'wide', items: acclaimedS },
+      gRow(genreRowsS[5]), gRow(genreRowsS[6]), gRow(genreRowsS[7]),
     ].filter((r) => r && r.items.length);
     return { rows };
   });
