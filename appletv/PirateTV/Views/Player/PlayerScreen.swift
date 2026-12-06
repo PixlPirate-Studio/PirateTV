@@ -87,6 +87,7 @@ final class PlayerModel: NSObject, ObservableObject {
     private var skippedSegments = Set<Double>()
     private var favoriteChannels: [Channel] { channels.filter(\.favorite) }
     private var channels: [Channel] = []   // the guide's channels, in order, for channel up/down
+    private var recordingChannel: String?  // live channel you pressed Record on
 
     // Subtitles
     let subtitles = SubtitleModel()
@@ -259,7 +260,16 @@ final class PlayerModel: NSObject, ObservableObject {
             return m
         }
         let title = item.type == "episode" ? "\(item.seriesTitle ?? "") · \(item.episodeLabel ?? "") \(item.displayTitle)" : item.displayTitle
-        return [meta(.commonIdentifierTitle, title), meta(.commonIdentifierDescription, item.overview ?? item.now?.desc)].compactMap { $0 }
+        var subtitle: String?
+        if item.isLive, let ch = item.channel {
+            var parts = ["\(ch.num ?? "") \(ch.name ?? "")".trimmingCharacters(in: .whitespaces)]
+            if let now = item.now { parts.append("\(now.startDate.formatted(date: .omitted, time: .shortened)) – \(now.stopDate.formatted(date: .omitted, time: .shortened))") }
+            if let next = item.next?.title { parts.append("Next: \(next)") }
+            subtitle = parts.joined(separator: " · ")
+        } else if item.type == "movie" || item.type == "episode" {
+            subtitle = [item.year.map(String.init), item.rating, item.runtimeMin.map { "\($0) min" }].compactMap { $0 }.joined(separator: " · ")
+        }
+        return [meta(.commonIdentifierTitle, title), meta(.iTunesMetadataTrackSubTitle, subtitle), meta(.commonIdentifierDescription, item.overview ?? item.now?.desc)].compactMap { $0 }
     }
 
     // MARK: every quarter second
@@ -298,14 +308,6 @@ final class PlayerModel: NSObject, ObservableObject {
         } else if let next = nextItem, let dur = player?.currentItem?.duration.seconds, dur.isFinite, dur - t < 40, dur > 120 {
             key = "next-\(next.id)"
             actions.append(UIAction(title: "Next Episode", image: UIImage(systemName: "forward.end.fill")) { [weak self] _ in self?.playNext() })
-        } else if item?.isLive == true, let ch = item?.channel {
-            key = "rec-\(ch.id)"
-            actions.append(UIAction(title: "Record", image: UIImage(systemName: "record.circle")) { [weak self] _ in
-                Task { @MainActor in
-                    do { try await API.shared.recordNow(channelId: ch.id); self?.app?.show("Recording \(self?.item?.displayTitle ?? "")") }
-                    catch { self?.app?.show(error.localizedDescription) }
-                }
-            })
         }
         if key != shownActions {
             shownActions = key
@@ -501,6 +503,23 @@ final class PlayerModel: NSObject, ObservableObject {
             menus.append(UIMenu(title: "Favorite Channels", image: UIImage(systemName: "star"), children: favoriteChannels.map { c in
                 UIAction(title: "\(c.num)  \(c.name)", subtitle: c.now?.title) { [weak self] _ in self?.load(c.asItem) }
             }))
+        }
+
+        if item?.isLive == true, let ch = item?.channel {
+            let title = recordingChannel == ch.id ? "Recording" : "Record"
+            let record = UIAction(title: title, image: UIImage(systemName: recordingChannel == ch.id ? "record.circle.fill" : "record.circle"),
+                                  attributes: recordingChannel == ch.id ? [.disabled] : []) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    do {
+                        try await API.shared.recordNow(channelId: ch.id)
+                        self.recordingChannel = ch.id
+                        self.app?.show("Recording \(self.item?.displayTitle ?? ch.name ?? "")")
+                        self.buildMenus()
+                    } catch { self.app?.show(error.localizedDescription) }
+                }
+            }
+            menus.insert(record, at: 0)
         }
 
         vc.transportBarCustomMenuItems = menus
