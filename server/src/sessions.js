@@ -21,7 +21,7 @@ function probe(url) {
   });
 }
 
-export async function start(url, { seconds = 0 } = {}) {
+export async function start(url, { seconds = 0, audioUrl = null } = {}) {
   const id = crypto.randomBytes(6).toString('hex');
   const dir = path.join(ROOT, id);
   fs.mkdirSync(dir, { recursive: true });
@@ -36,7 +36,9 @@ export async function start(url, { seconds = 0 } = {}) {
   const args = [
     ...(seconds ? ['-ss', String(seconds)] : []),
     ...inputArgs(url, ''),
-    '-map', '0:v:0?', '-map', '0:a:0?', ...video,
+    // A second input when video and sound come as separate files (YouTube trailers).
+    ...(audioUrl ? ['-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5', '-i', audioUrl] : []),
+    '-map', '0:v:0?', '-map', audioUrl ? '1:a:0' : '0:a:0?', ...video,
     ...(codec === 'hevc' ? ['-tag:v', 'hvc1'] : []),
     '-c:a', 'aac', '-b:a', '256k', '-ac', '2',
     '-f', 'hls', '-hls_time', '6', '-hls_playlist_type', 'event',

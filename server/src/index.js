@@ -33,6 +33,7 @@ app.use('/api', (req, res, next) => {
 
 const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((e) => {
   const code = e instanceof tuner.TunerBusyError ? 409 : 500;
+  console.warn(`${req.method} ${req.path.slice(0, 80)} failed: ${e.message}`);
   if (!res.headersSent) res.status(code).json({ error: e.message });
 });
 
@@ -184,6 +185,7 @@ app.get('/api/jf/proxy/*splat', wrap(async (req, res) => {
   if (/\.m3u8$/i.test(p)) {
     // Playlists get the access key added to every address inside them.
     const up = await jelly.upstream(req, p);
+    if (!up.ok) console.warn(`Jellyfin refused ${p.split('?')[0]} (${up.status}): ${(await up.clone().text()).slice(0, 200)}`);
     res.status(up.status).setHeader('Content-Type', 'application/vnd.apple.mpegurl');
     return res.send(rewritePlaylist(await up.text(), keyOf(req)));
   }
