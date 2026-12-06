@@ -52,6 +52,7 @@ struct MediaItem: Codable, Hashable, Identifiable {
     var score: Double?
     var genres: [String]?
     var runtimeMin: Int?
+    var childCount: Int?
     var progress: Double?
     var positionTicks: Double?
     var played: Bool?
@@ -94,6 +95,7 @@ struct Row: Codable, Identifiable, Hashable {
     var subtitle: String?
     var style: String?           // poster, wide, live, square, download
     var libraryId: String?
+    var genre: String?
     var items: [MediaItem]
 }
 
@@ -293,6 +295,10 @@ struct PlaybackPrefs: Codable, Hashable {
     var autoPlayNext: Bool?
     var autoPlayTrailers: Bool?
     var subtitleLanguage: String?
+    var bannerSource: String?    // mix, movies, shows, mylist, new, genre
+    var bannerGenre: String?
+    var bannerAddons: Bool?
+    var bannerSeconds: Int?      // 0 = only change when you skip
 }
 
 struct ServerSettings: Codable {

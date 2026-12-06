@@ -4,6 +4,7 @@ import SwiftUI
 struct LibraryView: View {
     let kind: String
     let title: String
+    var presetGenre: String? = nil
     @EnvironmentObject var app: AppState
     @Environment(\.openItem) private var open
     @State private var items: [MediaItem] = []
@@ -21,6 +22,7 @@ struct LibraryView: View {
     var body: some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 26) {
+                Text(title).font(.system(size: 46, weight: .bold))
                 controls
                 if let error {
                     MessageView(icon: "exclamationmark.triangle", title: "Can't load \(title)", message: error) { Task { await reload() } }
@@ -38,6 +40,7 @@ struct LibraryView: View {
         }
         .background(Theme.bg.ignoresSafeArea())
         .task {
+            if let presetGenre, genre.isEmpty { genre = presetGenre }
             if items.isEmpty { await reload() }
             genres = (try? await API.shared.get("/api/genres/\(kind)")) ?? []
         }

@@ -14,7 +14,7 @@ struct RootView: View {
                 // Netflix-style: tabs across the top, small logo on the left, settings on the right.
                 ZStack(alignment: .top) {
                     content
-                        .padding(.top, tab == "home" || app.detailDepth > 0 ? 0 : TopBar.height)
+                        .padding(.top, ["home", "movies", "shows"].contains(tab) || app.detailDepth > 0 ? 0 : TopBar.contentGap)
                         .id(tab)
                         // Back on a tab's main page goes up to the top bar. Pressing Back again
                         // from the top bar closes the app, like Netflix.
@@ -52,22 +52,25 @@ extension RootView {
         switch tab {
         case "search": BrowseStack { SearchView() }
         case "live": BrowseStack { GuideView() }
-        case "movies": BrowseStack { LibraryView(kind: "movies", title: "Movies") }
-        case "shows": BrowseStack { LibraryView(kind: "shows", title: "Shows") }
+        case "movies": BrowseStack { BrowseView(kind: "movies") }
+        case "shows": BrowseStack { BrowseView(kind: "shows") }
+        case "mylist": BrowseStack { MyListView() }
         case "music": BrowseStack { LibraryView(kind: "music", title: "Music") }
         case "dvr": BrowseStack { DVRView() }
         case "settings": NavigationStack { SettingsView() }
-        default: BrowseStack { HomeView() }
+        default: BrowseStack { BrowseView(kind: "home") }
         }
     }
 }
 
 /// The bar across the top: logo on the left, tabs in the middle, settings on the right.
 struct TopBar: View {
-    static let height: CGFloat = 150
+    static let height: CGFloat = 112
+    /// Space pages without a banner leave under the bar (the bar sits above the TV's safe area).
+    static let contentGap: CGFloat = 60
     @Binding var tab: String
     var focus: FocusState<String?>.Binding
-    private let tabs: [(id: String, title: String)] = [("home", "Home"), ("live", "Live TV"), ("movies", "Movies"), ("shows", "Shows"), ("music", "Music"), ("dvr", "DVR")]
+    private let tabs: [(id: String, title: String)] = [("home", "Home"), ("shows", "Shows"), ("movies", "Movies"), ("mylist", "My List"), ("live", "Live TV"), ("music", "Music"), ("dvr", "DVR")]
 
     var body: some View {
         HStack(spacing: 0) {
@@ -89,14 +92,14 @@ struct TopBar: View {
                 .focused(focus, equals: "settings")
                 .accessibilityLabel("Settings")
         }
-        .padding(.horizontal, 80)
-        .padding(.top, 40)
+        .padding(.horizontal, 90)
+        .padding(.top, 26)
         .frame(height: TopBar.height, alignment: .top)
         .frame(maxWidth: .infinity)
         .background(
-            LinearGradient(colors: [Theme.bg.opacity(0.95), Theme.bg.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea()
+            LinearGradient(colors: [Color.black.opacity(0.85), Color.black.opacity(0.4), .clear], startPoint: .top, endPoint: .bottom)
         )
+        .ignoresSafeArea(edges: .top) // sits right at the top of the screen, like Netflix
         .focusSection()
     }
 }
@@ -186,11 +189,31 @@ struct BrowseStack<Content: View>: View {
         NavigationStack(path: $path) {
             content()
                 .navigationDestination(for: MediaItem.self) { DetailView(item: $0) }
+                .navigationDestination(for: GenreRoute.self) { r in
+                    LibraryView(kind: r.kind, title: r.genre ?? (r.kind == "movies" ? "All Movies" : "All TV Shows"), presetGenre: r.genre)
+                        .countsAsPage()
+                }
         }
         .environment(\.openItem, OpenItemAction { item in
             if !app.playDirectly(item) { path.append(item) }
         })
+        .environment(\.openGenre, OpenGenreAction { route in path.append(route) })
     }
+}
+
+/// A genre page (or "All Movies") opened from the Genres menu.
+struct GenreRoute: Hashable {
+    let kind: String
+    let genre: String?
+}
+
+struct OpenGenreAction {
+    let run: (GenreRoute) -> Void
+    func callAsFunction(_ r: GenreRoute) { run(r) }
+}
+
+private struct OpenGenreKey: EnvironmentKey {
+    static let defaultValue = OpenGenreAction { _ in }
 }
 
 struct OpenItemAction {
@@ -206,6 +229,10 @@ extension EnvironmentValues {
     var openItem: OpenItemAction {
         get { self[OpenItemKey.self] }
         set { self[OpenItemKey.self] = newValue }
+    }
+    var openGenre: OpenGenreAction {
+        get { self[OpenGenreKey.self] }
+        set { self[OpenGenreKey.self] = newValue }
     }
 }
 

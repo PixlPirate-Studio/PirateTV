@@ -43,67 +43,84 @@ struct ProgressLine: View {
 }
 
 enum CardStyle: String {
-    case poster, wide, live, square, download
+    case poster, wide, live, square, download, top10
 
     var size: CGSize {
         switch self {
         case .poster: return CGSize(width: 240, height: 360)
-        case .wide, .download: return CGSize(width: 400, height: 225)
-        case .live: return CGSize(width: 400, height: 225)
+        case .wide, .download, .live: return CGSize(width: 410, height: 231)
         case .square: return CGSize(width: 280, height: 280)
+        case .top10: return CGSize(width: 220, height: 330)   // the poster part; the number sits to its left
         }
     }
 }
 
-/// One tile in a row. Focus lifts it like the Apple TV home screen.
+/// One tile in a row. Wide tiles show the title's logo over its artwork, like Netflix.
 struct MediaCard: View {
     let item: MediaItem
     let style: CardStyle
+    var rank: Int? = nil
+    var onFocus: ((Bool) -> Void)? = nil
     var action: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Button(action: action) {
-                ZStack(alignment: .bottomLeading) {
-                    RemoteImage(path: imagePath, width: style == .poster ? 400 : 700, placeholder: item.displayTitle)
-                        .frame(width: style.size.width, height: style.size.height)
-                        .clipped()
-                    if style == .live || style == .wide || style == .download {
-                        LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .center, endPoint: .bottom)
-                        VStack(alignment: .leading, spacing: 2) {
-                            if let ch = item.channel?.name {
-                                Text(ch).font(.caption2).foregroundStyle(.white.opacity(0.75))
-                            }
-                            Text(wideTitle).font(.callout.weight(.semibold)).lineLimit(1)
+        HStack(alignment: .bottom, spacing: -36) {
+            if style == .top10, let rank { RankNumber(rank: rank) }
+            VStack(alignment: .leading, spacing: 12) {
+                Button(action: action) {
+                    ZStack(alignment: .bottomLeading) {
+                        RemoteImage(path: imagePath, width: style == .poster || style == .top10 ? 400 : 720, placeholder: showsTitleOverlay ? nil : item.displayTitle)
+                            .frame(width: style.size.width, height: style.size.height)
+                            .clipped()
+                        if showsTitleOverlay {
+                            LinearGradient(colors: [.clear, .black.opacity(0.8)], startPoint: .center, endPoint: .bottom)
+                            titleOverlay.padding(.horizontal, 16).padding(.bottom, 16)
                         }
-                        .padding(.horizontal, 14).padding(.bottom, 16)
+                        if let p = progress, p > 0.01 {
+                            ProgressLine(value: p, color: item.isLive ? Theme.live : Color(red: 0.9, green: 0.1, blue: 0.15))
+                        }
                     }
-                    if let p = progress, p > 0.01 {
-                        ProgressLine(value: p, color: item.isLive ? Theme.live : Theme.accent)
-                    }
+                    .frame(width: style.size.width, height: style.size.height)
+                    .overlay(alignment: .topLeading) { badge.padding(12) }
                 }
-                .frame(width: style.size.width, height: style.size.height)
-                .overlay(alignment: .topLeading) { badge.padding(12) }
+                .buttonStyle(.card)
+                .onFocusChange { onFocus?($0) }
+                if style == .poster || style == .square {
+                    Text(item.displayTitle).font(.caption).lineLimit(1).foregroundStyle(Theme.dim).frame(width: style.size.width, alignment: .leading)
+                }
             }
-            .buttonStyle(.card)
-            if style == .poster || style == .square {
-                Text(item.displayTitle).font(.caption).lineLimit(1).foregroundStyle(Theme.dim).frame(width: style.size.width, alignment: .leading)
+        }
+    }
+
+    private var showsTitleOverlay: Bool { style == .wide || style == .live || style == .download }
+
+    @ViewBuilder private var titleOverlay: some View {
+        if item.isLive || item.source == "recording" || item.source == "download" || item.source == "dvr" {
+            VStack(alignment: .leading, spacing: 2) {
+                if let ch = item.channel?.name { Text(ch).font(.caption2).foregroundStyle(.white.opacity(0.75)) }
+                Text(item.displayTitle).font(.callout.weight(.semibold)).lineLimit(1)
             }
+        } else if item.type == "episode" {
+            VStack(alignment: .leading, spacing: 2) {
+                if let logo = item.logo {
+                    RemoteImage(path: logo, width: 400, contentMode: .fit).frame(maxWidth: 220, maxHeight: 60, alignment: .leading)
+                } else if let s = item.seriesTitle {
+                    Text(s).font(.callout.weight(.bold)).lineLimit(1)
+                }
+                Text("\(item.episodeLabel ?? "") \(item.displayTitle)").font(.caption).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
+            }
+        } else if let logo = item.logo {
+            RemoteImage(path: logo, width: 500, contentMode: .fit).frame(maxWidth: 260, maxHeight: 80, alignment: .bottomLeading)
+        } else {
+            Text(item.displayTitle).font(.system(size: 26, weight: .heavy)).lineLimit(2).shadow(radius: 6)
         }
     }
 
     private var imagePath: String? {
         switch style {
-        case .poster, .square: return item.poster ?? item.thumb
-        default: return item.thumb ?? item.backdrop ?? item.poster
+        case .poster, .square, .top10: return item.poster ?? item.thumb
+        default: return item.backdrop ?? item.thumb ?? item.poster
         }
-    }
-
-    private var wideTitle: String {
-        if item.type == "episode", let s = item.seriesTitle {
-            return "\(s) · \(item.episodeLabel ?? "")"
-        }
-        return item.displayTitle
     }
 
     private var progress: Double? {
@@ -124,33 +141,72 @@ struct MediaCard: View {
     }
 }
 
-/// A titled, sideways-scrolling row of cards — the Netflix row.
+/// The big outlined number next to a Top 10 poster.
+struct RankNumber: View {
+    let rank: Int
+    static let outline: [CGPoint] = [CGPoint(x: -3, y: 0), CGPoint(x: 3, y: 0), CGPoint(x: 0, y: -3), CGPoint(x: 0, y: 3),
+                                     CGPoint(x: -2, y: -2), CGPoint(x: 2, y: 2), CGPoint(x: -2, y: 2), CGPoint(x: 2, y: -2)]
+    var body: some View {
+        let text = Text("\(rank)").font(.system(size: 250, weight: .black, design: .rounded))
+        ZStack {
+            // A light outline made from offset copies, with the dark fill on top.
+            ForEach(0..<RankNumber.outline.count, id: \.self) { i in
+                text.foregroundStyle(Color.white.opacity(0.75)).offset(x: RankNumber.outline[i].x, y: RankNumber.outline[i].y)
+            }
+            text.foregroundStyle(Theme.bg)
+        }
+        .frame(width: rank >= 10 ? 260 : 150, height: 300, alignment: .trailing)
+        .offset(y: 40)
+        .allowsHitTesting(false)
+    }
+}
+
+/// A titled, sideways-scrolling row of cards — the Netflix row. When you're on a tile,
+/// its details (year, rating, seasons, genres and a short description) show under the row.
 struct ItemRow: View {
     let title: String
     var subtitle: String? = nil
     let items: [MediaItem]
     let style: CardStyle
     var onSelect: (MediaItem) -> Void
+    @State private var focused: MediaItem?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline, spacing: 14) {
-                Text(title).font(.title3.weight(.bold))
+                Text(title).font(.system(size: 34, weight: .bold))
                 if let subtitle { Text(subtitle).font(.callout).foregroundStyle(Theme.dim) }
             }
-            .padding(.leading, 80)
+            .padding(.leading, 90)
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 40) {
-                    ForEach(items) { item in
-                        MediaCard(item: item, style: style) { onSelect(item) }
+                LazyHStack(alignment: .bottom, spacing: style == .top10 ? 30 : 24) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
+                        MediaCard(item: item, style: style, rank: style == .top10 ? i + 1 : nil, onFocus: { on in
+                            if on { focused = item } else if focused?.id == item.id { focused = nil }
+                        }) { onSelect(item) }
                             .itemMenu(item)
                     }
                 }
-                .padding(.horizontal, 80)
-                .padding(.vertical, 30)
+                .padding(.horizontal, 90)
+                .padding(.vertical, 26)
             }
             .scrollClipDisabled()
+            if let f = focused, showsInfo(f) {
+                VStack(alignment: .leading, spacing: 8) {
+                    InfoLine(item: f).font(.callout)
+                    if let o = f.overview, !o.isEmpty {
+                        Text(o).font(.callout).foregroundStyle(.white.opacity(0.8)).lineLimit(2).frame(maxWidth: 1100, alignment: .leading)
+                    }
+                }
+                .padding(.leading, 90)
+                .transition(.opacity)
+            }
         }
+        .animation(.easeInOut(duration: 0.2), value: focused?.id)
         .focusSection()
+    }
+
+    private func showsInfo(_ item: MediaItem) -> Bool {
+        item.source == "jellyfin" || item.source == "addon"
     }
 }

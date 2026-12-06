@@ -5,6 +5,7 @@ struct SettingsView: View {
     @AppStorage("serverURL") private var serverURL = ""
     @AppStorage("accessKey") private var accessKey = ""
 
+    @State private var genres: [String] = []
     private let languages = [("eng", "English"), ("spa", "Spanish"), ("fre", "French"), ("ger", "German"), ("ita", "Italian"), ("por", "Portuguese"), ("jpn", "Japanese")]
 
     var body: some View {
@@ -16,6 +17,30 @@ struct SettingsView: View {
                 Toggle("Play trailers in the banner", isOn: pref(\.autoPlayTrailers, true))
                 Picker("Subtitle language", selection: Binding(get: { app.prefs.subtitleLanguage ?? "eng" }, set: { app.prefs.subtitleLanguage = $0; Task { await app.savePrefs() } })) {
                     ForEach(languages, id: \.0) { code, name in Text(name).tag(code) }
+                }
+            }
+            Section("Home Banner") {
+                Picker("Show", selection: Binding(get: { app.prefs.bannerSource ?? "mix" }, set: { app.prefs.bannerSource = $0; saveBanner() })) {
+                    Text("Movies & Shows").tag("mix")
+                    Text("Movies Only").tag("movies")
+                    Text("Shows Only").tag("shows")
+                    Text("My List").tag("mylist")
+                    Text("Newly Added").tag("new")
+                    Text("One Genre").tag("genre")
+                }
+                if app.prefs.bannerSource == "genre" {
+                    Picker("Genre", selection: Binding(get: { app.prefs.bannerGenre ?? "" }, set: { app.prefs.bannerGenre = $0; saveBanner() })) {
+                        Text("Choose…").tag("")
+                        ForEach(genres, id: \.self) { Text($0).tag($0) }
+                    }
+                }
+                Toggle("Include add-on titles", isOn: Binding(get: { app.prefs.bannerAddons ?? false }, set: { app.prefs.bannerAddons = $0; saveBanner() }))
+                Picker("Change every", selection: Binding(get: { app.prefs.bannerSeconds ?? 9 }, set: { app.prefs.bannerSeconds = $0; saveBanner() })) {
+                    Text("6 seconds").tag(6)
+                    Text("9 seconds").tag(9)
+                    Text("15 seconds").tag(15)
+                    Text("30 seconds").tag(30)
+                    Text("Only when I skip").tag(0)
                 }
             }
             Section("Library") {
@@ -40,6 +65,14 @@ struct SettingsView: View {
             }
         }
         .navigationTitle("Settings")
+        .task { genres = (try? await API.shared.get("/api/genres/all")) ?? [] }
+    }
+
+    private func saveBanner() {
+        Task {
+            await app.savePrefs()
+            app.homeVersion += 1 // reload Home with the new banner
+        }
     }
 
     private func pref(_ key: WritableKeyPath<PlaybackPrefs, Bool?>, _ fallback: Bool) -> Binding<Bool> {
