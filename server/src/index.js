@@ -586,8 +586,33 @@ app.post('/api/kodi/run', wrap(async (req, res) => {
   const hidden = new Set(getState().kodiHidden?.[addon] || []);
   const items = r.items.map((i) => ({ ...i, hidden: hidden.has(i.url) }));
   const hiddenCount = items.filter((i) => i.hidden).length;
-  res.json({ ...r, items: b.showHidden ? items : items.filter((i) => !i.hidden), hiddenCount });
+  // Favorites (sites or videos you saved) are marked, and listed on the add-on's first page.
+  const favs = getState().kodiFavorites?.[addon] || [];
+  const favSet = new Set(favs.map((f) => f.url));
+  let list = (b.showHidden ? items : items.filter((i) => !i.hidden)).map((i) => ({ ...i, favorite: favSet.has(i.url) }));
+  const runUrl = String(b.url || `plugin://${addon}/`);
+  const isFirstPage = !runUrl.split('?')[1];
+  if (isFirstPage && !b.showHidden) {
+    const shown = new Set(list.map((i) => i.url));
+    list = [...list, ...favs.filter((f) => !shown.has(f.url)).map((f) => ({ ...f, favorite: true, hidden: false }))];
+  }
+  res.json({ ...r, items: list, hiddenCount });
 }));
+app.post('/api/kodi/favorite', (req, res) => {
+  const addon = String(req.body?.addon || '');
+  const it = req.body?.item || {};
+  if (!addon || !it.url) return res.status(400).json({ error: 'Nothing to save' });
+  const st = getState();
+  st.kodiFavorites ||= {};
+  const list = (st.kodiFavorites[addon] || []).filter((f) => f.url !== it.url);
+  if (req.body?.on !== false) {
+    list.push({ label: String(it.label || 'Favorite'), label2: it.label2 || null, url: String(it.url), folder: !!it.folder, playable: !!it.playable,
+      thumb: it.thumb || null, fanart: it.fanart || null, plot: it.plot || null, duration: it.duration || null });
+  }
+  st.kodiFavorites[addon] = list;
+  saveState();
+  res.json({ ok: true, count: list.length });
+});
 app.post('/api/kodi/hide', (req, res) => {
   const addon = String(req.body?.addon || '');
   const urls = (Array.isArray(req.body?.urls) ? req.body.urls : []).map(String);
