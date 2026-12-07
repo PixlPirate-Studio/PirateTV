@@ -24,6 +24,8 @@ struct PersonView: View {
             .scrollClipDisabled()
             .ignoresSafeArea(edges: [.horizontal, .top])
             .disabled(showBio)
+        }
+        .overlay {
             if showBio, let p = person { BioDialog(person: p) { showBio = false }.transition(.opacity) }
         }
         .animation(.easeInOut(duration: 0.25), value: showBio)
@@ -236,37 +238,70 @@ struct PillButtonStyle: ButtonStyle {
     }
 }
 
-/// The full biography, in a panel over the page.
+/// The full biography, in a panel over the page. Swipe up and down to read it all: the text is in
+/// short sections the remote moves through, and the panel scrolls along.
 struct BioDialog: View {
     let person: PersonDetail
     var close: () -> Void
-    @FocusState private var focused: Bool
+    @FocusState private var focused: Int?
+
+    /// Paragraphs, with long ones split every three sentences.
+    private var sections: [String] {
+        let text = (person.overview ?? "").replacingOccurrences(of: "\r", with: "")
+        var out: [String] = []
+        for para in text.components(separatedBy: "\n").map({ $0.trimmingCharacters(in: .whitespaces) }) where !para.isEmpty {
+            var sentences: [String] = []
+            para.enumerateSubstrings(in: para.startIndex..., options: .bySentences) { s, _, _, _ in if let s { sentences.append(s.trimmingCharacters(in: .whitespaces)) } }
+            if sentences.isEmpty { sentences = [para] }
+            stride(from: 0, to: sentences.count, by: 3).forEach { out.append(sentences[$0..<min($0 + 3, sentences.count)].joined(separator: " ")) }
+        }
+        return out
+    }
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.55).ignoresSafeArea()
+            Color.black.opacity(0.6)
             HStack(alignment: .top, spacing: 50) {
-                RemoteImage(path: person.photo, width: 500, placeholder: String(person.name.prefix(1)))
-                    .frame(width: 280, height: 280).clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
-                VStack(alignment: .leading, spacing: 14) {
-                    Text(person.name).font(.system(size: 44, weight: .bold))
-                    if let d = person.departments { Text(d.joined(separator: " · ")).font(.system(size: 24, weight: .medium)).foregroundStyle(Theme.soft) }
-                    // Focusable so the remote can scroll long biographies.
-                    ScrollView {
-                        Text(person.overview ?? "").font(.system(size: 25)).lineSpacing(6).frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 6)
-                    }
-                    .focusable()
-                    .focused($focused)
-                    .frame(maxHeight: 520)
+                VStack(alignment: .leading, spacing: 16) {
+                    RemoteImage(path: person.photo, width: 500, placeholder: String(person.name.prefix(1)))
+                        .frame(width: 260, height: 260).clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
+                    Text(person.name).font(.system(size: 34, weight: .bold)).lineLimit(2)
+                    if let d = person.departments { Text(d.joined(separator: " · ")).font(.system(size: 22, weight: .medium)).foregroundStyle(Theme.soft) }
                 }
+                .frame(width: 280, alignment: .leading)
+                ScrollViewReader { proxy in
+                    ScrollView(showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(Array(sections.enumerated()), id: \.offset) { i, text in
+                                Text(text)
+                                    .font(.system(size: 26)).lineSpacing(6)
+                                    .foregroundStyle(focused == i ? Color.white : Theme.soft)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 20).padding(.vertical, 14)
+                                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(focused == i ? 0.08 : 0)))
+                                    .focusable()
+                                    .focused($focused, equals: i)
+                                    .id(i)
+                                    .animation(.easeOut(duration: 0.15), value: focused)
+                            }
+                        }
+                        .padding(.vertical, 10)
+                    }
+                    .onChange(of: focused) { _, i in
+                        if let i { withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(i, anchor: .center) } }
+                    }
+                }
+                .frame(maxHeight: 700)
             }
             .padding(50)
-            .frame(width: 1500)
+            .frame(width: 1560)
             .background(RoundedRectangle(cornerRadius: 36, style: .continuous).fill(.ultraThinMaterial).environment(\.colorScheme, .dark))
             .overlay(RoundedRectangle(cornerRadius: 36, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+            .focusSection()
         }
-        .onAppear { focused = true }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea()
+        .onAppear { focused = 0 }
         .onExitCommand { close() }
     }
 }
