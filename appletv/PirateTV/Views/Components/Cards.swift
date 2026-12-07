@@ -49,11 +49,11 @@ struct ProgressLine: View {
 }
 
 enum CardStyle: String {
-    case poster, wide, live, square, download, top10
+    case poster, wide, live, square, download, top10, expand
 
     var size: CGSize {
         switch self {
-        case .poster: return CGSize(width: 240, height: 360)
+        case .poster, .expand: return CGSize(width: 240, height: 360)
         case .wide, .download, .live: return CGSize(width: 410, height: 231)
         case .square: return CGSize(width: 280, height: 280)
         case .top10: return CGSize(width: 220, height: 330)   // the poster part; the number sits to its left
@@ -153,16 +153,16 @@ struct RankNumber: View {
     static let outline: [CGPoint] = [CGPoint(x: -3, y: 0), CGPoint(x: 3, y: 0), CGPoint(x: 0, y: -3), CGPoint(x: 0, y: 3),
                                      CGPoint(x: -2, y: -2), CGPoint(x: 2, y: 2), CGPoint(x: -2, y: 2), CGPoint(x: 2, y: -2)]
     var body: some View {
-        let text = Text("\(rank)").font(.system(size: 250, weight: .black, design: .rounded))
+        let text = Text("\(rank)").font(.system(size: 250, weight: .bold))
         ZStack {
             // A light outline made from offset copies, with the dark fill on top.
             ForEach(0..<RankNumber.outline.count, id: \.self) { i in
-                text.foregroundStyle(Color.white.opacity(0.75)).offset(x: RankNumber.outline[i].x, y: RankNumber.outline[i].y)
+                text.foregroundStyle(Color.white.opacity(0.55)).offset(x: RankNumber.outline[i].x, y: RankNumber.outline[i].y)
             }
             text.foregroundStyle(Theme.bg)
         }
-        .frame(width: rank >= 10 ? 260 : 150, height: 300, alignment: .trailing)
-        .offset(y: 40)
+        .frame(width: rank >= 10 ? 250 : 140, height: 300, alignment: .trailing)
+        .offset(y: 30)
         .allowsHitTesting(false)
     }
 }
@@ -174,37 +174,37 @@ struct ItemRow: View {
     var subtitle: String? = nil
     let items: [MediaItem]
     let style: CardStyle
+    /// Called when you move onto this row, so the page can slide it up under the tabs.
+    var onRowFocus: (() -> Void)? = nil
     var onSelect: (MediaItem) -> Void
     @State private var focused: MediaItem?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 14) {
                 Text(title).font(Theme.rowTitle).foregroundStyle(Theme.text)
                 if let subtitle { Text(subtitle).font(Theme.small).foregroundStyle(Theme.dim) }
             }
-            .padding(.leading, 90)
+            .padding(.leading, 80)
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .bottom, spacing: style == .top10 ? 30 : 24) {
+                LazyHStack(alignment: .center, spacing: style == .top10 ? 26 : 22) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
-                        MediaCard(item: item, style: style, rank: style == .top10 ? i + 1 : nil, onFocus: { on in
-                            if on { focused = item } else if focused?.id == item.id { focused = nil }
-                        }) { onSelect(item) }
+                        tile(item, rank: i + 1)
                             .itemMenu(item)
                     }
                 }
-                .padding(.horizontal, 90)
-                .padding(.vertical, 26)
+                .padding(.horizontal, 80)
+                .padding(.vertical, 22)
             }
             .scrollClipDisabled()
             if let f = focused, showsInfo(f) {
-                VStack(alignment: .leading, spacing: 8) {
-                    InfoLine(item: f).font(Theme.meta)
+                VStack(alignment: .leading, spacing: 10) {
+                    InfoLine(item: f).font(Theme.meta).foregroundStyle(Theme.text)
                     if let o = f.overview, !o.isEmpty {
-                        Text(o).font(Theme.body).foregroundStyle(Theme.soft).lineLimit(2).frame(maxWidth: 1000, alignment: .leading)
+                        Text(o).font(Theme.body).foregroundStyle(Theme.soft).lineLimit(2).lineSpacing(3).frame(maxWidth: 1100, alignment: .leading)
                     }
                 }
-                .padding(.leading, 90)
+                .padding(.leading, style == .top10 ? 250 : 80)
                 .transition(.opacity)
             }
         }
@@ -212,7 +212,187 @@ struct ItemRow: View {
         .focusSection()
     }
 
+    @ViewBuilder private func tile(_ item: MediaItem, rank: Int) -> some View {
+        let onFocus: (Bool) -> Void = { on in
+            if on { focused = item; onRowFocus?() } else if focused?.id == item.id { focused = nil }
+        }
+        switch style {
+        case .expand:
+            ExpandingCard(item: item, onFocus: onFocus) { onSelect(item) }
+        case .top10:
+            HStack(alignment: .bottom, spacing: -34) {
+                RankNumber(rank: rank)
+                ExpandingCard(item: item, height: 340, onFocus: onFocus) { onSelect(item) }
+            }
+        default:
+            MediaCard(item: item, style: style, onFocus: onFocus) { onSelect(item) }
+        }
+    }
+
     private func showsInfo(_ item: MediaItem) -> Bool {
         item.source == "jellyfin" || item.source == "addon"
+    }
+}
+
+// MARK: - Netflix-style tiles
+
+/// A poster that opens up into a wide picture (with the title's logo and labels) when you land
+/// on it, like the Netflix app's rows.
+struct ExpandingCard: View {
+    let item: MediaItem
+    var height: CGFloat = 360
+    var onFocus: ((Bool) -> Void)? = nil
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) { Color.clear }
+            .buttonStyle(ExpandingCardStyle(item: item, height: height))
+            .onFocusChange { onFocus?($0) }
+    }
+}
+
+struct ExpandingCardStyle: ButtonStyle {
+    let item: MediaItem
+    let height: CGFloat
+    func makeBody(configuration: Configuration) -> some View { Face(item: item, height: height, pressed: configuration.isPressed) }
+
+    private struct Face: View {
+        let item: MediaItem
+        let height: CGFloat
+        let pressed: Bool
+        @Environment(\.isFocused) private var focused
+
+        var body: some View {
+            ZStack(alignment: .bottomLeading) {
+                if focused {
+                    RemoteImage(path: item.backdrop ?? item.thumb ?? item.poster, width: 1000)
+                        .frame(width: height * 16 / 9, height: height)
+                        .clipped()
+                    LinearGradient(stops: [.init(color: .clear, location: 0.45), .init(color: .black.opacity(0.7), location: 1)], startPoint: .top, endPoint: .bottom)
+                    HStack(alignment: .bottom) {
+                        if let logo = item.logo {
+                            RemoteImage(path: logo, width: 600, contentMode: .fit, transparentWhileMissing: true)
+                                .frame(maxWidth: 260, maxHeight: 110, alignment: .bottomLeading)
+                        } else {
+                            Text(item.seriesTitle ?? item.displayTitle)
+                                .font(.system(size: 30, weight: .bold)).lineLimit(2)
+                                .frame(maxWidth: 320, alignment: .leading)
+                                .shadow(color: .black.opacity(0.7), radius: 6)
+                        }
+                        Spacer(minLength: 12)
+                        if let b = item.badges, !b.isEmpty { BadgeStrip(badges: Array(b.prefix(2)), compact: true) }
+                    }
+                    .padding(.horizontal, 20).padding(.bottom, 18)
+                } else {
+                    RemoteImage(path: item.poster ?? item.thumb, width: 400, placeholder: item.displayTitle)
+                        .frame(width: height * 2 / 3, height: height)
+                        .clipped()
+                    if let b = item.badges?.first(where: { !$0.hasPrefix("#") }) {
+                        Text(b)
+                            .font(.system(size: 19, weight: .bold))
+                            .padding(.horizontal, 12).padding(.vertical, 5)
+                            .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 6))
+                            .frame(width: height * 2 / 3)
+                            .padding(.bottom, 14)
+                    }
+                }
+                if let p = item.progress, p > 0.01, p < 0.97 {
+                    ProgressLine(value: p, color: Color(red: 0.9, green: 0.1, blue: 0.15))
+                }
+            }
+            .frame(width: focused ? height * 16 / 9 : height * 2 / 3, height: height)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white, lineWidth: focused ? 5 : 0))
+            .shadow(color: .black.opacity(focused ? 0.45 : 0), radius: 18, y: 10)
+            .scaleEffect(pressed ? 0.97 : 1)
+            .animation(.easeOut(duration: 0.22), value: focused)
+        }
+    }
+}
+
+/// Netflix's little labels: "Recently Added", "TOP 10 #3 in Movies", "New Episodes".
+struct BadgeStrip: View {
+    let badges: [String]
+    var compact = false
+
+    var body: some View {
+        HStack(spacing: compact ? 8 : 12) {
+            ForEach(badges, id: \.self) { b in
+                HStack(spacing: 8) {
+                    icon(b)
+                    Text(b).font(.system(size: compact ? 18 : 21, weight: .semibold)).lineLimit(1)
+                }
+                .padding(.horizontal, compact ? 10 : 14).padding(.vertical, compact ? 6 : 8)
+            }
+        }
+        .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    @ViewBuilder private func icon(_ b: String) -> some View {
+        if b.hasPrefix("#") {
+            Text("TOP\n10")
+                .font(.system(size: compact ? 8 : 9, weight: .black))
+                .multilineTextAlignment(.center)
+                .lineSpacing(-3)
+                .foregroundStyle(.white)
+                .frame(width: compact ? 22 : 26, height: compact ? 22 : 26)
+                .background(Color(red: 0.9, green: 0.1, blue: 0.15), in: RoundedRectangle(cornerRadius: 4))
+        } else if b == "Recently Added" {
+            Image(systemName: "megaphone.fill").foregroundStyle(Color(red: 1, green: 0.35, blue: 0.55))
+        } else if b.hasPrefix("New") {
+            Image(systemName: "sparkles").foregroundStyle(Color(red: 0.55, green: 0.75, blue: 1))
+        }
+    }
+}
+
+/// The row of category tiles on Home (Action, Comedy, Drama…), like Netflix's.
+struct CategoryRow: View {
+    let genres: [String]
+    var onFocus: (() -> Void)? = nil
+    var open: (String) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(spacing: 26) {
+                ForEach(genres, id: \.self) { g in
+                    Button { open(g) } label: { Text(g) }
+                        .buttonStyle(CategoryTileStyle())
+                        .onFocusChange { if $0 { onFocus?() } }
+                }
+            }
+            .padding(.horizontal, 80).padding(.vertical, 24)
+        }
+        .scrollClipDisabled()
+        .focusSection()
+    }
+}
+
+struct CategoryTileStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration) }
+    private struct Face: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.isFocused) private var focused
+        var body: some View {
+            configuration.label
+                .font(.system(size: 34, weight: .heavy))
+                .textCase(.uppercase)
+                .tracking(1)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .padding(.horizontal, 24)
+                .frame(width: 300, height: 150)
+                .foregroundStyle(Theme.text)
+                .background(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .fill(LinearGradient(colors: [Color(red: 0.24, green: 0.27, blue: 0.36), Color(red: 0.12, green: 0.13, blue: 0.19)], startPoint: .top, endPoint: .bottom))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .strokeBorder(focused ? Color(red: 0.55, green: 0.85, blue: 0.95) : Color.white.opacity(0.14), lineWidth: focused ? 4 : 1.5)
+                )
+                .scaleEffect(focused ? 1.06 : 1)
+                .shadow(color: .black.opacity(focused ? 0.4 : 0.15), radius: 14, y: 8)
+                .animation(.easeOut(duration: 0.15), value: focused)
+        }
     }
 }

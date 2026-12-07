@@ -20,32 +20,81 @@ struct BrowseView: View {
 
     private var pageTitle: String? { kind == "movies" ? "Movies" : kind == "shows" ? "TV Shows" : nil }
 
+    @State private var ambient: String?
+    @State private var categories: [String] = []
+
     var body: some View {
-        ScrollView(.vertical) {
-            LazyVStack(alignment: .leading, spacing: 34) {
-                if let page {
-                    if !page.billboard.isEmpty {
-                        BillboardView(slides: page.billboard, pageTitle: pageTitle, genreMenu: genreMenu)
+        ScrollViewReader { proxy in
+            ScrollView(.vertical) {
+                // A plain (not lazy) stack, so holding up or down keeps moving: every row is ready to land on.
+                VStack(alignment: .leading, spacing: 40) {
+                    Color.clear.frame(height: 0).id("top")
+                    if let page {
+                        if !page.billboard.isEmpty {
+                            BillboardView(slides: page.billboard, pageTitle: pageTitle, genreMenu: genreMenu,
+                                          onSlide: { ambient = $0.backdrop ?? $0.thumb },
+                                          onFocus: { withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo("top", anchor: .top) } })
+                        } else {
+                            Spacer().frame(height: 140)
+                            if pageTitle != nil { genreHeader.padding(.leading, 80) }
+                        }
+                        ForEach(Array(page.rows.enumerated()), id: \.element.id) { n, row in
+                            if n == 2 && !categories.isEmpty {
+                                CategoryRow(genres: categories, onFocus: { slide(proxy, to: "categories") }) { g in
+                                    openGenre(GenreRoute(kind: kind == "home" ? "all" : kind, genre: g))
+                                }
+                                .background(alignment: .top) { anchor("categories") }
+                            }
+                            ItemRow(title: row.title, subtitle: row.subtitle, items: row.items,
+                                    style: CardStyle(rawValue: row.style ?? "wide") ?? .wide,
+                                    onRowFocus: { slide(proxy, to: row.id) }) { open($0) }
+                                .background(alignment: .top) { anchor(row.id) }
+                        }
+                        Spacer().frame(height: 500)
+                    } else if let error {
+                        MessageView(icon: "wifi.exclamationmark", title: "Can't load this page", message: error) { Task { await load() } }
                     } else {
-                        Spacer().frame(height: 140)
-                        if pageTitle != nil { genreHeader.padding(.leading, 90) }
+                        ProgressView().frame(maxWidth: .infinity, minHeight: 900)
                     }
-                    ForEach(page.rows) { row in
-                        ItemRow(title: row.title, subtitle: row.subtitle, items: row.items,
-                                style: CardStyle(rawValue: row.style ?? "wide") ?? .wide) { open($0) }
-                    }
-                    Spacer().frame(height: 80)
-                } else if let error {
-                    MessageView(icon: "wifi.exclamationmark", title: "Can't load this page", message: error) { Task { await load() } }
-                } else {
-                    ProgressView().frame(maxWidth: .infinity, minHeight: 900)
                 }
             }
         }
         .ignoresSafeArea()
-        .background(Theme.bg.ignoresSafeArea())
+        .background(ambientBackground)
         .task(id: app.homeVersion) { await load() }
-        .task { if kind != "home" { genres = (try? await API.shared.get("/api/genres/\(kind)")) ?? [] } }
+        .task {
+            genres = (try? await API.shared.get("/api/genres/\(kind == "home" ? "all" : kind)")) ?? []
+            categories = Array(genres.prefix(14))
+        }
+    }
+
+    /// Netflix tints the page with the colors of what's in the banner.
+    private var ambientBackground: some View {
+        ZStack {
+            Theme.bg
+            if let ambient {
+                RemoteImage(path: ambient, width: 240, transparentWhileMissing: true)
+                    .frame(width: 1920, height: 1080)
+                    .blur(radius: 90)
+                    .opacity(0.42)
+                    .id(ambient)
+                    .transition(.opacity)
+                LinearGradient(colors: [Theme.bg.opacity(0.25), Theme.bg.opacity(0.85)], startPoint: .top, endPoint: .bottom)
+            }
+        }
+        .animation(.easeInOut(duration: 1.2), value: ambient)
+        .ignoresSafeArea()
+    }
+
+    /// An invisible marker just above a row; scrolling to it puts the row right under the tabs.
+    private func anchor(_ id: String) -> some View {
+        Color.clear.frame(height: 1)
+            .alignmentGuide(.top) { _ in BillboardView.top - 8 }
+            .id(id)
+    }
+
+    private func slide(_ proxy: ScrollViewProxy, to id: String) {
+        withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(id, anchor: .top) }
     }
 
     func load() async {
@@ -107,11 +156,54 @@ struct BillboardView: View {
     @State private var rotation: Task<Void, Never>?
 
     private var slide: MediaItem { slides[min(index, slides.count - 1)] }
-    static let height: CGFloat = 900
+    /// Tells the page which picture is up, so the page's background can pick up its colors.
+    var onSlide: ((MediaItem) -> Void)? = nil
+    /// Called when you move onto the banner, so the page can scroll back to the top.
+    var onFocus: (() -> Void)? = nil
+    @FocusState private var focusedButton: Int?
+
+    static let width: CGFloat = 1760
+    static let height: CGFloat = 780
+    /// The banner's top edge, just under the tabs.
+    static let top: CGFloat = 128
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            // Artwork, then the trailer fades in over it.
+        VStack(alignment: .leading, spacing: 0) {
+            // "Movies  Genres ▾" on the Movies and Shows pages.
+            if let pageTitle {
+                HStack(spacing: 30) {
+                    Text(pageTitle).font(Theme.pageTitle)
+                    if let genreMenu { genreMenu }
+                }
+                .padding(.leading, 80)
+                .padding(.bottom, 24)
+                .focusSection()
+            }
+            card
+                .padding(.horizontal, 80)
+        }
+        .padding(.top, BillboardView.top)
+        .animation(.easeInOut(duration: 0.6), value: index)
+        .onAppear {
+            preview.onFinished = { step(1) }
+            onSlide?(slide)
+            restart()
+        }
+        .onDisappear {
+            rotation?.cancel()
+            preview.stop()
+        }
+        .onChange(of: index) { _, _ in onSlide?(slide) }
+        .onChange(of: focusedButton) { _, now in if now != nil { onFocus?() } }
+        .onChange(of: app.playing?.id) { _, now in
+            if now != nil { rotation?.cancel(); preview.stop() } else { restart() }
+        }
+    }
+
+    /// Netflix's banner: a big rounded picture with the title's logo, a short info line,
+    /// Play and More Info, and little labels in the bottom-right corner.
+    private var card: some View {
+        ZStack(alignment: .bottomLeading) {
             ZStack {
                 RemoteImage(path: slide.backdrop ?? slide.thumb ?? slide.poster, width: 1920)
                     .id(slide.id)
@@ -120,88 +212,69 @@ struct BillboardView: View {
                     PreviewPlayer(player: p).transition(.opacity)
                 }
             }
-            .frame(width: 1920, height: BillboardView.height)
+            .frame(width: BillboardView.width, height: BillboardView.height)
             .clipped()
-            .overlay(LinearGradient(stops: [.init(color: .black.opacity(0.85), location: 0), .init(color: .black.opacity(0.45), location: 0.35), .init(color: .clear, location: 0.65)], startPoint: .leading, endPoint: .trailing))
-            .overlay(LinearGradient(colors: [.clear, Theme.bg], startPoint: .init(x: 0.5, y: 0.62), endPoint: .bottom))
+            .overlay(LinearGradient(stops: [.init(color: .black.opacity(0.75), location: 0), .init(color: .black.opacity(0.3), location: 0.38), .init(color: .clear, location: 0.6)], startPoint: .leading, endPoint: .trailing))
+            .overlay(LinearGradient(stops: [.init(color: .clear, location: 0.5), .init(color: .black.opacity(0.55), location: 1)], startPoint: .top, endPoint: .bottom))
 
-            // "Movies  Genres ▾" on the Movies and Shows pages.
-            if let pageTitle {
-                HStack(spacing: 30) {
-                    Text(pageTitle).font(Theme.pageTitle)
-                    if let genreMenu { genreMenu }
-                }
-                .padding(.leading, 90)
-                .padding(.top, 120)
-                .focusSection()
-            }
-
-            VStack(alignment: .leading, spacing: 18) {
-                Spacer()
+            VStack(alignment: .leading, spacing: 22) {
                 if slide.source == "addon" {
-                    Text("FROM YOUR ADD-ONS").font(.system(size: 19, weight: .bold)).tracking(5).foregroundStyle(Theme.soft)
-                } else {
-                    Text(slide.type == "series" ? "SERIES" : "FILM").font(.system(size: 19, weight: .bold)).tracking(6).foregroundStyle(Theme.soft)
+                    Text("FROM YOUR ADD-ONS").font(.system(size: 18, weight: .bold)).tracking(5).foregroundStyle(Theme.soft)
                 }
                 if let logo = slide.logo {
                     RemoteImage(path: logo, width: 900, contentMode: .fit, transparentWhileMissing: true)
-                        .frame(maxWidth: 640, maxHeight: 200, alignment: .leading)
+                        .frame(maxWidth: 560, maxHeight: 190, alignment: .bottomLeading)
+                        .shadow(color: .black.opacity(0.4), radius: 10)
                 } else {
                     Text(slide.displayTitle)
-                        .font(.system(size: 62, weight: .bold))
+                        .font(.system(size: 60, weight: .bold))
                         .lineLimit(2)
                         .minimumScaleFactor(0.6)
+                        .frame(maxWidth: 800, alignment: .leading)
+                        .shadow(color: .black.opacity(0.5), radius: 10)
                 }
-                InfoLine(item: slide).font(Theme.meta)
-                if let o = slide.overview, !o.isEmpty {
-                    Text(o).font(Theme.body).foregroundStyle(Theme.text).lineLimit(3).lineSpacing(3).frame(maxWidth: 820, alignment: .leading)
-                }
-                HStack(spacing: 22) {
+                InfoLine(item: slide).font(Theme.meta).foregroundStyle(Theme.text)
+                HStack(spacing: 20) {
                     Button { primary() } label: {
-                        Label((slide.progress ?? 0) > 0.01 ? "Resume" : "Play", systemImage: "play.fill").padding(.horizontal, 22)
+                        Label((slide.progress ?? 0) > 0.01 ? "Resume" : "Play", systemImage: "play.fill").padding(.horizontal, 10)
                     }
                     .buttonStyle(BannerButtonStyle(primary: true))
-                    Button { open(slide) } label: { Label("More Info", systemImage: "info.circle") }
+                    .focused($focusedButton, equals: 0)
+                    Button { open(slide) } label: { Text("More Info") }
                         .buttonStyle(BannerButtonStyle(primary: false))
+                        .focused($focusedButton, equals: 1)
                     if slides.count > 1 {
                         Button { step(-1) } label: { Image(systemName: "chevron.left") }
-                            .buttonStyle(BannerButtonStyle(primary: false))
+                            .buttonStyle(BannerButtonStyle(primary: false, round: true))
+                            .focused($focusedButton, equals: 2)
                             .accessibilityLabel("Previous")
                         Button { step(1) } label: { Image(systemName: "chevron.right") }
-                            .buttonStyle(BannerButtonStyle(primary: false))
+                            .buttonStyle(BannerButtonStyle(primary: false, round: true))
+                            .focused($focusedButton, equals: 3)
                             .accessibilityLabel("Next")
                     }
                 }
-                .padding(.top, 8)
-                dots
             }
-            .padding(.leading, 90)
-            .padding(.bottom, 30)
-            .frame(width: 1100, height: BillboardView.height, alignment: .bottomLeading)
+            .padding(.leading, 56)
+            .padding(.bottom, 52)
             .focusSection()
-        }
-        .frame(height: BillboardView.height)
-        .animation(.easeInOut(duration: 0.6), value: index)
-        .onAppear {
-            preview.onFinished = { step(1) }
-            restart()
-        }
-        .onDisappear {
-            rotation?.cancel()
-            preview.stop()
-        }
-        .onChange(of: app.playing?.id) { _, now in
-            if now != nil { rotation?.cancel(); preview.stop() } else { restart() }
-        }
-    }
 
-    private var dots: some View {
-        HStack(spacing: 10) {
-            ForEach(slides.indices, id: \.self) { i in
-                Capsule().fill(i == index ? Color.white : Color.white.opacity(0.35)).frame(width: i == index ? 36 : 10, height: 8)
+            if let badges = slide.badges, !badges.isEmpty {
+                BadgeStrip(badges: badges)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.trailing, 40)
+                    .padding(.bottom, 52)
+                    .allowsHitTesting(false)
             }
         }
-        .padding(.top, 12)
+        .frame(width: BillboardView.width, height: BillboardView.height)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .strokeBorder(Color.white.opacity(focusedButton != nil ? 0.55 : 0.08), lineWidth: 2)
+        )
+        .shadow(color: .black.opacity(0.35), radius: 30, y: 16)
+        .animation(.easeOut(duration: 0.2), value: focusedButton)
     }
 
     private func primary() {
@@ -232,42 +305,54 @@ struct BillboardView: View {
     }
 }
 
-/// Netflix-style banner buttons: white "Play", translucent gray for the rest.
+/// Netflix-style banner buttons: a white "Play" pill and see-through gray pills for the rest.
 struct BannerButtonStyle: ButtonStyle {
     let primary: Bool
-    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, primary: primary) }
+    var round = false
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, primary: primary, round: round) }
 
     private struct Face: View {
         let configuration: ButtonStyleConfiguration
         let primary: Bool
+        let round: Bool
         @Environment(\.isFocused) private var focused
         var body: some View {
             configuration.label
-                .font(.system(size: 24, weight: .semibold))
-                .padding(.horizontal, 28).padding(.vertical, 14)
+                .font(.system(size: 26, weight: .semibold))
+                .padding(.horizontal, round ? 0 : 34)
+                .frame(width: round ? 66 : nil, height: 66)
                 .foregroundStyle(primary || focused ? Color.black : Theme.text)
-                .background(RoundedRectangle(cornerRadius: 8).fill(primary || focused ? Color.white : Color(white: 0.43).opacity(0.7)))
-                .scaleEffect(focused ? 1.08 : 1)
-                .shadow(color: .black.opacity(focused ? 0.5 : 0), radius: 16, y: 8)
+                .background(Capsule().fill(primary || focused ? Color.white.opacity(primary && !focused ? 0.9 : 1) : Color(white: 0.55).opacity(0.45)))
+                .scaleEffect(focused ? 1.06 : 1)
+                .shadow(color: .black.opacity(focused ? 0.4 : 0), radius: 14, y: 6)
                 .animation(.easeOut(duration: 0.15), value: focused)
         }
     }
 }
 
-/// "98% · 2021 · 2h 08m · TV-MA · Comedy" style line.
+/// "Show • Drama • 2026 • 2 Seasons • TV-MA", like Netflix.
 struct InfoLine: View {
     let item: MediaItem
     var body: some View {
-        HStack(spacing: 14) {
-            if let s = item.score { Text("★ \(String(format: "%.1f", s))").foregroundStyle(Theme.score).fontWeight(.semibold) }
-            if let y = item.year { Text(String(y)) }
-            if item.type == "series", let n = item.childCount, n > 0 { Text(n == 1 ? "1 Season" : "\(n) Seasons") }
-            else if let r = item.runtimeMin, r > 0 { Text(r >= 60 ? "\(r / 60)h \(r % 60)m" : "\(r)m") }
-            if let r = item.rating { Text(r).font(Theme.small).padding(.horizontal, 8).padding(.vertical, 1).overlay(RoundedRectangle(cornerRadius: 4).stroke(Theme.dim)) }
-            if let g = item.genres?.prefix(3), !g.isEmpty { Text(g.joined(separator: " · ")) }
+        Text(parts.joined(separator: "  •  "))
+            .fontWeight(.semibold)
+            .lineLimit(1)
+    }
+
+    private var parts: [String] {
+        var p: [String] = []
+        switch item.type {
+        case "movie": p.append("Movie")
+        case "series": p.append("Show")
+        case "episode": if let l = item.episodeLabel { p.append(l) }
+        default: break
         }
-        .foregroundStyle(Theme.soft)
-        .lineLimit(1)
+        if let g = item.genres?.first { p.append(g) }
+        if let y = item.year { p.append(String(y)) }
+        if item.type == "series", let n = item.childCount, n > 0 { p.append(n == 1 ? "1 Season" : "\(n) Seasons") }
+        else if let r = item.runtimeMin, r > 0 { p.append(r >= 60 ? "\(r / 60)h \(r % 60)m" : "\(r)m") }
+        if let r = item.rating, !r.isEmpty { p.append(r) }
+        return p
     }
 }
 

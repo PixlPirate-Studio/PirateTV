@@ -71,6 +71,7 @@ struct MediaItem: Codable, Hashable, Identifiable {
     var next: Programme?
     var recording: Bool?
     var watched: Bool?
+    var badges: [String]?        // "Recently Added", "New Episodes", "#3 in Movies"
 
     var isLive: Bool { source == "live" }
     var displayTitle: String { title ?? "Untitled" }

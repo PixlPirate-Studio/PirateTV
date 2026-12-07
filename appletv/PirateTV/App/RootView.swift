@@ -202,6 +202,12 @@ struct BrowseStack<Content: View>: View {
             if !app.playDirectly(item) { path.append(item) }
         })
         .environment(\.openGenre, OpenGenreAction { route in path.append(route) })
+        .onChange(of: app.pendingPerson) { _, route in
+            guard let route else { return }
+            app.pendingPerson = nil
+            // Give the player a moment to close first.
+            Task { try? await Task.sleep(nanoseconds: 400_000_000); path.append(route) }
+        }
     }
 }
 

@@ -152,6 +152,7 @@ final class PlayerModel: NSObject, ObservableObject {
         overlay = host
         if let p = player { vc.player = p }
         if inPreroll { showPrerollSkip() }
+        if !infoPanels.isEmpty { vc.customInfoViewControllers = infoPanels }
         buildMenus()
         setupAudioArtwork()
     }
@@ -317,6 +318,56 @@ final class PlayerModel: NSObject, ObservableObject {
         setupSubtitlesForNewItem()
         setupAudioArtwork()
         buildMenus()
+        setupInfoPanels()
+    }
+
+    // MARK: swipe-down panel tabs (Episodes / More Like This / Cast)
+
+    private var infoPanels: [UIViewController] = []
+
+    private func setupInfoPanels() {
+        infoPanels = []
+        vc?.customInfoViewControllers = []
+        guard let current = item, isJellyfin, current.type == "movie" || current.type == "episode" else { return }
+        Task {
+            guard let d = try? await API.shared.detail(current), self.item?.id == current.id, !self.inPreroll else { return }
+            var panels: [UIViewController] = []
+            if current.type == "episode", let seasons = d.seasons {
+                let eps = seasons.first { $0.number == current.season }?.episodes ?? []
+                if !eps.isEmpty {
+                    panels.append(panel("Episodes", height: 420, EpisodesPanel(items: eps, currentId: current.id) { [weak self] in self?.playFromPanel($0) }))
+                }
+            }
+            if current.type == "movie", let similar = d.similar?.filter({ $0.type == "movie" }), !similar.isEmpty {
+                panels.append(panel("More Like This", height: 330, MoreLikeThisPanel(items: similar) { [weak self] in self?.playFromPanel($0) }))
+            }
+            if let cast = d.cast, !cast.isEmpty {
+                panels.append(panel("Cast", height: 330, CastPanel(cast: cast) { [weak self] in self?.openPerson($0) }))
+            }
+            self.infoPanels = panels
+            self.vc?.customInfoViewControllers = panels
+        }
+    }
+
+    private func panel<V: View>(_ title: String, height: CGFloat, _ view: V) -> UIViewController {
+        let host = UIHostingController(rootView: view.foregroundStyle(Theme.text))
+        host.title = title
+        host.view.backgroundColor = .clear
+        host.preferredContentSize = CGSize(width: 1920, height: height)
+        return host
+    }
+
+    private func playFromPanel(_ next: MediaItem) {
+        guard next.id != item?.id else { return }
+        queue = []
+        load(next)
+    }
+
+    /// Stops playback and opens the actor's page.
+    private func openPerson(_ p: Person) {
+        guard let id = p.id else { return }
+        app?.pendingPerson = PersonRoute(id: id, name: p.name)
+        close?()
     }
 
     /// A readable error that also says exactly what failed, so problems are easy to track down.

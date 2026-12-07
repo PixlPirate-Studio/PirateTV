@@ -25,6 +25,7 @@ final class AppState: ObservableObject {
     @Published var playing: PlayRequest?
     @Published var toast: String?
     @Published var prefs = PlaybackPrefs(autoSkipIntro: false, autoSkipCredits: false, autoPlayNext: true, autoPlayTrailers: true, subtitleLanguage: "eng")
+    @Published var pendingPerson: PersonRoute?   // an actor picked in the player; opened once it closes
     @Published var homeVersion = 0   // bump to make Home reload (after hiding something, etc.)
     @Published var detailDepth = 0   // details pages open; the top bar hides while one is showing
     @Published var pageDepth = 0     // any page opened on top of a tab; Back goes back a page first
@@ -62,7 +63,7 @@ struct PlayRequest: Identifiable {
 /// Colors and text sizes, tuned to look like Netflix on Apple TV: a charcoal background
 /// (not pure black), off-white text, and smaller, lighter type than tvOS's defaults.
 enum Theme {
-    static let bg = Color(white: 0.078)                 // Netflix's #141414
+    static let bg = Color(red: 0.07, green: 0.075, blue: 0.095)   // a cool near-black, like the Netflix app
     static let card = Color(white: 0.14)
     static let accent = Color(red: 0.65, green: 0.55, blue: 0.98)
     static let live = Color(red: 0.9, green: 0.28, blue: 0.3)
