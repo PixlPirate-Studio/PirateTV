@@ -8,9 +8,14 @@ extension View {
 struct ItemMenu: ViewModifier {
     let item: MediaItem
     @EnvironmentObject var app: AppState
+    @State private var showMenu = false
 
+    // Hold the clickpad for a clean full-screen list of choices. (Apple's pop-up menu lifted the
+    // tile out of its row, and the widening Netflix tiles jumbled the row behind it.)
     func body(content: Content) -> some View {
-        content.contextMenu {
+        content
+            .onLongPressGesture(minimumDuration: 0.5) { showMenu = true }
+            .confirmationDialog(menuTitle, isPresented: $showMenu, titleVisibility: .visible) {
             if item.isLive, let ch = item.channel {
                 Button { app.play(item) } label: { Label("Watch Live", systemImage: "play.fill") }
                 Button { run("Recording \(item.displayTitle)") { try await API.shared.recordNow(channelId: ch.id) } } label: { Label("Record", systemImage: "record.circle") }
@@ -46,7 +51,13 @@ struct ItemMenu: ViewModifier {
                 }
                 Button(role: .destructive) { run("Hidden — undo it in Settings › Hidden") { try await API.shared.hide(item) } } label: { Label("Hide from PirateTV", systemImage: "eye.slash") }
             }
+            Button("Cancel", role: .cancel) {}
         }
+    }
+
+    private var menuTitle: String {
+        if item.type == "episode", let s = item.seriesTitle { return "\(s) · \(item.episodeLabel ?? "") \(item.displayTitle)" }
+        return item.displayTitle
     }
 
     private func run(_ done: String?, _ work: @escaping () async throws -> Void) {
