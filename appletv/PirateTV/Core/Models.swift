@@ -301,6 +301,7 @@ struct PlaybackPrefs: Codable, Hashable {
     var bannerGenre: String?
     var bannerAddons: Bool?
     var bannerSeconds: Int?      // 0 = only change when you skip
+    var resumeMode: String?      // ask, resume, startOver
 }
 
 struct ServerSettings: Codable {

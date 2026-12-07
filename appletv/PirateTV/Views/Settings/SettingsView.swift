@@ -15,6 +15,11 @@ struct SettingsView: View {
                 Toggle("Skip credits automatically", isOn: pref(\.autoSkipCredits, false))
                 Toggle("Play next episode automatically", isOn: pref(\.autoPlayNext, true))
                 Toggle("Play trailers in the banner", isOn: pref(\.autoPlayTrailers, true))
+                Picker("When you go back to something", selection: Binding(get: { app.prefs.resumeMode ?? "ask" }, set: { app.prefs.resumeMode = $0; Task { await app.savePrefs() } })) {
+                    Text("Ask: Resume or Start Over").tag("ask")
+                    Text("Always resume").tag("resume")
+                    Text("Always start over").tag("startOver")
+                }
                 Picker("Subtitle language", selection: Binding(get: { app.prefs.subtitleLanguage ?? "eng" }, set: { app.prefs.subtitleLanguage = $0; Task { await app.savePrefs() } })) {
                     ForEach(languages, id: \.0) { code, name in Text(name).tag(code) }
                 }

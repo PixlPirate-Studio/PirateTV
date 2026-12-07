@@ -57,6 +57,11 @@ struct PlayerScreen: View {
                 .allowsHitTesting(false)
                 .transition(.opacity)
             }
+            // "Resume or Start Over?"
+            if let ask = model.resumeAsk {
+                ResumePrompt(ask: ask) { model.close?() }
+                    .transition(.opacity)
+            }
             // Find Subtitles opens as a solid panel on top of the paused video (not a see-through sheet).
             if model.showSubtitleSearch {
                 SubtitleSearchView(model: model)
@@ -140,6 +145,8 @@ final class PlayerModel: NSObject, ObservableObject {
             g.numberOfTapsRequired = 2
             vc.view.addGestureRecognizer(g)
         }
+        // Turns off Apple's own subtitle button; everything is in PirateTV's Subtitles menu.
+        vc.allowedSubtitleOptionLanguages = ["zxx"]
         vc.speeds = [AVPlaybackSpeed(rate: 0.75, localizedName: "0.75×"), AVPlaybackSpeed(rate: 1, localizedName: "1×"), AVPlaybackSpeed(rate: 1.25, localizedName: "1.25×"), AVPlaybackSpeed(rate: 1.5, localizedName: "1.5×"), AVPlaybackSpeed(rate: 2, localizedName: "2×")]
         let host = UIHostingController(rootView: SubtitleOverlay(model: subtitles))
         host.view.backgroundColor = .clear
@@ -171,11 +178,27 @@ final class PlayerModel: NSObject, ObservableObject {
     func start(_ req: PlayRequest) {
         queue = req.queue.filter { $0.id != req.item.id }
         Task {
-            // A preroll first, if you've turned them on in the server's Prerolls page.
-            if let pre = await prerollURL(for: req.item) {
-                playPreroll(pre) { [weak self] in self?.load(req.item, stream: req.stream) }
+            // Where you left off: ask "Resume or Start Over?" (or just do one, per Settings).
+            let saved = await savedPosition(req.item)
+            var from: Double = 0
+            if saved > 30 {
+                switch app?.prefs.resumeMode ?? "ask" {
+                case "resume": from = saved
+                case "startOver": from = 0
+                default:
+                    loading = false
+                    from = await withCheckedContinuation { (c: CheckedContinuation<Double, Never>) in
+                        resumeAsk = ResumeAsk(item: req.item, seconds: saved) { c.resume(returning: $0 ? saved : 0) }
+                    }
+                    resumeAsk = nil
+                    loading = true
+                }
+            }
+            // A preroll first (only when starting from the beginning), if they're on in the server's Prerolls page.
+            if from == 0, let pre = await prerollURL(for: req.item) {
+                playPreroll(pre) { [weak self] in self?.load(req.item, stream: req.stream, seekTo: 0) }
             } else {
-                load(req.item, stream: req.stream)
+                load(req.item, stream: req.stream, seekTo: from)
             }
         }
         if req.item.isLive {
@@ -186,6 +209,39 @@ final class PlayerModel: NSObject, ObservableObject {
         }
     }
 
+    // MARK: resume
+
+    struct ResumeAsk { let item: MediaItem; let seconds: Double; let answer: (Bool) -> Void }
+    @Published var resumeAsk: ResumeAsk?
+
+    /// Things that aren't in Jellyfin (add-on streams, recordings…) remember their spot on the Apple TV.
+    private var remembersLocally: Bool {
+        guard let item else { return false }
+        return !item.isLive && item.type != "trailer" && item.source != "jellyfin" && info?.isAudio != true
+    }
+    private static func localKey(_ item: MediaItem) -> String { "resume." + item.id }
+    private var lastLocalSave = Date.distantPast
+
+    private func savedPosition(_ item: MediaItem) async -> Double {
+        if item.isLive || item.type == "trailer" || item.source == "music" { return 0 }
+        if item.source == "jellyfin" {
+            // Ask Jellyfin for the latest spot (the tile you picked might be a few minutes old).
+            struct R: Codable { var seconds: Double? }
+            if let r = try? await API.shared.get("/api/resume/jellyfin/\(item.id)", as: R.self) { return r.seconds ?? 0 }
+            return resumePoint(item) ?? 0
+        }
+        return UserDefaults.standard.double(forKey: PlayerModel.localKey(item))
+    }
+
+    private func saveLocalPosition(_ t: Double) {
+        guard remembersLocally, let item, Date().timeIntervalSince(lastLocalSave) > 5 else { return }
+        lastLocalSave = Date()
+        let dur = player?.currentItem?.duration.seconds ?? 0
+        let key = PlayerModel.localKey(item)
+        if dur.isFinite, dur > 300, t > 30, t < dur - 120 { UserDefaults.standard.set(t, forKey: key) }
+        else if dur.isFinite, dur > 0, t >= dur - 120 { UserDefaults.standard.removeObject(forKey: key) }
+    }
+
     // MARK: prerolls
 
     private struct PrerollInfo: Codable { var url: String?; var name: String? }
@@ -194,7 +250,7 @@ final class PlayerModel: NSObject, ObservableObject {
 
     /// Only for a movie or episode started from the beginning (never live TV, music, trailers or a resume).
     private func prerollURL(for item: MediaItem) async -> URL? {
-        guard !item.isLive, let type = item.type, ["movie", "episode"].contains(type), resumePoint(item) == nil else { return nil }
+        guard !item.isLive, let type = item.type, ["movie", "episode"].contains(type) else { return nil }
         guard let pre = try? await API.shared.get("/api/preroll?type=\(type)", as: PrerollInfo.self), let path = pre.url else { return nil }
         return API.shared.url(path)
     }
@@ -299,6 +355,7 @@ final class PlayerModel: NSObject, ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 if it.status == .readyToPlay {
+                    await self.loadBuiltInCaptions(asset, item: it)
                     if let s = seekTo, s > 5 { await p.seek(to: CMTime(seconds: s, preferredTimescale: 600)) }
                     self.loading = false
                     p.play()
@@ -418,6 +475,7 @@ final class PlayerModel: NSObject, ObservableObject {
         guard t.isFinite else { return }
         subtitles.update(time: t)
         updateContextualActions(t)
+        saveLocalPosition(t)
         if Date().timeIntervalSince(lastReport) > 10 { report(event: "progress") }
     }
 
@@ -469,6 +527,7 @@ final class PlayerModel: NSObject, ObservableObject {
 
     private func finished() {
         report(event: "stop")
+        if let item { UserDefaults.standard.removeObject(forKey: PlayerModel.localKey(item)) }
         if item?.source == "recording", let id = item?.id {
             Task { try? await API.shared.send("/api/recordings/\(id)/watched", ["watched": true]) }
         }
@@ -516,7 +575,31 @@ final class PlayerModel: NSObject, ObservableObject {
         }
     }
 
+    // Captions that come inside the video itself (like CC). They're listed in PirateTV's one
+    // Subtitles menu, and Apple's separate subtitle button is turned off.
+    private var builtInGroup: AVMediaSelectionGroup?
+    private var builtInOptions: [AVMediaSelectionOption] = []
+    private var selectedBuiltIn: AVMediaSelectionOption?
+
+    private func loadBuiltInCaptions(_ asset: AVURLAsset, item: AVPlayerItem) async {
+        builtInGroup = nil; builtInOptions = []; selectedBuiltIn = nil
+        guard let group = try? await asset.loadMediaSelectionGroup(for: .legible) else { return }
+        builtInGroup = group
+        builtInOptions = group.options.filter { !$0.hasMediaCharacteristic(.containsOnlyForcedSubtitles) }
+        if selectedSubtitle != nil || group.allowsEmptySelection { item.select(nil, in: group) }
+        buildMenus()
+    }
+
+    private func selectBuiltIn(_ option: AVMediaSelectionOption?) {
+        guard let group = builtInGroup, let pi = player?.currentItem else { return }
+        if option != nil { selectedSubtitle = nil; subtitles.clear() }
+        pi.select(option, in: group)
+        selectedBuiltIn = option
+        buildMenus()
+    }
+
     func selectSubtitle(_ s: SubtitleTrack?) {
+        if selectedBuiltIn != nil { selectBuiltIn(nil) }
         guard let s else {
             selectedSubtitle = nil
             subtitles.clear()
@@ -599,10 +682,14 @@ final class PlayerModel: NSObject, ObservableObject {
         if info?.isAudio != true {
             // Everything about subtitles lives under one Subtitles button:
             // which track (or Off), find more online, timing, and size.
-            var tracks: [UIMenuElement] = [UIAction(title: "Off", state: selectedSubtitle == nil ? .on : .off) { [weak self] _ in self?.selectSubtitle(nil) }]
+            var tracks: [UIMenuElement] = [UIAction(title: "Off", state: selectedSubtitle == nil && selectedBuiltIn == nil ? .on : .off) { [weak self] _ in self?.selectSubtitle(nil) }]
             for s in info?.subtitles ?? [] {
                 let name = (s.title ?? s.language ?? "Track \(s.index)") + (s.isText == true ? "" : " (burned in)")
                 tracks.append(UIAction(title: name, state: selectedSubtitle == s.index ? .on : .off) { [weak self] _ in self?.selectSubtitle(s) })
+            }
+            for o in builtInOptions {
+                let cc = o.hasMediaCharacteristic(.transcribesSpokenDialogForAccessibility)
+                tracks.append(UIAction(title: o.displayName + (cc ? " (CC)" : ""), state: selectedBuiltIn == o ? .on : .off) { [weak self] _ in self?.selectBuiltIn(o) })
             }
             var children: [UIMenuElement] = [UIMenu(title: "", options: .displayInline, children: tracks)]
             if canFindSubtitles {
@@ -899,5 +986,48 @@ struct SubtitleSearchView: View {
         guard model.item != nil else { return }
         do { results = try await API.shared.get("/api/subtitles/search?\(model.subtitleSearchQuery)&lang=\(language)") }
         catch { self.error = error.localizedDescription }
+    }
+}
+
+// MARK: - Resume or Start Over
+
+struct ResumePrompt: View {
+    let ask: PlayerModel.ResumeAsk
+    var cancel: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            RemoteImage(path: ask.item.backdrop ?? ask.item.thumb, width: 1920)
+                .frame(width: 1920, height: 1080).clipped()
+                .overlay(LinearGradient(colors: [.black.opacity(0.25), .black.opacity(0.9)], startPoint: .top, endPoint: .bottom))
+            VStack(alignment: .leading, spacing: 26) {
+                if let logo = ask.item.logo {
+                    RemoteImage(path: logo, width: 800, contentMode: .fit, transparentWhileMissing: true)
+                        .frame(maxWidth: 520, maxHeight: 170, alignment: .bottomLeading)
+                } else {
+                    Text(ask.item.seriesTitle ?? ask.item.displayTitle).font(.system(size: 56, weight: .bold))
+                }
+                if ask.item.type == "episode" {
+                    Text("\(ask.item.episodeLabel ?? "") \(ask.item.displayTitle)").font(Theme.meta).foregroundStyle(Theme.soft)
+                }
+                VStack(alignment: .leading, spacing: 18) {
+                    Button { ask.answer(true) } label: {
+                        Label("Resume from \(ResumePrompt.clock(ask.seconds))", systemImage: "play.fill").frame(width: 520, alignment: .leading)
+                    }
+                    Button { ask.answer(false) } label: {
+                        Label("Start Over", systemImage: "arrow.counterclockwise").frame(width: 520, alignment: .leading)
+                    }
+                }
+                .font(.system(size: 28, weight: .semibold))
+            }
+            .padding(.leading, 120).padding(.bottom, 130)
+        }
+        .ignoresSafeArea()
+        .onExitCommand { cancel() }
+    }
+
+    static func clock(_ s: Double) -> String {
+        let t = Int(s)
+        return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, (t % 3600) / 60, t % 60) : String(format: "%d:%02d", t / 60, t % 60)
     }
 }
