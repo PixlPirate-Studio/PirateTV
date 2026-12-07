@@ -78,6 +78,7 @@ extension RootView {
 
 /// The bar across the top: logo on the left, tabs in the middle, settings on the right.
 struct TopBar: View {
+    @EnvironmentObject var app: AppState
     static let height: CGFloat = 112
     /// Space pages without a banner leave under the bar (the bar sits above the TV's safe area).
     static let contentGap: CGFloat = 60
