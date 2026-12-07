@@ -97,7 +97,6 @@ extension RootView {
         case "movies": BrowseStack { LibraryView(kind: "movies", title: "Movies") }
         case "shows": BrowseStack { LibraryView(kind: "shows", title: "TV Shows") }
         case "mylist": BrowseStack { MyListView() }
-        case "addons": BrowseStack { BrowseView(kind: "addons") }
         case "music": BrowseStack { LibraryView(kind: "music", title: "Music") }
         case "dvr": BrowseStack { DVRView() }
         case "settings": NavigationStack { SettingsView().backGoesToTabs() }
@@ -114,7 +113,7 @@ struct TopBar: View {
     static let contentGap: CGFloat = 60
     @Binding var tab: String
     var focus: FocusState<String?>.Binding
-    private let tabs: [(id: String, title: String)] = [("home", "Home"), ("shows", "Shows"), ("movies", "Movies"), ("mylist", "My List"), ("addons", "Add-ons"), ("live", "Live TV"), ("music", "Music"), ("dvr", "DVR")]
+    private let tabs: [(id: String, title: String)] = [("home", "Home"), ("shows", "Shows"), ("movies", "Movies"), ("mylist", "My List"), ("live", "Live TV"), ("music", "Music"), ("dvr", "DVR")]
 
     var body: some View {
         HStack(spacing: 0) {

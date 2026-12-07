@@ -205,7 +205,6 @@ struct SettingsView: View {
             row("rows-home", "Home") { RowsView(page: "home", title: "Home") }
             row("rows-movies", "Movies") { RowsView(page: "movies", title: "Movies") }
             row("rows-shows", "TV Shows") { RowsView(page: "shows", title: "TV Shows") }
-            row("rows-addons", "Add-ons") { RowsView(page: "addons", title: "Add-ons") }
 
             SettingsHeader(text: "Library")
             row("libraries", "Libraries") { LibrariesView() }

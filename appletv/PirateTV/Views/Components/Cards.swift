@@ -186,17 +186,26 @@ struct ItemRow: View {
                 if let subtitle { Text(subtitle).font(Theme.small).foregroundStyle(Theme.dim) }
             }
             .padding(.leading, 80)
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .center, spacing: style == .top10 ? 26 : 22) {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
-                        tile(item, rank: i + 1)
-                            .itemMenu(item)
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .center, spacing: style == .top10 ? 26 : 22) {
+                        ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
+                            tile(item, rank: i + 1)
+                                .itemMenu(item)
+                                .id(item.id)
+                        }
                     }
+                    .padding(.horizontal, 80)
+                    .padding(.vertical, 22)
                 }
-                .padding(.horizontal, 80)
-                .padding(.vertical, 22)
+                .scrollClipDisabled()
+                // Cards that grow when you land on them could end up past the edge of the screen,
+                // so the row slides to put the card you're on at the left, like Netflix.
+                .onChange(of: focused?.id) { _, id in
+                    guard let id, style == .expand || style == .top10 else { return }
+                    withAnimation(.easeOut(duration: 0.3)) { proxy.scrollTo(id, anchor: UnitPoint(x: 0.04, y: 0.5)) }
+                }
             }
-            .scrollClipDisabled()
             if hasInfo {
                 // Always the same height (filled in only for the tile you're on), so rows never
                 // jump up and down as you move through them.

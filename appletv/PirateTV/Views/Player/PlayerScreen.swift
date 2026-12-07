@@ -213,6 +213,7 @@ final class PlayerModel: NSObject, ObservableObject {
             if from == 0, let pre = await prerollURL(for: req.item) {
                 prerollFor = req.item
                 playPreroll(pre) { [weak self] in self?.load(req.item, stream: req.stream, seekTo: 0) }
+                prepareNext(req.item, stream: req.stream)
             } else {
                 load(req.item, stream: req.stream, seekTo: from)
             }
@@ -303,6 +304,25 @@ final class PlayerModel: NSObject, ObservableObject {
         showPrerollSkip()
     }
 
+    /// While the preroll plays, the movie gets ready in the background (asked for, opened and partly
+    /// loaded), so it starts straight away when the preroll ends instead of showing a spinner.
+    private var prepared: (id: String, info: PlayInfo, player: AVPlayer)?
+    private func prepareNext(_ item: MediaItem, stream: StreamOption?) {
+        Task {
+            guard let info = try? await fetchInfo(item, stream: stream, audioIndex: nil, burnSubtitle: nil, startAt: 0),
+                  let url = API.shared.url(info.url), inPreroll, prerollFor?.id == item.id else { return }
+            let it = AVPlayerItem(asset: AVURLAsset(url: url))
+            it.preferredForwardBufferDuration = 30
+            let p = AVPlayer(playerItem: it)
+            p.isMuted = true
+            prepared = (item.id, info, p)
+        }
+    }
+    private func dropPrepared() {
+        prepared?.player.pause()
+        prepared = nil
+    }
+
     private func showPrerollSkip() {
         shownActions = "preroll"
         vc?.contextualActions = [UIAction(title: "Skip", image: UIImage(systemName: "forward.end.fill")) { [weak self] _ in self?.endPreroll() }]
@@ -348,6 +368,16 @@ final class PlayerModel: NSObject, ObservableObject {
         loading = true
         loadingText = stream?.kind == "torrent" ? "Finding people sharing this…" : newItem.isLive ? "Tuning \(newItem.channel?.name ?? "channel")…" : "Loading…"
         skippedSegments = []
+        // Ready from the preroll: carry straight on with it.
+        if let pr = prepared, pr.id == newItem.id, (seekTo ?? 0) == 0, audioIndex == nil, burnSubtitle == nil, let url = API.shared.url(pr.info.url) {
+            prepared = nil
+            info = pr.info
+            lastStart = 0
+            PlayerModel.handoff = (newItem.id, pr.player)
+            begin(url: url, seekTo: 0)
+            return
+        }
+        dropPrepared()
         Task {
             do {
                 let startAt = seekTo ?? resumePoint(newItem) ?? 0
@@ -1076,6 +1106,7 @@ final class PlayerModel: NSObject, ObservableObject {
         npState = ""
         inPreroll = false
         afterPreroll = nil
+        dropPrepared()
         reportStop()
         teardownPlayer()
         app?.homeVersion += 1
