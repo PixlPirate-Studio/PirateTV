@@ -14,7 +14,7 @@ struct RootView: View {
                 // Netflix-style: tabs across the top, small logo on the left, settings on the right.
                 ZStack(alignment: .top) {
                     content
-                        .padding(.top, ["home", "movies", "shows"].contains(tab) || app.detailDepth > 0 ? 0 : TopBar.contentGap)
+                        .padding(.top, tab == "home" || app.detailDepth > 0 ? 0 : TopBar.contentGap)
                         .id(tab)
                         // Back on a tab's main page goes up to the top bar. Pressing Back again
                         // from the top bar closes the app, like Netflix.
@@ -75,8 +75,9 @@ extension RootView {
         switch tab {
         case "search": BrowseStack { SearchView() }
         case "live": BrowseStack { GuideView() }
-        case "movies": BrowseStack { BrowseView(kind: "movies") }
-        case "shows": BrowseStack { BrowseView(kind: "shows") }
+        // Movies and Shows list everything you have, to scroll through (with sort, genre and unwatched filters).
+        case "movies": BrowseStack { LibraryView(kind: "movies", title: "Movies") }
+        case "shows": BrowseStack { LibraryView(kind: "shows", title: "TV Shows") }
         case "mylist": BrowseStack { MyListView() }
         case "music": BrowseStack { LibraryView(kind: "music", title: "Music") }
         case "dvr": BrowseStack { DVRView() }

@@ -28,12 +28,25 @@ struct LibraryView: View {
                 if let error {
                     MessageView(icon: "exclamationmark.triangle", title: "Can't load \(title)", message: error) { Task { await reload() } }
                 }
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(style.size.width), spacing: 44), count: kind == "music" ? 5 : 6), alignment: .leading, spacing: 50) {
-                    ForEach(items) { item in
-                        MediaCard(item: item, style: style) { open(item) }
-                            .itemMenu(item)
-                            .onAppear { if item.id == items.last?.id { Task { await more() } } }
+                if kind == "music" {
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(style.size.width), spacing: 44), count: 5), alignment: .leading, spacing: 50) {
+                        ForEach(items) { item in
+                            MediaCard(item: item, style: style) { open(item) }
+                                .itemMenu(item)
+                                .onAppear { if item.id == items.last?.id { Task { await more() } } }
+                        }
                     }
+                } else {
+                    // Every movie or show, as posters (with rating and genre), loading more as you scroll.
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(220), spacing: 28), count: 7), alignment: .leading, spacing: 40) {
+                        ForEach(items) { item in
+                            Button { open(item) } label: { Color.clear }
+                                .buttonStyle(PosterTileStyle(item: item, width: 220))
+                                .itemMenu(item)
+                                .onAppear { if item.id == items.last?.id { Task { await more() } } }
+                        }
+                    }
+                    .focusSection()
                 }
                 if loading { ProgressView().frame(maxWidth: .infinity) }
             }

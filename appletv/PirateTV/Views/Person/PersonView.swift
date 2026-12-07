@@ -181,15 +181,17 @@ struct PersonView: View {
 /// A poster with "★ 7.4 · Drama" along the bottom; lifts and gets a white edge when you're on it.
 struct PosterTileStyle: ButtonStyle {
     let item: MediaItem
-    func makeBody(configuration: Configuration) -> some View { Face(item: item, pressed: configuration.isPressed) }
+    var width: CGFloat = 230
+    func makeBody(configuration: Configuration) -> some View { Face(item: item, width: width, pressed: configuration.isPressed) }
     private struct Face: View {
         let item: MediaItem
+        let width: CGFloat
         let pressed: Bool
         @Environment(\.isFocused) private var focused
         var body: some View {
             ZStack(alignment: .bottomLeading) {
                 RemoteImage(path: item.poster ?? item.thumb, width: 400, placeholder: item.displayTitle)
-                    .frame(width: 230, height: 345).clipped()
+                    .frame(width: width, height: width * 1.5).clipped()
                 LinearGradient(colors: [.clear, .black.opacity(0.8)], startPoint: .center, endPoint: .bottom)
                 if item.inLibrary == true || item.source == "jellyfin" {
                     Image(systemName: "checkmark.circle.fill").font(.system(size: 30)).foregroundStyle(.white, Theme.score)
@@ -202,7 +204,7 @@ struct PosterTileStyle: ButtonStyle {
                 .font(.system(size: 17, weight: .semibold))
                 .padding(12)
             }
-            .frame(width: 230, height: 345)
+            .frame(width: width, height: width * 1.5)
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(focused ? 1 : 0.08), lineWidth: focused ? 4 : 1))
             .scaleEffect(focused ? 1.08 : (pressed ? 0.97 : 1))
