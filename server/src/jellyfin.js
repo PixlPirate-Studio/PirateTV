@@ -38,7 +38,7 @@ export async function userId() {
   return admin.Id;
 }
 
-const FIELDS = 'Overview,ProviderIds,Genres,OfficialRating,CommunityRating,ProductionYear,RunTimeTicks,UserData,ParentBackdropImageTags,ImageTags,BackdropImageTags,SeriesId,ChildCount,RemoteTrailers,LocalTrailerCount,Taglines,PremiereDate';
+const FIELDS = 'Overview,ProviderIds,Genres,OfficialRating,CommunityRating,ProductionYear,RunTimeTicks,UserData,ParentBackdropImageTags,ImageTags,BackdropImageTags,SeriesId,ChildCount,RemoteTrailers,LocalTrailerCount,Taglines,PremiereDate,DateCreated,DateLastMediaAdded';
 
 export function normalize(i) {
   const backdropId = i.BackdropImageTags?.length ? i.Id : (i.ParentBackdropItemId || i.SeriesId || null);
@@ -71,7 +71,31 @@ export function normalize(i) {
     thumb: i.ImageTags?.Thumb ? `/api/jf/image/${i.Id}/Thumb` : (i.ImageTags?.Primary && i.Type === 'Episode' ? `/api/jf/image/${i.Id}/Primary` : (backdropId ? `/api/jf/image/${backdropId}/Backdrop` : null)),
     backdrop: backdropId ? `/api/jf/image/${backdropId}/Backdrop` : null,
     logo: i.ImageTags?.Logo ? `/api/jf/image/${i.Id}/Logo` : (i.ParentLogoImageTag && i.ParentLogoItemId ? `/api/jf/image/${i.ParentLogoItemId}/Logo` : null),
+    badges: badgesFor(i),
   };
+}
+
+// Little labels on tiles, like Netflix's "Recently Added" and "New Episodes".
+const DAY = 86400e3;
+function badgesFor(i) {
+  const age = (d) => (d ? Date.now() - Date.parse(d) : Infinity);
+  if (i.UserData?.Played) return [];
+  if (i.Type === 'Movie' && age(i.DateCreated) < 21 * DAY) return ['Recently Added'];
+  if (i.Type === 'Series') {
+    if (age(i.DateCreated) < 21 * DAY) return ['Recently Added'];
+    if (age(i.DateLastMediaAdded) < 14 * DAY) return ['New Episodes'];
+  }
+  if (i.Type === 'Episode' && age(i.DateCreated) < 14 * DAY) return ['New Episode'];
+  return [];
+}
+
+// "#3 in Movies" on anything that's in one of the Top 10 rows.
+export function addRankBadges(list, ranks = {}) {
+  return list.map((i) => {
+    const rank = ranks[i.id];
+    if (!rank || (i.badges || []).includes(rank)) return i;
+    return { ...i, badges: [...(i.badges || []), rank] };
+  });
 }
 
 async function items(query) {
@@ -296,7 +320,15 @@ export async function browse(kind = 'home') {
       { id: 'acclaimed', title: 'Critically Acclaimed', style: 'wide', items: acclaimedS },
       gRow(genreRowsS[5]), gRow(genreRowsS[6]), gRow(genreRowsS[7]),
     ].filter((r) => r && r.items.length);
-    return { rows };
+    // Netflix-style rows: posters that open up into a wide picture when you land on them.
+    for (const r of rows) if (!['continue', 'nextup'].includes(r.id) && r.style === 'wide') r.style = 'expand';
+    const ranks = {};
+    const topMovies = kind === 'shows' ? [] : topS.slice(0, 10);
+    const topTv = kind === 'home' ? topShows.slice(0, 10) : kind === 'shows' ? topS.slice(0, 10) : [];
+    topMovies.forEach((i, n) => { if (i.type === 'movie') ranks[i.id] = `#${n + 1} in Movies`; });
+    topTv.forEach((i, n) => { if (i.type === 'series') ranks[i.id] = `#${n + 1} in TV Shows`; });
+    for (const r of rows) r.items = addRankBadges(r.items, ranks);
+    return { rows, ranks };
   });
 }
 

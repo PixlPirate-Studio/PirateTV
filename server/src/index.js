@@ -420,7 +420,7 @@ app.get('/api/home', wrap(async (req, res) => {
     Promise.race([downloads.queue(), new Promise((r) => setTimeout(() => r([]), 2500))]).catch(() => []),
   ]);
   const addonRows = addonRowsRaw.map((r) => ({ ...r, items: r.items.filter((i) => !hiddenIds.has(i.id)) })).filter((r) => r.items.length);
-  const billboard = await bannerFor('home', addonRows);
+  const billboard = jelly.addRankBadges(await bannerFor('home', addonRows), browse.ranks);
   const favs = iptv.listChannels().filter((c) => c.favorite);
   const st = getState();
   const recs = st.recordings.filter((r) => r.status === 'done' || r.status === 'recording').slice(0, 24).map((r) => ({
@@ -437,7 +437,7 @@ app.get('/api/home', wrap(async (req, res) => {
   rows.splice(Math.min(3, rows.length), 0, ...extra);
   const newMusic = music.recentAlbums(24);
   if (newMusic.length) rows.push({ id: 'music', title: 'Recently Added Music', style: 'square', items: newMusic });
-  rows.push(...addonRows.map((r) => ({ ...r, style: 'wide' })));
+  rows.push(...addonRows.map((r) => ({ ...r, style: 'expand' })));
   if (queue.length) rows.push({ id: 'downloads', title: 'Coming to Your Server', style: 'download', items: queue.map((q, i) => ({ id: 'dl' + i, source: 'download', type: 'download', title: q.title, overview: `${q.source} · ${Math.round((q.progress || 0) * 100)}%`, progress: q.progress || 0 })) });
   res.json({ billboard, rows });
 }));
@@ -446,7 +446,7 @@ app.get('/api/home', wrap(async (req, res) => {
 app.get('/api/browse/:kind', wrap(async (req, res) => {
   const kind = req.params.kind === 'shows' ? 'shows' : 'movies';
   const [billboard, browse] = await Promise.all([bannerFor(kind, []), jelly.browse(kind)]);
-  res.json({ billboard, rows: browse.rows });
+  res.json({ billboard: jelly.addRankBadges(billboard, browse.ranks), rows: browse.rows });
 }));
 
 app.get('/api/mylist', wrap(async (req, res) => res.json(jelly.configured() ? await jelly.myList(req.query.kind || 'home', 200) : [])));
