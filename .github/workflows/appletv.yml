@@ -10,8 +10,9 @@ permissions:
 
 jobs:
   build:
-    # Builds on your own MacBook (a self-hosted runner), not GitHub's paid Mac computers.
-    runs-on: [self-hosted, macOS]
+    # PirateTV is a public repository, so GitHub's Mac build computers are free and unlimited.
+    # (Your MacBook runner could do it too, but its runner group doesn't allow public repositories.)
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Clear out the last build
