@@ -8,6 +8,8 @@ import os, sys, json, re, traceback, threading
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, 'shim'))
 import _kodi  # noqa: E402
+import _py2  # noqa: E402
+_py2.install()
 from _kodi import state, emit, AskNeeded, HOME, addon_dir  # noqa: E402
 
 req = json.loads(sys.stdin.read() or '{}')
@@ -54,7 +56,7 @@ result = {}
 try:
     # Run it the way Kodi does (runpy would replace sys.argv[0], which the add-on reads as its address).
     with open(entry, encoding='utf-8', errors='ignore') as f:
-        code = compile(f.read(), entry, 'exec')
+        code = _py2.compile_file(f.read(), entry)
     exec(code, {'__name__': '__main__', '__file__': entry, '__builtins__': __builtins__})
 except AskNeeded as a:
     result['ask'] = a.ask
