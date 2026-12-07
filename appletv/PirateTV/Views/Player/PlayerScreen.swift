@@ -231,6 +231,11 @@ final class PlayerModel: NSObject, ObservableObject {
     @Published var resumeAsk: ResumeAsk?
     @Published var liveBehind: Double = 0   // seconds behind live (after pausing or rewinding live TV)
     @Published var nightMode = UserDefaults.standard.bool(forKey: "nightMode")
+    /// Volume Boost: how much louder (+50 … +300 %). Remembered for everything you play.
+    @Published var audioBoost = UserDefaults.standard.integer(forKey: "audioBoost")
+    /// Audio Delay in milliseconds (+ = sound later, − = sound earlier). Kept while this player is open.
+    @Published var audioDelay = 0
+    private var soundChanged: Bool { nightMode || audioBoost > 0 || audioDelay != 0 }
 
     /// Things that aren't in Jellyfin (add-on streams, recordings…) remember their spot on the Apple TV.
     private var remembersLocally: Bool {
@@ -349,7 +354,8 @@ final class PlayerModel: NSObject, ObservableObject {
             return try await API.shared.play(["source": "catchup", "id": AnyCodable(item.channel?.id ?? item.id), "start": AnyCodable(item.now?.start ?? 0),
                                               "stop": AnyCodable(item.now?.stop ?? 0), "title": AnyCodable(item.displayTitle)])
         }
-        let night: [String: AnyCodable] = nightMode && !item.isLive ? ["nightMode": true, "startSeconds": AnyCodable(startAt)] : [:]
+        let night: [String: AnyCodable] = soundChanged && !item.isLive
+            ? ["nightMode": AnyCodable(nightMode), "boost": AnyCodable(audioBoost), "delayMs": AnyCodable(audioDelay), "startSeconds": AnyCodable(startAt)] : [:]
         if item.type == "trailer" {
             var body: [String: AnyCodable] = ["source": AnyCodable(item.source ?? ""), "id": AnyCodable(item.id)]
             if let yt = item.trailerYt { body["trailerYt"] = AnyCodable(yt) }
@@ -840,7 +846,7 @@ final class PlayerModel: NSObject, ObservableObject {
         if info?.isAudio != true, item?.isLive != true, item?.type != "trailer" {
             // Audio: the sound track, plus Night Mode (softer explosions, clearer voices).
             var audioItems: [UIMenuElement] = []
-            if let audio = info?.audio, audio.count > 1, !nightMode {
+            if let audio = info?.audio, audio.count > 1, !soundChanged {
                 audioItems.append(UIMenu(title: "", options: .displayInline, children: audio.map { a in
                     UIAction(title: a.title ?? a.language ?? "Track \(a.index)", state: (selectedAudio ?? audio.first(where: { $0.isDefault == true })?.index) == a.index ? .on : .off) { [weak self] _ in
                         guard let self, let item = self.item else { return }
@@ -856,7 +862,29 @@ final class PlayerModel: NSObject, ObservableObject {
                 self.app?.show(self.nightMode ? "Night Mode on" : "Night Mode off")
                 self.load(item, stream: self.stream, audioIndex: self.selectedAudio, burnSubtitle: nil, seekTo: self.position)
             })
-            menus.append(UIMenu(title: "Audio", image: UIImage(systemName: nightMode ? "moon.fill" : "speaker.wave.2"), children: audioItems))
+            // Volume Boost and Audio Delay, like Infuse. The server adjusts the sound, starting where you are.
+            let boosts = [0, 50, 100, 150, 200, 250, 300]
+            audioItems.append(UIMenu(title: "Volume Boost", subtitle: audioBoost > 0 ? "+\(audioBoost)%" : "Off", image: UIImage(systemName: "speaker.wave.3.fill"), children: boosts.map { v in
+                UIAction(title: v == 0 ? "Off" : "+\(v)%", state: audioBoost == v ? .on : .off) { [weak self] _ in
+                    guard let self, let item = self.item, self.audioBoost != v else { return }
+                    self.audioBoost = v
+                    UserDefaults.standard.set(v, forKey: "audioBoost")
+                    self.app?.show(v == 0 ? "Volume Boost off" : "Volume Boost +\(v)%")
+                    self.load(item, stream: self.stream, audioIndex: self.selectedAudio, burnSubtitle: nil, seekTo: self.position)
+                }
+            }))
+            let delays = [-1000, -750, -500, -400, -300, -250, -200, -150, -100, -50, 0, 50, 100, 150, 200, 250, 300, 400, 500, 750, 1000]
+            audioItems.append(UIMenu(title: "Audio Delay", subtitle: audioDelay == 0 ? "0 ms" : "\(audioDelay > 0 ? "+" : "")\(audioDelay) ms", image: UIImage(systemName: "waveform.badge.magnifyingglass"), children: [
+                UIMenu(title: "If voices come before the lips move, pick + (sound later). If they come after, pick − (sound earlier).", options: .displayInline, children: delays.map { v in
+                    UIAction(title: v == 0 ? "0 ms (in sync)" : "\(v > 0 ? "+" : "")\(v) ms", state: audioDelay == v ? .on : .off) { [weak self] _ in
+                        guard let self, let item = self.item, self.audioDelay != v else { return }
+                        self.audioDelay = v
+                        self.app?.show(v == 0 ? "Audio Delay off" : "Audio Delay \(v > 0 ? "+" : "")\(v) ms")
+                        self.load(item, stream: self.stream, audioIndex: self.selectedAudio, burnSubtitle: nil, seekTo: self.position)
+                    }
+                })
+            ]))
+            menus.append(UIMenu(title: "Audio", image: UIImage(systemName: nightMode ? "moon.fill" : audioBoost > 0 ? "speaker.wave.3.fill" : "speaker.wave.2"), children: audioItems))
         }
 
         // Sleep timer.
