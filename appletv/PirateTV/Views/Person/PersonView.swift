@@ -79,7 +79,11 @@ struct PersonView: View {
                         infoRow("mappin", "Birthplace", place)
                         Divider().overlay(Color.white.opacity(0.12))
                     }
-                    infoRow("film.stack", "In Your Library", "\(p.credits ?? p.items.count) titles" + (p.since.map { " · since \($0)" } ?? ""))
+                    infoRow("film.stack", "Credits", "\(p.credits ?? p.items.count) titles" + (p.since.map { " · since \($0)" } ?? ""))
+                    if let mine = p.inLibraryCount {
+                        Divider().overlay(Color.white.opacity(0.12))
+                        infoRow("externaldrive.fill", "On Your Server", "\(mine) titles")
+                    }
                 }
                 .padding(.horizontal, 24).padding(.vertical, 6)
                 .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.ultraThinMaterial).environment(\.colorScheme, .dark))
@@ -125,13 +129,21 @@ struct PersonView: View {
 
     private var right: some View {
         VStack(alignment: .leading, spacing: 30) {
-            SegmentedChoice(options: [("overview", "Overview"), ("films", "Filmography")], selection: $tab)
+            SegmentedChoice(options: [("overview", "Overview"), ("films", "Filmography")] + ((person?.photos?.count ?? 0) > 1 ? [("photos", "Photos")] : []), selection: $tab)
                 .padding(.top, 50)
             if let error {
                 MessageView(icon: "exclamationmark.triangle", title: "Can't load \(route.name)", message: error) { Task { await load() } }
             } else if let p = person {
                 if p.items.isEmpty {
                     Text("Nothing with \(p.name) is in your library yet.").font(Theme.body).foregroundStyle(Theme.soft)
+                } else if tab == "photos", let photos = person?.photos {
+                    Text("Photos").font(.system(size: 32, weight: .bold))
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(230), spacing: 34), count: 4), alignment: .leading, spacing: 34) {
+                        ForEach(photos, id: \.self) { ph in
+                            Button {} label: { Color.clear }.buttonStyle(PhotoTileStyle(path: ph))
+                        }
+                    }
+                    .focusSection()
                 } else if tab == "overview" {
                     Text("Known For").font(.system(size: 32, weight: .bold))
                     grid(p.knownFor ?? Array(p.items.prefix(12)), showRole: false)
@@ -179,6 +191,10 @@ struct PosterTileStyle: ButtonStyle {
                 RemoteImage(path: item.poster ?? item.thumb, width: 400, placeholder: item.displayTitle)
                     .frame(width: 230, height: 345).clipped()
                 LinearGradient(colors: [.clear, .black.opacity(0.8)], startPoint: .center, endPoint: .bottom)
+                if item.inLibrary == true || item.source == "jellyfin" {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 30)).foregroundStyle(.white, Theme.score)
+                        .padding(10).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                }
                 HStack(spacing: 6) {
                     if let s = item.score { Image(systemName: "star.fill").foregroundStyle(.yellow); Text(String(format: "%.1f", s)) }
                     if let g = item.genres?.first { Text("· \(g)").lineLimit(1) }
@@ -258,5 +274,23 @@ extension ISO8601DateFormatter {
         if let d = f.date(from: s) { return d }
         let day = ISO8601DateFormatter(); day.formatOptions = [.withFullDate]
         return day.date(from: String(s.prefix(10)))
+    }
+}
+
+struct PhotoTileStyle: ButtonStyle {
+    let path: String
+    func makeBody(configuration: Configuration) -> some View { Face(path: path) }
+    private struct Face: View {
+        let path: String
+        @Environment(\.isFocused) private var focused
+        var body: some View {
+            RemoteImage(path: path, width: 500)
+                .frame(width: 230, height: 345).clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(focused ? 1 : 0.08), lineWidth: focused ? 4 : 1))
+                .scaleEffect(focused ? 1.08 : 1)
+                .shadow(color: .black.opacity(focused ? 0.55 : 0.3), radius: focused ? 26 : 10, y: 10)
+                .animation(.easeOut(duration: 0.18), value: focused)
+        }
     }
 }

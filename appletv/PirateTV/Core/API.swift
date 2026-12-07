@@ -111,6 +111,9 @@ final class API {
         if item.source == "music" {
             return try await get("/api/item/music/\(item.id)")
         }
+        if item.source == "tmdb" {
+            return try await get("/api/item/tmdb/\(API.esc(item.id))")
+        }
         let id = (item.type == "episode" ? item.seriesId : nil) ?? item.id
         return try await get("/api/item/jellyfin/\(id)")
     }

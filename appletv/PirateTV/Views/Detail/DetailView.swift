@@ -12,6 +12,8 @@ struct DetailView: View {
 
     private var main: MediaItem { detail?.item ?? item }
     private var isAddon: Bool { item.source == "addon" }
+    /// A title from TMDB (from a person's page) — maybe not on your server yet.
+    private var isTmdb: Bool { item.source == "tmdb" }
 
     var body: some View {
         ScrollView(.vertical) {
@@ -92,11 +94,20 @@ struct DetailView: View {
 
     private var buttons: some View {
         HStack(spacing: 24) {
-            Button { playMain() } label: { Label(playLabel, systemImage: "play.fill").padding(.horizontal, 16) }
+            if isTmdb {
+                if let own = detail?.inLibrary {
+                    // You already have it: open your copy.
+                    Button { open(own) } label: { Label("On Your Server", systemImage: "play.fill").padding(.horizontal, 16) }
+                } else if main.type == "movie", main.providerIds?.imdb != nil {
+                    Button { playMain() } label: { Label("Find Streams", systemImage: "play.fill").padding(.horizontal, 16) }
+                }
+            } else {
+                Button { playMain() } label: { Label(playLabel, systemImage: "play.fill").padding(.horizontal, 16) }
+            }
             if main.hasTrailer == true {
                 Button { playTrailer() } label: { Label("Trailer", systemImage: "film") }
             }
-            if isAddon && (main.type == "movie" || main.type == "series") {
+            if (isAddon || (isTmdb && detail?.inLibrary == nil)) && (main.type == "movie" || main.type == "series") {
                 Button {
                     Task { do { let r = try await API.shared.download(main); app.show(r.note ?? "Sent to your server") } catch { app.show(error.localizedDescription) } }
                 } label: { Label("Get It on Server", systemImage: "arrow.down.circle") }
@@ -143,6 +154,9 @@ struct DetailView: View {
         }
         if isAddon {
             streamsFor = StreamTarget(type: main.type ?? "movie", id: main.id, title: main.displayTitle, item: main)
+        } else if isTmdb, let imdb = main.providerIds?.imdb {
+            // Streams from your add-ons, found by the movie's IMDb id.
+            streamsFor = StreamTarget(type: "movie", id: imdb, title: main.displayTitle, item: main)
         } else {
             app.play(main)
         }

@@ -73,6 +73,7 @@ struct MediaItem: Codable, Hashable, Identifiable {
     var watched: Bool?
     var badges: [String]?        // "Recently Added", "New Episodes", "#3 in Movies"
     var role: String?            // on a person's page: "as Vance", "Director"
+    var inLibrary: Bool?         // a person's credit you already have on your server
     var catchup: Bool?           // live channel offers Start Over
 
     var isLive: Bool { source == "live" }
@@ -172,6 +173,7 @@ struct DetailResponse: Codable {
     var ratings: Ratings?
     var collection: CollectionInfo?
     var crew: [Person]?
+    var inLibrary: MediaItem?    // a TMDB title you already have
     var item: MediaItem
     var seasons: [Season]?
     var tracks: [MediaItem]?
@@ -393,6 +395,8 @@ struct PersonDetail: Codable {
     var since: Int?
     var knownFor: [MediaItem]?
     var items: [MediaItem]
+    var photos: [String]?
+    var inLibraryCount: Int?
 }
 
 /// Opens an actor's page.
