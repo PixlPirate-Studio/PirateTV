@@ -216,7 +216,7 @@ app.get('/api/library/:kind', wrap(async (req, res) => req.params.kind === 'musi
   ? res.json(music.albums({ sort: req.query.sort || 'SortName', start: Number(req.query.start) || 0, limit: Math.min(200, Number(req.query.limit) || 60), genre: req.query.genre || '' }))
   : res.json(await jelly.library(req.params.kind, {
   start: Number(req.query.start) || 0, limit: Math.min(200, Number(req.query.limit) || 60), sort: req.query.sort || 'SortName',
-  parentId: req.query.parentId || '', genre: req.query.genre || '', unwatched: req.query.unwatched === '1',
+  parentId: req.query.parentId || '', genre: req.query.genre || '', unwatched: req.query.unwatched === '1', order: req.query.order || '',
 }))));
 
 // Libraries: show/hide them in the app, refresh them, or add a new one.

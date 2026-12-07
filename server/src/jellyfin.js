@@ -341,9 +341,9 @@ export async function refreshLibrary(id) {
   else await jf('/Library/Refresh', { method: 'POST' });
 }
 
-export async function library(kind, { start = 0, limit = 60, sort = 'SortName', parentId = '', genre = '', unwatched = false } = {}) {
+export async function library(kind, { start = 0, limit = 60, sort = 'SortName', parentId = '', genre = '', unwatched = false, order: dir = '' } = {}) {
   const type = { movies: 'Movie', shows: 'Series' }[kind] || 'Movie,Series';
-  const order = sort === 'SortName' ? 'Ascending' : 'Descending';
+  const order = dir === 'asc' ? 'Ascending' : dir === 'desc' ? 'Descending' : sort === 'SortName' ? 'Ascending' : 'Descending';
   const extra = (parentId ? `&ParentId=${parentId}` : '') + (genre ? `&Genres=${encodeURIComponent(genre)}` : '') + (unwatched ? '&IsPlayed=false' : '');
   return notHidden(await items(`IncludeItemTypes=${type}&Recursive=true&SortBy=${sort}&SortOrder=${order}&StartIndex=${start}&Limit=${limit}${extra}`));
 }
@@ -360,15 +360,19 @@ export async function byGenre(kind, genre, limit = 30) {
   return notHidden(await items(`IncludeItemTypes=${type}&Recursive=true&Genres=${encodeURIComponent(genre)}&SortBy=Random&Limit=${limit}`));
 }
 
+let recentPicks = [];
+
 // The dice: something random to watch, optionally from one genre.
 // kind: movie | series | any. For a show, it picks the next episode you haven't seen.
 export async function random({ kind = 'any', genre = '' } = {}) {
   const type = kind === 'movie' ? 'Movie' : kind === 'series' ? 'Series' : 'Movie,Series';
   const g = genre ? `&Genres=${encodeURIComponent(genre)}` : '';
-  let list = await inLibs(`IncludeItemTypes=${type}${g}&IsPlayed=false&SortBy=Random`, 10);
-  if (!list.length) list = await inLibs(`IncludeItemTypes=${type}${g}&SortBy=Random`, 10);
+  // Everything on the server counts (watched or not); it just won't repeat your last 30 picks.
+  let list = await inLibs(`IncludeItemTypes=${type}${g}&SortBy=Random`, 60);
   if (!list.length) throw new Error(genre ? `Nothing in ${genre} to pick from.` : 'Nothing to pick from.');
-  const pick = list[0];
+  list = list.map((x) => [Math.random(), x]).sort((a, b) => a[0] - b[0]).map((x) => x[1]); // mix the libraries together
+  const pick = list.find((x) => !recentPicks.includes(x.id)) || list[0];
+  recentPicks = [pick.id, ...recentPicks.filter((x) => x !== pick.id)].slice(0, 30);
   let play = pick;
   if (pick.type === 'series') {
     const u = await userId();
