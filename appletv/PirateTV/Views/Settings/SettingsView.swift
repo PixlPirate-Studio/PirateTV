@@ -201,6 +201,12 @@ struct SettingsView: View {
             toggle("trailers", "Trailers in the Banner", pref(\.autoPlayTrailers, true))
             toggle("addons", "Include Add-on Titles", Binding(get: { app.prefs.bannerAddons ?? false }, set: { app.prefs.bannerAddons = $0; save(home: true) }))
 
+            SettingsHeader(text: "Rows on Each Page")
+            row("rows-home", "Home") { RowsView(page: "home", title: "Home") }
+            row("rows-movies", "Movies") { RowsView(page: "movies", title: "Movies") }
+            row("rows-shows", "TV Shows") { RowsView(page: "shows", title: "TV Shows") }
+            row("rows-addons", "Add-ons") { RowsView(page: "addons", title: "Add-ons") }
+
             SettingsHeader(text: "Library")
             row("libraries", "Libraries") { LibrariesView() }
             row("hidden", "Hidden Titles") { HiddenView() }
@@ -335,6 +341,74 @@ struct HiddenView: View {
             }
         }
         .task { hidden = (try? await API.shared.get("/api/hidden")) ?? [] }
+    }
+}
+
+// MARK: - Rows
+
+/// Turn rows on a page on or off: "Because You Watched", "Top 10", genre rows like Romance or Sci-Fi, add-on rows…
+struct RowsView: View {
+    let page: String
+    let title: String
+    struct Option: Codable, Identifiable { var id: String; var title: String; var subtitle: String?; var kind: String; var hidden: Bool }
+    @EnvironmentObject var app: AppState
+    @State private var options: [Option]?
+    @State private var error: String?
+
+    private var path: String { page == "home" ? "/api/home?options=1" : "/api/browse/\(page)?options=1" }
+
+    var body: some View {
+        SettingsPage(title: "\(title) Rows", info: .init(icon: "rectangle.grid.1x2.fill", color: Color(red: 0.42, green: 0.22, blue: 0.78), title: "\(title) Rows",
+                                                       detail: "Choose a row to hide it from the \(title) page, or to bring it back. Changes show the next time the page loads.")) {
+            if let options {
+                let groups: [(String, [Option])] = [
+                    ("Rows", options.filter { $0.kind == "row" || $0.kind == "library" }),
+                    ("Genres", options.filter { $0.kind == "genre" }),
+                    ("Add-ons", options.filter { $0.kind == "addon" }),
+                ].filter { !$0.1.isEmpty }
+                if options.contains(where: \.hidden) {
+                    Button { setAll(hidden: false) } label: { RowLabel(title: "Show Every Row", chevron: false) }.buttonStyle(SettingsRowStyle())
+                }
+                ForEach(groups, id: \.0) { g in
+                    SettingsHeader(text: g.0)
+                    ForEach(g.1) { o in
+                        Button { toggle(o) } label: {
+                            RowLabel(title: o.subtitle.map { "\(o.title) · \($0)" } ?? o.title, value: o.hidden ? "Hidden" : "Shown", chevron: false)
+                        }
+                        .buttonStyle(SettingsRowStyle())
+                    }
+                }
+            } else if let error {
+                Text(error).font(Theme.body).foregroundStyle(Theme.dim).padding(.leading, 22)
+            } else { ProgressView() }
+        }
+        .task { await load() }
+    }
+
+    private func load() async {
+        do { options = try await API.shared.get(path) } catch { self.error = error.localizedDescription }
+    }
+
+    private func toggle(_ o: Option) {
+        guard let i = options?.firstIndex(where: { $0.id == o.id }) else { return }
+        options?[i].hidden.toggle()
+        save()
+    }
+
+    private func setAll(hidden: Bool) {
+        guard options != nil else { return }
+        for i in options!.indices { options![i].hidden = hidden }
+        save()
+    }
+
+    private func save() {
+        let ids = (options ?? []).filter(\.hidden).map(\.id)
+        Task {
+            do {
+                try await API.shared.send("/api/rows/\(page)", method: "PUT", ["hidden": AnyCodable(ids)])
+                app.homeVersion += 1
+            } catch { app.show(error.localizedDescription) }
+        }
     }
 }
 

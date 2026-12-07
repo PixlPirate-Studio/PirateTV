@@ -413,3 +413,63 @@ struct PersonRoute: Hashable {
     let name: String
     var role: String? = nil      // the part they played in the title you came from
 }
+
+// MARK: - Kodi add-ons (run by the server)
+
+struct KodiAddon: Codable, Identifiable, Hashable {
+    var id: String
+    var name: String
+    var summary: String?
+    var version: String?
+    var icon: String?
+    var fanart: String?
+}
+
+struct KodiAddonList: Codable {
+    var installed: [KodiAddon]
+}
+
+struct KodiItem: Codable, Identifiable, Hashable {
+    var label: String
+    var label2: String?
+    var url: String
+    var folder: Bool
+    var playable: Bool
+    var thumb: String?
+    var fanart: String?
+    var plot: String?
+    var duration: String?
+    var id: String { url }
+}
+
+struct KodiAsk: Codable, Hashable {
+    var kind: String          // select | multiselect | keyboard
+    var heading: String?
+    var options: [String]?
+    var `default`: String?
+}
+
+struct KodiResolved: Codable, Hashable {
+    var url: String
+    var headers: [String: String]?
+    var title: String?
+}
+
+struct KodiResult: Codable {
+    var items: [KodiItem]
+    var resolved: KodiResolved?
+    var redirect: String?
+    var refresh: Bool?
+    var ask: KodiAsk?
+    var notes: [String]?
+    var error: String?
+    var title: String?
+}
+
+/// A page inside a Kodi add-on (its address, like plugin://plugin.video.cumination/?mode=…).
+struct KodiRoute: Hashable {
+    let addon: String
+    let url: String
+    let title: String
+    var fanart: String?
+}

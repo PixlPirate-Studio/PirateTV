@@ -3,6 +3,7 @@ import SwiftUI
 /// Home, Shows and Movies pages, laid out like Netflix: a big banner, then rows of titles.
 /// kind: "home", "movies" or "shows"
 struct BrowseView: View {
+    @State private var kodiCount = -1
     let kind: String
     @EnvironmentObject var app: AppState
     @Environment(\.openItem) private var open
@@ -41,6 +42,8 @@ struct BrowseView: View {
                             Spacer().frame(height: 140)
                             if pageTitle != nil { genreHeader.padding(.leading, 80) }
                         }
+                        // Kodi add-ons (like Cumination) you've installed on the server.
+                        if kind == "addons" { KodiAddonsRow { kodiCount = $0 } }
                         ForEach(Array(page.rows.enumerated()), id: \.element.id) { n, row in
                             if n == 2 && !categories.isEmpty {
                                 CategoryRow(genres: categories, onFocus: { slide(proxy, to: "categories") }) { g in
@@ -53,7 +56,7 @@ struct BrowseView: View {
                                     onRowFocus: { slide(proxy, to: row.id) }) { open($0) }
                                 .id(row.id)
                         }
-                        if kind == "addons" && page.rows.isEmpty {
+                        if kind == "addons" && page.rows.isEmpty && kodiCount == 0 {
                             MessageView(icon: "puzzlepiece.extension", title: "Nothing from your add-ons yet",
                                         message: "Only add-ons that have their own lists of movies and shows (like Cinemeta or TMDB) show up here. Stream add-ons like Torrentio and Comet don't have lists; they find the video when you press Play.")
                         }
@@ -173,6 +176,7 @@ struct BillboardView: View {
     /// Called when you move onto the banner, so the page can scroll back to the top.
     var onFocus: (() -> Void)? = nil
     @FocusState private var focusedButton: Int?
+    @AppStorage("bannerTrailerSound") private var trailerSound = false
 
     static let width: CGFloat = 1760
     static let height: CGFloat = 780
@@ -206,6 +210,8 @@ struct BillboardView: View {
             preview.stop()
         }
         .onChange(of: index) { _, _ in onSlide?(slide) }
+        // Trailers start muted; turn the sound on if you've asked for it.
+        .onChange(of: preview.isPlaying) { _, playing in if playing { preview.player?.isMuted = !trailerSound } }
         .onChange(of: focusedButton) { _, now in if now != nil { onFocus?() } }
         .onChange(of: app.playing?.id) { _, now in
             if now != nil { rotation?.cancel(); preview.stop() } else { restart() }
@@ -265,6 +271,14 @@ struct BillboardView: View {
                             .focused($focusedButton, equals: 3)
                             .accessibilityLabel("Next")
                     }
+                    // Trailer sound on/off (remembered).
+                    Button {
+                        trailerSound.toggle()
+                        preview.player?.isMuted = !trailerSound
+                    } label: { Image(systemName: trailerSound ? "speaker.wave.2.fill" : "speaker.slash.fill") }
+                        .buttonStyle(BannerButtonStyle(primary: false, round: true))
+                        .focused($focusedButton, equals: 4)
+                        .accessibilityLabel(trailerSound ? "Mute trailer" : "Trailer sound")
                 }
             }
             .padding(.leading, 56)

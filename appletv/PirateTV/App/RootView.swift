@@ -258,6 +258,7 @@ struct BrowseStack<Content: View>: View {
                 .navigationDestination(for: CollectionRoute.self) { r in
                     LibraryView(kind: "all", title: r.name, parentId: r.id)
                 }
+                .navigationDestination(for: KodiRoute.self) { KodiView(route: $0) }
         }
         // Back is decided from the real list of open pages, so it can't get out of step.
         .onChange(of: path.count) { _, n in app.navDepth = n; if n > 0 { app.barHidden = false } }
