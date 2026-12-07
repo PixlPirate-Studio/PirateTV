@@ -29,7 +29,8 @@ struct LibraryView: View {
                     MessageView(icon: "exclamationmark.triangle", title: "Can't load \(title)", message: error) { Task { await reload() } }
                 }
                 if kind == "music" {
-                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(style.size.width), spacing: 44), count: 5), alignment: .leading, spacing: 50) {
+                    // 6 × 260 + 5 × 40 = 1760: exactly the width between the margins, so it's centered.
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(style.size.width), spacing: 40), count: 6), alignment: .leading, spacing: 50) {
                         ForEach(items) { item in
                             MediaCard(item: item, style: style) { open(item) }
                                 .itemMenu(item)
@@ -38,7 +39,8 @@ struct LibraryView: View {
                     }
                 } else {
                     // Every movie or show, as posters (with rating and genre), loading more as you scroll.
-                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(220), spacing: 28), count: 7), alignment: .leading, spacing: 40) {
+                    // 7 × 220 + 6 × 36 = 1756: fills the width between the margins.
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(220), spacing: 36), count: 7), alignment: .leading, spacing: 40) {
                         ForEach(items) { item in
                             Button { open(item) } label: { Color.clear }
                                 .buttonStyle(PosterTileStyle(item: item, width: 220))

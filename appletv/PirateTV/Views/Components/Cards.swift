@@ -55,7 +55,7 @@ enum CardStyle: String {
         switch self {
         case .poster, .expand: return CGSize(width: 240, height: 360)
         case .wide, .download, .live: return CGSize(width: 410, height: 231)
-        case .square: return CGSize(width: 280, height: 280)
+        case .square: return CGSize(width: 260, height: 260)
         case .top10: return CGSize(width: 220, height: 330)   // the poster part; the number sits to its left
         }
     }
