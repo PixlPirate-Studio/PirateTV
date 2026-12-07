@@ -15,6 +15,7 @@ import * as downloads from './downloads.js';
 import * as trailers from './trailers.js';
 import * as prerolls from './prerolls.js';
 import * as nowplaying from './nowplaying.js';
+import * as trick from './trick.js';
 import * as music from './music.js';
 import * as subs from './subtitles.js';
 import * as intros from './intros.js';
@@ -191,7 +192,14 @@ app.get('/api/jf/proxy/*splat', wrap(async (req, res) => {
     const up = await jelly.upstream(req, p);
     if (!up.ok) console.warn(`Jellyfin refused ${p.split('?')[0]} (${up.status}): ${(await up.clone().text()).slice(0, 200)}`);
     res.status(up.status).setHeader('Content-Type', 'application/vnd.apple.mpegurl');
-    return res.send(rewritePlaylist(await up.text(), keyOf(req)));
+    let text = await up.text();
+    // A video's main playlist also gets the scrubbing-thumbnail track, when it's ready.
+    const m = /^Videos\/([^/]+)\/master\.m3u8$/i.exec(p);
+    if (m && up.ok) {
+      const line = await trick.masterLine(m[1], String(req.query.MediaSourceId || '')).catch(() => '');
+      if (line) text = text.trimEnd() + '\n' + line + '\n';
+    }
+    return res.send(rewritePlaylist(text, keyOf(req)));
   }
   await jelly.passThrough(req, res, p);
 }));
@@ -309,7 +317,11 @@ app.get('/api/streams/:type/:id', wrap(async (req, res) => res.json(await addons
 
 app.post('/api/play', wrap(async (req, res) => {
   const b = req.body || {};
-  if (b.source === 'jellyfin') return res.json(await jelly.playInfo(b.id, { audioIndex: b.audioIndex ?? null, burnSubtitleIndex: b.burnSubtitleIndex ?? null, startTicks: b.startTicks || 0 }));
+  if (b.source === 'jellyfin') {
+    const info = await jelly.playInfo(b.id, { audioIndex: b.audioIndex ?? null, burnSubtitleIndex: b.burnSubtitleIndex ?? null, startTicks: b.startTicks || 0 });
+    if (!info.isAudio) trick.prepare(b.id, info.mediaSourceId); // scrubbing thumbnails, ready by the time the video loads
+    return res.json(info);
+  }
   if (b.source === 'music') return res.json(await music.playInfo(b.id));
   if (b.source === 'live') {
     const ch = iptv.getChannel(b.id);
@@ -354,6 +366,14 @@ app.post('/api/play', wrap(async (req, res) => {
   }
   res.status(400).json({ error: 'Unknown thing to play' });
 }));
+
+// ---- scrubbing thumbnails --------------------------------------------------
+app.get('/api/trick/:id/:file', (req, res) => {
+  const p = trick.file(req.params.id, req.params.file);
+  if (!p) return res.status(404).end();
+  if (req.params.file.endsWith('.m3u8')) return sendPlaylist(res, p, keyOf(req));
+  res.sendFile(p);
+});
 
 // ---- home automation & poster frames ----------------------------------------
 app.post('/api/nowplaying', wrap(async (req, res) => res.json(nowplaying.report(req.body, req.get('host')))));

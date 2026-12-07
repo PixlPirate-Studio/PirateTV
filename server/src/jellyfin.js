@@ -10,6 +10,8 @@ const DEVICE_ID = 'piratetv-' + crypto.createHash('sha1').update('piratetv').dig
 
 function cfg() { return getSettings().jellyfin; }
 export function configured() { const c = cfg(); return !!(c.url && c.apiKey); }
+// For other parts of PirateTV that talk to Jellyfin directly (like ffmpeg reading a video).
+export function connection() { return { url: base(cfg().url), auth: authHeader() }; }
 
 function authHeader() {
   return `MediaBrowser Client="PirateTV", Device="PirateTV Server", DeviceId="${DEVICE_ID}", Version="0.1.0", Token="${cfg().apiKey}"`;
@@ -429,11 +431,19 @@ export async function playInfo(id, { audioIndex = null, burnSubtitleIndex = null
   const playSession = info.PlaySessionId || crypto.randomBytes(8).toString('hex');
   const streams = src.MediaStreams || [];
   const isAudio = streams.every((s) => s.Type !== 'Video');
+  // What the Apple TV 4K plays as-is, so Jellyfin passes it straight through (no quality loss):
+  //  - video: H.264 and HEVC, including HDR10, HDR10+, HLG and Dolby Vision (profiles 5 and 8)
+  //  - sound: Dolby Digital Plus with Atmos, Dolby Digital, AAC, ALAC, FLAC, MP3, up to 7.1
+  // Anything else (AV1, VP9, MPEG-2, VC-1, DTS, TrueHD...) is converted: video to H.264, sound to
+  // Dolby Digital Plus 5.1 so surround stays surround.
+  const ranges = 'SDR,HDR10,HDR10Plus,HLG,DOVI,DOVIWithHDR10,DOVIWithHLG,DOVIWithSDR';
   const params = new URLSearchParams({
     MediaSourceId: src.Id, PlaySessionId: playSession, DeviceId: DEVICE_ID,
-    VideoCodec: 'h264,hevc', AudioCodec: 'aac,ac3,eac3,mp3', MaxAudioChannels: '6',
+    VideoCodec: 'h264,hevc', AudioCodec: 'eac3,ac3,aac,alac,flac,mp3', MaxAudioChannels: '8',
     SegmentContainer: 'mp4', MinSegments: '1', BreakOnNonKeyFrames: 'true', TranscodingMaxAudioChannels: '6',
-    RequireAvc: 'false', EnableAdaptiveBitrateStreaming: 'false',
+    RequireAvc: 'false', EnableAdaptiveBitrateStreaming: 'false', AllowVideoStreamCopy: 'true', AllowAudioStreamCopy: 'true',
+    'hevc-profile': 'main,main10', 'hevc-rangetype': ranges, 'hevc-videorangetype': ranges,
+    'h264-rangetype': 'SDR', 'h264-videorangetype': 'SDR',
   });
   if (audioIndex != null) params.set('AudioStreamIndex', String(audioIndex));
   if (burnSubtitleIndex != null) { params.set('SubtitleStreamIndex', String(burnSubtitleIndex)); params.set('SubtitleMethod', 'Encode'); }
