@@ -107,8 +107,8 @@
       <div class="grid"><label>TMDB API key<input id="tmdb.apiKey" type="password"></label></div></div>
     <div class="card"><h2>Ratings (optional)</h2><p class="hint">For IMDb, Rotten Tomatoes and Metacritic scores on the details pages. Get a free key at omdbapi.com › API Key (they email it to you).</p>
       <div class="grid"><label>OMDb API key<input id="omdb.apiKey" type="password"></label></div></div>
-    <div class="card"><h2>Trakt (optional)</h2><p class="hint">Keeps a history of what you watch on trakt.tv, and shows your Trakt Watchlist on Home. At trakt.tv › Settings › Your API Apps, make a new app (any name; for the redirect address type <code>urn:ietf:wg:oauth:2.0:oob</code>), paste its Client ID and Secret here, press Save settings, then Connect.</p>
-      <div class="grid"><label>Trakt Client ID<input id="trakt.clientId"></label><label>Trakt Client Secret<input id="trakt.clientSecret" type="password"></label></div>
+    <div class="card"><h2>Trakt (optional)</h2><p class="hint">Keeps a history of what you watch on trakt.tv, and shows your Trakt Watchlist on Home. At <a href="https://developer.trakt.tv/apps" target="_blank" style="color:var(--accent)">developer.trakt.tv/apps</a>, make a new app (any name), paste its <b>Client ID</b> here, press Save settings, then Connect. New Trakt apps don't have a Client Secret — that's fine, leave it empty.</p>
+      <div class="grid"><label>Trakt Client ID<input id="trakt.clientId"></label><label>Trakt Client Secret — only older apps have one<input id="trakt.clientSecret" type="password"></label></div>
       <div class="row" style="margin-top:12px"><button class="ghost" type="button" onclick="traktConnect()">Connect</button><button class="ghost" type="button" onclick="traktDisconnect()">Disconnect</button><span id="traktStatus" class="sub"></span></div></div>
     <div class="card"><h2>DVR &amp; instant streaming</h2>
       <div class="grid">

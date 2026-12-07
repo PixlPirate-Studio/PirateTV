@@ -1,6 +1,11 @@
 // Trakt (trakt.tv): keeps a history of what you watch in PirateTV ("scrobbling") and shows your
-// Trakt Watchlist on Home. Connect it on the server's web page: paste the Client ID and Secret
-// from trakt.tv › Settings › Your API Apps, press Connect, and type the code it shows at trakt.tv/activate.
+// Trakt Watchlist on Home. Connect it on the server's web page: paste the Client ID from your Trakt
+// app (developer.trakt.tv/apps), press Connect, and type the code it shows at trakt.tv/activate.
+//
+// Since October 2026 Trakt gives new apps no Client Secret; they sign in with PKCE instead (a
+// one-time random "verifier" PirateTV makes and proves it has). Older apps that do have a secret
+// still work: it's sent only when one is saved.
+import crypto from 'node:crypto';
 import { getSettings, saveSettings } from './store.js';
 
 const API = 'https://api.trakt.tv';
@@ -25,11 +30,18 @@ async function call(path, { method = 'GET', body, auth = true } = {}) {
   return text ? JSON.parse(text) : null;
 }
 
+// Adds the Client Secret only for older Trakt apps that have one.
+function withSecret(body) {
+  const secret = (cfg().clientSecret || '').trim();
+  return secret ? { ...body, client_secret: secret } : body;
+}
+
 async function refreshIfNeeded() {
   const c = cfg();
   if (!c.refreshToken || !c.expiresAt || Date.now() < c.expiresAt - 86400e3) return;
-  const r = await fetch(`${API}/oauth/token`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ refresh_token: c.refreshToken, client_id: c.clientId, client_secret: c.clientSecret, redirect_uri: 'urn:ietf:wg:oauth:2.0:oob', grant_type: 'refresh_token' }) });
+  const body = withSecret({ refresh_token: c.refreshToken, client_id: c.clientId, grant_type: 'refresh_token' });
+  if (body.client_secret) body.redirect_uri = 'urn:ietf:wg:oauth:2.0:oob';
+  const r = await fetch(`${API}/oauth/token`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (r.ok) storeToken(await r.json());
 }
 
@@ -39,8 +51,12 @@ function storeToken(t) {
 
 // Step 1: get a code to type in at trakt.tv/activate. PirateTV waits for you in the background.
 export async function connect() {
-  if (!cfg().clientId || !cfg().clientSecret) throw new Error('Paste your Trakt Client ID and Client Secret first, and press Save settings');
-  const r = await fetch(`${API}/oauth/device/code`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client_id: cfg().clientId }) });
+  if (!cfg().clientId) throw new Error('Paste your Trakt Client ID first, and press Save settings');
+  // PKCE: a random secret for this one sign-in; Trakt gets only its fingerprint now, the secret itself later.
+  const verifier = crypto.randomBytes(48).toString('base64url');
+  const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+  const r = await fetch(`${API}/oauth/device/code`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ client_id: cfg().clientId, code_challenge: challenge, code_challenge_method: 'S256' }) });
   if (!r.ok) throw new Error(`Trakt said ${r.status} — check the Client ID`);
   const d = await r.json();
   pending = { code: d.user_code, url: d.verification_url, until: Date.now() + d.expires_in * 1000 };
@@ -48,7 +64,7 @@ export async function connect() {
   const poll = async () => {
     if (!pending || Date.now() > pending.until) { if (pending) lastError = 'The code expired — press Connect again'; pending = null; return; }
     const t = await fetch(`${API}/oauth/device/token`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code: d.device_code, client_id: cfg().clientId, client_secret: cfg().clientSecret }) });
+      body: JSON.stringify(withSecret({ code: d.device_code, client_id: cfg().clientId, code_verifier: verifier })) });
     if (t.status === 200) {
       storeToken(await t.json());
       pending = null;
