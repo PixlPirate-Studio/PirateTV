@@ -112,6 +112,14 @@ export async function rows(opts = {}) {
   return c.value;
 }
 
+// "Netflix" → "Netflix Movies" / "Netflix Shows", so a movie list and a show list aren't both just "Netflix".
+function rowTitle(b, m, c) {
+  const kind = c.type === 'series' ? 'Shows' : c.type === 'movie' ? 'Movies' : '';
+  if (isCinemeta(b)) return `${c.name || 'Popular'} ${kind}`;
+  const name = c.name || m.name;
+  return kind && !/movie|film|show|series|tv\b/i.test(name) ? `${name} ${kind}` : name;
+}
+
 async function buildRows({ max = 6 } = {}) {
   const out = [];
   await Promise.all(addonUrls().map(async (url, ai) => {
@@ -121,11 +129,23 @@ async function buildRows({ max = 6 } = {}) {
     let m;
     try { m = await manifest(b); } catch { return; }
     const cats = (m.catalogs || []).filter((c) => !(c.extra || []).some((e) => e.isRequired) && !(c.extraRequired || []).length);
-    await Promise.all(cats.slice(0, max).map(async (c, ci) => {
+    // Home shows a few lists per add-on: take movies and shows evenly (many add-ons list all their
+    // show catalogs first, which used to push the movie ones off the end).
+    const pick = (() => {
+      if (cats.length <= max) return cats;
+      const byType = { movie: cats.filter((c) => c.type === 'movie'), series: cats.filter((c) => c.type === 'series') };
+      const others = cats.filter((c) => c.type !== 'movie' && c.type !== 'series');
+      const chosen = new Set();
+      for (let i = 0; chosen.size < max && i < cats.length; i++) {
+        for (const list of [byType.movie, byType.series, others]) if (list[i] && chosen.size < max) chosen.add(list[i]);
+      }
+      return cats.filter((c) => chosen.has(c)); // keep the add-on's own order
+    })();
+    await Promise.all(pick.map(async (c, ci) => {
       try {
         const r = await getJson(`${b}/catalog/${c.type}/${encodeURIComponent(c.id)}.json`);
         const items = (r.metas || []).slice(0, 30).map((x) => normalizeMeta(x, b));
-        if (items.length) out.push({ order: ai * 100 + ci, row: { id: `addon:${b}:${c.type}:${c.id}`, title: isCinemeta(b) ? `${c.name || 'Popular'} ${c.type === 'series' ? 'Shows' : 'Movies'}` : (c.name || m.name), subtitle: nameOf(b, m), style: 'poster', items } });
+        if (items.length) out.push({ order: ai * 100 + ci, row: { id: `addon:${b}:${c.type}:${c.id}`, title: rowTitle(b, m, c), subtitle: nameOf(b, m), style: 'poster', items } });
       } catch {}
     }));
   }));
