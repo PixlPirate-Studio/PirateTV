@@ -13,10 +13,20 @@ let lastError = '';
 
 const hash = (s) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 12);
 
-function headers() {
-  const ua = getSettings().iptv.userAgent;
+function headers(src) {
+  const ua = src?.userAgent || getSettings().iptv.userAgent;
   return ua ? { 'User-Agent': ua } : {};
 }
+
+// Every channel list: the main one (the original settings) plus any others you've added, each with
+// an optional name. The main list keeps its old channel ids, so favorites and recordings stay put.
+export function sources() {
+  const cfg = getSettings().iptv;
+  const main = { id: 'main', name: cfg.name || '', type: cfg.type, m3uUrl: cfg.m3uUrl, epgUrl: cfg.epgUrl, xtream: cfg.xtream || {}, userAgent: cfg.userAgent };
+  const extra = (cfg.extra || []).map((x, i) => ({ id: x.id || `list${i + 2}`, name: x.name || '', type: x.type === 'xtream' ? 'xtream' : 'm3u', m3uUrl: x.m3uUrl || '', epgUrl: x.epgUrl || '', xtream: x.xtream || {}, userAgent: x.userAgent || '' }));
+  return [main, ...extra].filter((x) => (x.type === 'xtream' ? x.xtream?.server : x.m3uUrl));
+}
+const sourceLabel = (src, i) => src.name || (src.type === 'xtream' ? (() => { try { return new URL(base(src.xtream.server)).hostname; } catch { return `List ${i + 1}`; } })() : `List ${i + 1}`);
 
 function parseAttrs(s) {
   const out = {};
@@ -60,7 +70,7 @@ export function parseM3U(text) {
 }
 
 async function loadM3U(cfg) {
-  const res = await fetch(cfg.m3uUrl, { headers: headers() });
+  const res = await fetch(cfg.m3uUrl, { headers: headers(cfg) });
   if (!res.ok) throw new Error(`Playlist download failed (${res.status})`);
   return parseM3U(await res.text());
 }
@@ -69,7 +79,7 @@ async function loadXtream(cfg) {
   const s = base(cfg.xtream.server);
   const q = `username=${encodeURIComponent(cfg.xtream.username)}&password=${encodeURIComponent(cfg.xtream.password)}`;
   const get = async (action) => {
-    const r = await fetch(`${s}/player_api.php?${q}&action=${action}`, { headers: headers() });
+    const r = await fetch(`${s}/player_api.php?${q}&action=${action}`, { headers: headers(cfg) });
     if (!r.ok) throw new Error(`Xtream ${action} failed (${r.status})`);
     return r.json();
   };
@@ -99,9 +109,9 @@ export function xmltvDate(s) {
   return Date.UTC(+Y, +Mo - 1, +D, +h, +mi, +sec) - off * 60000;
 }
 
-async function loadGuide(epgUrl, chans) {
+async function loadGuide(epgUrl, chans, src) {
   if (!epgUrl) return {};
-  const res = await fetch(epgUrl, { headers: headers() });
+  const res = await fetch(epgUrl, { headers: headers(src) });
   if (!res.ok) throw new Error(`Guide download failed (${res.status})`);
   let body = Readable.fromWeb(res.body);
   const gz = epgUrl.split('?')[0].endsWith('.gz') || (res.headers.get('content-type') || '').includes('gzip');
@@ -167,31 +177,38 @@ async function loadGuide(epgUrl, chans) {
 export async function refresh() {
   if (refreshing) return refreshing;
   refreshing = (async () => {
-    const cfg = getSettings().iptv;
-    const configured = cfg.type === 'xtream' ? cfg.xtream.server : cfg.m3uUrl;
-    if (!configured) { lastError = 'No live TV source set yet'; return; }
-    try {
-      const { list, epgUrl } = cfg.type === 'xtream' ? await loadXtream(cfg) : await loadM3U(cfg);
-      channels = list.map((c, i) => ({
-        id: hash(c.tvgId + '|' + c.name + '|' + (cfg.type === 'xtream' ? c.url.split('/').pop() : c.url)),
-        num: c.chno || String(i + 1),
-        name: c.name, logo: c.logo, group: c.group, tvgId: c.tvgId, url: c.url,
-        catchup: c.catchup || '', catchupSource: c.catchupSource || '', catchupDays: c.catchupDays || 0, streamId: c.streamId || null,
-      }));
-      writeJson(cacheFile('channels.json'), channels);
-      lastRefresh = Date.now();
-      lastError = '';
+    const list = sources();
+    if (!list.length) { lastError = 'No live TV source set yet'; return; }
+    const errors = [];
+    const results = await Promise.all(list.map(async (src, si) => {
+      const label = sourceLabel(src, si);
       try {
-        guide = await loadGuide(cfg.epgUrl || epgUrl, channels);
-        writeJson(cacheFile('guide.json'), guide);
+        const { list: raw, epgUrl } = src.type === 'xtream' ? await loadXtream(src) : await loadM3U(src);
+        const chans = raw.map((c, i) => ({
+          // The main list keeps the original ids; other lists add their own name so ids never clash.
+          id: hash((src.id === 'main' ? '' : src.id + '|') + c.tvgId + '|' + c.name + '|' + (src.type === 'xtream' ? c.url.split('/').pop() : c.url)),
+          num: c.chno || String(i + 1),
+          name: c.name, logo: c.logo, group: c.group, tvgId: c.tvgId, url: c.url,
+          catchup: c.catchup || '', catchupSource: c.catchupSource || '', catchupDays: c.catchupDays || 0, streamId: c.streamId || null,
+          source: src.id, sourceName: label,
+        }));
+        let g = {};
+        try { g = await loadGuide(src.epgUrl || epgUrl, chans, src); } catch (e) { errors.push(`${label} guide: ${e.message}`); }
+        return { chans, g };
       } catch (e) {
-        lastError = 'Guide: ' + e.message;
+        errors.push(`${label}: ${e.message}`);
+        console.error('Live TV refresh failed for', label, e.message);
+        // Keep that list's channels from last time rather than losing them.
+        return { chans: channels.filter((c) => (c.source || 'main') === src.id), g: Object.fromEntries(Object.entries(guide).filter(([id]) => channels.some((c) => c.id === id && (c.source || 'main') === src.id))) };
       }
-      console.log(`Live TV: ${channels.length} channels, guide for ${Object.keys(guide).length}`);
-    } catch (e) {
-      lastError = e.message;
-      console.error('Live TV refresh failed:', e.message);
-    }
+    }));
+    channels = results.flatMap((r) => r.chans);
+    guide = Object.assign({}, ...results.map((r) => r.g));
+    writeJson(cacheFile('channels.json'), channels);
+    writeJson(cacheFile('guide.json'), guide);
+    lastRefresh = Date.now();
+    lastError = errors.join(' · ');
+    console.log(`Live TV: ${channels.length} channels from ${list.length} list(s), guide for ${Object.keys(guide).length}`);
   })().finally(() => { refreshing = null; });
   return refreshing;
 }
@@ -215,7 +232,7 @@ export function catchupUrl(id, start, stop) {
   const c = getChannel(id);
   if (!c?.catchup) throw new Error("This channel doesn't offer Start Over");
   if (c.catchupDays && Date.now() - start > c.catchupDays * 86400e3) throw new Error(`${c.name} only keeps the last ${c.catchupDays} days`);
-  const cfg = getSettings().iptv;
+  const cfg = sources().find((x) => x.id === (c.source || 'main')) || getSettings().iptv;
   const minutes = Math.max(1, Math.ceil((stop - start) / 60000));
   const d = new Date(start);
   const pad = (n) => String(n).padStart(2, '0');
@@ -261,8 +278,13 @@ export function listChannels({ includeHidden = false } = {}) {
     .filter((c) => includeHidden || !hid.has(c.id))
     .map((c) => {
       const { now, next } = nowNext(c.id);
-      return { id: c.id, num: c.num, name: c.name, logo: c.logo, group: c.group, favorite: fav.has(c.id), hidden: hid.has(c.id), now, next, catchup: !!c.catchup };
+      return { id: c.id, num: c.num, name: c.name, logo: c.logo, group: c.group, favorite: fav.has(c.id), hidden: hid.has(c.id), now, next, catchup: !!c.catchup, source: c.source || 'main', sourceName: c.sourceName || '' };
     });
 }
 
 export function allProgrammes() { return guide; }
+
+// The lists, for the app's buttons above the guide.
+export function sourceNames() {
+  return sources().map((src, i) => ({ id: src.id, name: sourceLabel(src, i), channels: channels.filter((c) => (c.source || 'main') === src.id).length }));
+}

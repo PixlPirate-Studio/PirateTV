@@ -97,8 +97,9 @@
   </section>
 
   <section id="settings">
-    <div class="card"><h2>Live TV provider</h2><p class="hint">Paste what your IPTV provider gave you: an M3U link, or an Xtream Codes login.</p>
+    <div class="card"><h2>Live TV provider</h2><p class="hint">Paste what your IPTV provider gave you: an M3U link, or an Xtream Codes login. You can add more lists below; each shows as its own button above the guide in the app.</p>
       <div class="grid">
+        <label>Name — optional<input id="iptv.name" placeholder="e.g. Main, Sports, Locals"></label>
         <label>Type<select id="iptv.type"><option value="m3u">M3U playlist link</option><option value="xtream">Xtream Codes login</option></select></label>
         <label class="m3u">M3U link<input id="iptv.m3uUrl"></label>
         <label class="xtream">Server address<input id="iptv.xtream.server" placeholder="http://provider.example:8080"></label>
@@ -108,7 +109,11 @@
         <label>Channels you can watch at once<input id="iptv.maxConnections" type="number" min="1"></label>
         <label>Video<select id="iptv.videoMode"><option value="auto">Automatic (recommended)</option><option value="vaapi">Always convert with AMD graphics</option><option value="cpu">Always convert with CPU</option></select></label>
         <label>User agent — optional<input id="iptv.userAgent"></label>
-      </div></div>
+      </div>
+      <h3 style="margin-top:20px;font-size:15px">More channel lists</h3>
+      <div id="extraLists"></div>
+      <button class="ghost" style="margin-top:10px" onclick="addExtraList()">Add another list</button>
+      <p class="hint" style="margin-top:8px">Press Save at the bottom after changing lists. Channels from every list show in the guide.</p></div>
     <div class="card"><h2>Jellyfin</h2><p class="hint">Use the local address, like http://192.168.0.185:8096. Make an API key in Jellyfin → Dashboard → API Keys.</p>
       <div class="grid"><label>Address<input id="jellyfin.url"></label><label>API key<input id="jellyfin.apiKey" type="password"></label></div></div>
     <div class="card"><h2>Get it on server</h2><p class="hint">Where "Get it on server" sends things. API keys are in each app under Settings → General.</p>
@@ -426,6 +431,41 @@ const getPath = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), 
 function fillSettings(s) {
   for (const id of FIELDS) { const v = getPath(s, id); $(id).value = v ?? ''; }
   syncType();
+  renderExtraLists(s.iptv?.extra || []);
+}
+// Extra channel lists (M3U or Xtream), each with an optional name.
+function renderExtraLists(list) {
+  $('extraLists').innerHTML = list.map((x, i) => `<div class="card xlist" data-id="${esc(x.id || '')}" style="background:#0A0C10;margin-top:10px">
+    <div class="grid">
+      <label>Name — optional<input data-k="name" value="${esc(x.name || '')}" placeholder="e.g. Sports"></label>
+      <label>Type<select data-k="type" onchange="syncExtra(this)"><option value="m3u" ${x.type !== 'xtream' ? 'selected' : ''}>M3U playlist link</option><option value="xtream" ${x.type === 'xtream' ? 'selected' : ''}>Xtream Codes login</option></select></label>
+      <label class="x-m3u">M3U link<input data-k="m3uUrl" value="${esc(x.m3uUrl || '')}"></label>
+      <label class="x-xt">Server address<input data-k="xtream.server" value="${esc(x.xtream?.server || '')}" placeholder="http://provider.example:8080"></label>
+      <label class="x-xt">Username<input data-k="xtream.username" value="${esc(x.xtream?.username || '')}"></label>
+      <label class="x-xt">Password<input data-k="xtream.password" type="password" value="${esc(x.xtream?.password || '')}"></label>
+      <label>Guide (XMLTV) link — optional<input data-k="epgUrl" value="${esc(x.epgUrl || '')}"></label>
+    </div>
+    <button class="ghost" style="margin-top:10px" onclick="this.closest('.xlist').remove()">Remove this list</button></div>`).join('');
+  document.querySelectorAll('#extraLists select[data-k=type]').forEach(syncExtra);
+}
+function syncExtra(sel) {
+  const card = sel.closest('.xlist'), x = sel.value === 'xtream';
+  card.querySelectorAll('.x-xt').forEach((e) => (e.style.display = x ? '' : 'none'));
+  card.querySelectorAll('.x-m3u').forEach((e) => (e.style.display = x ? 'none' : ''));
+}
+function readExtraLists(keepEmpty = false) {
+  return [...document.querySelectorAll('#extraLists .xlist')].map((card, i) => {
+    const o = { id: card.dataset.id || 'list' + Date.now().toString(36) + i };
+    card.querySelectorAll('[data-k]').forEach((el) => {
+      const keys = el.dataset.k.split('.'); let t = o;
+      keys.slice(0, -1).forEach((k) => (t = t[k] ||= {}));
+      t[keys.at(-1)] = el.value.trim();
+    });
+    return o;
+  }).filter((x) => keepEmpty || x.m3uUrl || x.xtream?.server);
+}
+function addExtraList() {
+  renderExtraLists([...readExtraLists(true), { id: 'list' + Date.now().toString(36), type: 'm3u' }]);
 }
 function syncType() {
   const x = $('iptv.type').value === 'xtream';
@@ -441,6 +481,7 @@ async function saveAll() {
     keys.slice(0, -1).forEach((k) => o = (o[k] ||= {}));
     o[keys.at(-1)] = val;
   }
+  out.iptv = { ...(out.iptv || {}), extra: readExtraLists() };
   try { await api('/api/settings', { method: 'PUT', body: JSON.stringify(out) }); if (out.accessKey !== undefined) { KEY = out.accessKey; localStorage.setItem('ptvKey', KEY); } toast('Saved'); }
   catch (e) { toast(e.message); }
 }

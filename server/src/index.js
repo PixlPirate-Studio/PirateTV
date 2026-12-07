@@ -118,7 +118,7 @@ app.get('/api/guide', (req, res) => {
   const start = Number(req.query.start) || Math.floor(Date.now() / 1800000) * 1800000;
   const end = start + hours * 3600e3;
   const list = iptv.listChannels({ includeHidden: req.query.all === '1' }).map((c) => ({ ...c, programmes: iptv.programmesFor(c.id, start, end) }));
-  res.json({ start, end, channels: list });
+  res.json({ start, end, channels: list, sources: iptv.sourceNames() });
 });
 
 function toggle(listName) {
