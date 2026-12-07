@@ -349,16 +349,20 @@ app.get('/api/streams/:type/:id', wrap(async (req, res) => res.json(await addons
 // ---- playback ------------------------------------------------------------
 // The app asks "how do I play this?" and gets back one address it can hand to the player.
 
+// Sound changes asked for by the app (Night Mode, Volume Boost, Audio Delay): played through the server.
+const audioFx = (b) => ({ night: !!b.nightMode, boost: Number(b.boost) || 0, delayMs: Number(b.delayMs) || 0 });
+const wantsFx = (b) => { const f = audioFx(b); return f.night || f.boost > 0 || f.delayMs !== 0; };
+
 app.post('/api/play', wrap(async (req, res) => {
   const b = req.body || {};
   if (b.source === 'jellyfin') {
     const info = await jelly.playInfo(b.id, { audioIndex: b.audioIndex ?? null, burnSubtitleIndex: b.burnSubtitleIndex ?? null, startTicks: b.startTicks || 0 });
     if (!info.isAudio) trick.prepare(b.id, info.mediaSourceId); // scrubbing thumbnails, ready by the time the video loads
-    if (b.nightMode && !info.isAudio) {
+    if (wantsFx(b) && !info.isAudio) {
       // Night mode: PirateTV evens out the sound itself, starting where you are in the movie.
       const { url, auth } = jelly.connection();
       const from = Math.max(0, Number(b.startSeconds) || 0);
-      const sess = await sessions.start(`${url}/Videos/${b.id}/stream?static=true&MediaSourceId=${info.mediaSourceId}`, { headers: `Authorization: ${auth}\r\n`, nightMode: true, seconds: from });
+      const sess = await sessions.start(`${url}/Videos/${b.id}/stream?static=true&MediaSourceId=${info.mediaSourceId}`, { headers: `Authorization: ${auth}\r\n`, audio: audioFx(b), seconds: from });
       return res.json({ ...info, url: `/api/session/${sess.id}/index.m3u8`, session: sess.id, offset: from, nightMode: true });
     }
     return res.json(info);
@@ -399,14 +403,14 @@ app.post('/api/play', wrap(async (req, res) => {
       return { ...info, subtitles: subs.localTracks(b.key), segments: ids ? await intros.lookup(ids) : [] };
     };
     const from = Math.max(0, Number(b.startSeconds) || 0);
-    if (b.nightMode && (s.kind === 'url' || s.kind === 'torrent')) {
+    if (wantsFx(b) && (s.kind === 'url' || s.kind === 'torrent')) {
       let src = s.url;
       if (s.kind === 'torrent') {
         const f = await torrent.prepare(s.infoHash, { fileIdx: s.fileIdx, sources: s.sources, filename: s.filename });
         src = selfUrl(`/api/torrent/${f.infoHash}/${f.fileIdx}`, req);
       }
       const hdr = s.kind === 'url' ? Object.entries(streamHeaders(s)).map(([k, v]) => `${k}: ${v}\r\n`).join('') : '';
-      const sess = await sessions.start(src, { nightMode: true, seconds: from, headers: hdr });
+      const sess = await sessions.start(src, { audio: audioFx(b), seconds: from, headers: hdr });
       return res.json(await extras({ url: `/api/session/${sess.id}/index.m3u8`, session: sess.id, offset: from, nightMode: true }));
     }
     if (s.kind === 'url') {

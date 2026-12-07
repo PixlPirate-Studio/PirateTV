@@ -26,7 +26,20 @@ function probe(url, headers = '') {
 }
 
 // headers: extra request headers (like Jellyfin's sign-in); nightMode: evened-out sound with clearer voices.
-export async function start(url, { seconds = 0, audioUrl = null, userAgent = '', headers = '', nightMode = false } = {}) {
+// The sound changes PirateTV can make: night mode, volume boost (+% louder) and delay (ms; + = later).
+export function audioFilter({ night = false, boost = 0, delayMs = 0 } = {}) {
+  const f = [];
+  const d = Math.round(Number(delayMs) || 0);
+  if (d > 0) f.push(`adelay=${d}:all=1`);
+  if (d < 0) f.push(`atrim=start=${(-d / 1000).toFixed(3)}`, 'asetpts=PTS-STARTPTS');
+  if (night) f.push(NIGHT_MODE);
+  const g = 1 + Math.max(0, Math.min(300, Number(boost) || 0)) / 100;
+  if (g > 1) f.push(`volume=${g.toFixed(2)}`, 'alimiter=limit=0.97');
+  return f.join(',');
+}
+
+export async function start(url, { seconds = 0, audioUrl = null, userAgent = '', headers = '', nightMode = false, audio = null } = {}) {
+  const af = audioFilter(audio || { night: nightMode });
   const id = crypto.randomBytes(6).toString('hex');
   const dir = path.join(ROOT, id);
   fs.mkdirSync(dir, { recursive: true });
@@ -46,7 +59,7 @@ export async function start(url, { seconds = 0, audioUrl = null, userAgent = '',
     ...(audioUrl ? ['-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5', '-i', audioUrl] : []),
     '-map', '0:v:0?', '-map', audioUrl ? '1:a:0' : '0:a:0?', ...video,
     ...(codec === 'hevc' ? ['-tag:v', 'hvc1'] : []),
-    ...(nightMode ? ['-af', NIGHT_MODE] : []),
+    ...(af ? ['-af', af] : []),
     '-c:a', 'aac', '-b:a', '256k', '-ac', '2',
     '-f', 'hls', '-hls_time', '6', '-hls_playlist_type', 'event',
     // Apple TV needs HEVC in fMP4 pieces; everything else uses plain .ts pieces.
