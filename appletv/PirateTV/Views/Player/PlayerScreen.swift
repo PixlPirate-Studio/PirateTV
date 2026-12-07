@@ -82,7 +82,10 @@ struct PlayerScreen: View {
             model.start(request)
         }
         .onDisappear { model.stop() }
-        .onChange(of: scenePhase) { _, phase in if phase == .background { model.appMovedToBackground() } }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { model.appMovedToBackground() }
+            if phase == .active { model.appCameBack() }
+        }
     }
 }
 
@@ -373,6 +376,10 @@ final class PlayerModel: NSObject, ObservableObject {
         let playerItem = AVPlayerItem(asset: asset)
         playerItem.externalMetadata = metadata()
         let p = AVPlayer(playerItem: playerItem)
+        // Music may keep going when you leave the app (if Settings allows); videos pause.
+        let keepMusic = UserDefaults.standard.object(forKey: "backgroundMusic") as? Bool ?? true
+        p.audiovisualBackgroundPlaybackPolicy = (info?.isAudio == true && keepMusic) ? .continuesIfPossible : .pauses
+        try? AVAudioSession.sharedInstance().setActive(true)
         player = p
         vc?.player = p
         hasPlayer = true
@@ -758,8 +765,21 @@ final class PlayerModel: NSObject, ObservableObject {
     /// Pauses when the app goes to the background, unless it's music and Settings allows it.
     func appMovedToBackground() {
         let keepMusic = UserDefaults.standard.object(forKey: "backgroundMusic") as? Bool ?? true
-        if !(info?.isAudio == true && keepMusic) { player?.pause() }
+        guard info?.isAudio == true && keepMusic, let player else { self.player?.pause(); return }
+        // Apple's player screen pauses whatever it's showing when the app leaves the screen, so
+        // the music is unhooked from it while you're away (and hooked back up when you return).
+        let wasPlaying = player.rate > 0
+        detachedForBackground = true
+        vc?.player = nil
+        if wasPlaying { player.play() }
     }
+
+    func appCameBack() {
+        guard detachedForBackground else { return }
+        detachedForBackground = false
+        vc?.player = player
+    }
+    private var detachedForBackground = false
 
     // MARK: menus in the player's top bar
 

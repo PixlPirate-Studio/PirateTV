@@ -280,6 +280,8 @@ struct BillboardView: View {
             }
         }
         .frame(width: BillboardView.width, height: BillboardView.height)
+        // The whole banner catches Down from any tab above it, not just the strip under its buttons.
+        .focusSection()
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 28, style: .continuous)
