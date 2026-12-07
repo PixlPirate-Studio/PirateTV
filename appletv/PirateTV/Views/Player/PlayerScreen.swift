@@ -1,4 +1,5 @@
 import SwiftUI
+import TVServices
 import AVKit
 
 /// Full-screen player. Uses Apple's own player (so scrubbing, the info panel and the Siri Remote
@@ -1110,6 +1111,8 @@ final class PlayerModel: NSObject, ObservableObject {
         reportStop()
         teardownPlayer()
         app?.homeVersion += 1
+        // The Apple TV home screen's top row (Continue Watching) refreshes with where you stopped.
+        TVTopShelfContentProvider.topShelfContentDidChange()
     }
 }
 
