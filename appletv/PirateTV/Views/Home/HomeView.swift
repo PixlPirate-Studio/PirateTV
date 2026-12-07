@@ -34,7 +34,7 @@ struct BrowseView: View {
                             BillboardView(slides: page.billboard, pageTitle: pageTitle, genreMenu: genreMenu,
                                           onSlide: { ambient = $0.backdrop ?? $0.thumb },
                                           onFocus: {
-                                              app.barHidden = false
+                                              if app.barHidden { app.barHidden = false }
                                               withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo("top", anchor: .top) }
                                           })
                         } else {
@@ -90,10 +90,10 @@ struct BrowseView: View {
         .ignoresSafeArea()
     }
 
-    /// Keeps the row you're on in the middle of the screen, and tucks the tabs away while you browse.
+    /// Tucks the tabs away while you browse the rows. Scrolling itself is left to the Apple TV, so
+    /// holding up or down glides smoothly (a second, competing scroll made it jump).
     private func slide(_ proxy: ScrollViewProxy, to id: String) {
-        if page?.billboard.isEmpty == false { app.barHidden = true }
-        withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(id, anchor: UnitPoint(x: 0, y: 0.45)) }
+        if page?.billboard.isEmpty == false, !app.barHidden { app.barHidden = true }
     }
 
     func load() async {

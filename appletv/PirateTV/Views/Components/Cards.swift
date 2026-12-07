@@ -197,18 +197,23 @@ struct ItemRow: View {
                 .padding(.vertical, 22)
             }
             .scrollClipDisabled()
-            if let f = focused, showsInfo(f) {
+            if hasInfo {
+                // Always the same height (filled in only for the tile you're on), so rows never
+                // jump up and down as you move through them.
                 VStack(alignment: .leading, spacing: 10) {
-                    InfoLine(item: f).font(Theme.meta).foregroundStyle(Theme.text)
-                    if let o = f.overview, !o.isEmpty {
-                        Text(o).font(Theme.body).foregroundStyle(Theme.soft).lineLimit(2).lineSpacing(3).frame(maxWidth: 1100, alignment: .leading)
+                    if let f = focused, showsInfo(f) {
+                        InfoLine(item: f).font(Theme.meta).foregroundStyle(Theme.text)
+                        if let o = f.overview, !o.isEmpty {
+                            Text(o).font(Theme.body).foregroundStyle(Theme.soft).lineLimit(2).lineSpacing(3).frame(maxWidth: 1100, alignment: .leading)
+                        }
                     }
                 }
+                .frame(height: 100, alignment: .top)
                 .padding(.leading, style == .top10 ? 250 : 80)
-                .transition(.opacity)
+                .opacity(focused.map(showsInfo) == true ? 1 : 0)
+                .animation(.easeOut(duration: 0.15), value: focused?.id)
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: focused?.id)
         .focusSection()
     }
 
@@ -228,6 +233,9 @@ struct ItemRow: View {
             MediaCard(item: item, style: style, onFocus: onFocus) { onSelect(item) }
         }
     }
+
+    /// Rows of movies and shows have an info area under them.
+    private var hasInfo: Bool { items.contains(where: showsInfo) && [.expand, .top10, .wide, .poster].contains(style) }
 
     private func showsInfo(_ item: MediaItem) -> Bool {
         item.source == "jellyfin" || item.source == "addon"
