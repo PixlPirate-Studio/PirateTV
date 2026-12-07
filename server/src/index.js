@@ -467,6 +467,11 @@ app.post('/api/play', wrap(async (req, res) => {
         return res.json(await extras({ url: `/api/addonproxy?u=${encodeURIComponent(peek.url)}&raw=1&h=${encodeURIComponent(JSON.stringify(peek.headers || hdrs))}` }));
       }
       s.url = peek.url || s.url;
+      if (peek.kind === 'hls') {
+        // Playlists go through the cleaner (see /api/hlsfix), which also adds the site's headers.
+        const sess = await sessions.start(selfUrl(`/api/hlsfix/list.m3u8?${hq(s.url, peek.headers || hdrs)}`, req));
+        return res.json(await extras({ url: `/api/session/${sess.id}/index.m3u8`, session: sess.id }));
+      }
       const sess = await sessions.start(s.url, { headers: Object.entries(peek.headers || hdrs).map(([k, v]) => `${k}: ${v}\r\n`).join('') });
       return res.json(await extras({ url: `/api/session/${sess.id}/index.m3u8`, session: sess.id }));
     }
@@ -538,6 +543,65 @@ async function peekOnce(url, headers, noRange) {
     return { kind: 'other', url }; // couldn't peek; let the converter try
   } finally { clearTimeout(timer); }
 }
+
+// ---- HLS cleaner for add-on videos -------------------------------------------
+// Some sites disguise their video pieces (a fake picture header in front, a .png/.jpg name) so only
+// their own player can use them. Kodi shrugs that off; ffmpeg doesn't ("obu_forbidden_bit…").
+// This passes the playlist and its pieces through the server and cuts the disguise off.
+const hq = (u, h, extra = '') => `u=${encodeURIComponent(u)}&h=${encodeURIComponent(JSON.stringify(h || {}))}${extra}`;
+async function fetchWith(u, h) {
+  const r = await fetch(u, { headers: h, redirect: 'follow' });
+  if (!r.ok) throw Object.assign(new Error(`The site answered ${r.status}`), { status: r.status });
+  return r;
+}
+app.get('/api/hlsfix/list.m3u8', wrap(async (req, res) => {
+  const u = String(req.query.u || '');
+  let h = {}; try { h = JSON.parse(String(req.query.h || '{}')); } catch {}
+  const r = await fetchWith(u, h).catch((e) => { res.status(e.status || 502).end(); return null; });
+  if (!r) return;
+  const base = r.url || u;
+  const key = req.query.key ? `&key=${encodeURIComponent(String(req.query.key))}` : '';
+  const abs = (x) => { try { return new URL(x, base).href; } catch { return x; } };
+  const text = await r.text();
+  let nextIsVariant = false;
+  const out = text.split(/\r?\n/).map((line) => {
+    const t = line.trim();
+    if (!t) return line;
+    if (t.startsWith('#')) {
+      if (t.startsWith('#EXT-X-STREAM-INF')) nextIsVariant = true;
+      // Keys, init pieces and other playlists named inside tags.
+      return line.replace(/URI="([^"]+)"/g, (m, x) => {
+        const isList = /#EXT-X-(MEDIA|I-FRAME-STREAM-INF)/.test(t);
+        const route = isList ? '/api/hlsfix/list.m3u8' : '/api/hlsfix/seg.ts';
+        return `URI="${route}?${hq(abs(x), h, (t.startsWith('#EXT-X-KEY') ? '&raw=1' : '') + key)}"`;
+      });
+    }
+    const route = nextIsVariant || /\.m3u8(\?|$)/i.test(t) ? '/api/hlsfix/list.m3u8' : '/api/hlsfix/seg.ts';
+    nextIsVariant = false;
+    return `${route}?${hq(abs(t), h, key)}`;
+  }).join('\n');
+  res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+  res.send(out);
+}));
+app.get('/api/hlsfix/seg.ts', wrap(async (req, res) => {
+  const u = String(req.query.u || '');
+  let h = {}; try { h = JSON.parse(String(req.query.h || '{}')); } catch {}
+  const r = await fetchWith(u, h).catch((e) => { res.status(e.status || 502).end(); return null; });
+  if (!r) return;
+  let buf = Buffer.from(await r.arrayBuffer());
+  if (!req.query.raw) {
+    // A real video piece starts with 0x47 every 188 bytes (MPEG-TS); skip anything in front of that.
+    if (buf[0] !== 0x47 || buf[188] !== 0x47) {
+      for (let i = 1; i < Math.min(buf.length - 376, 65536); i++) {
+        if (buf[i] === 0x47 && buf[i + 188] === 0x47 && buf[i + 376] === 0x47) { buf = buf.subarray(i); break; }
+      }
+    }
+    if (buf[0] === 0x47) res.setHeader('Content-Type', 'video/mp2t');
+    else res.setHeader('Content-Type', r.headers.get('content-type') || 'application/octet-stream');
+  }
+  res.setHeader('Content-Length', buf.length);
+  res.end(buf);
+}));
 
 // Passes an add-on's video file through the server with the right headers (seeking works too).
 app.get('/api/addonproxy', wrap(async (req, res) => {
