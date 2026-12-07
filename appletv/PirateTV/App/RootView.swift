@@ -35,6 +35,9 @@ struct RootView: View {
                 }
             }
         }
+        .disabled(app.confirmClose)
+        .overlay { if app.confirmClose { CloseAppDialog().transition(.opacity) } }
+        .animation(.easeInOut(duration: 0.2), value: app.confirmClose)
         .foregroundStyle(Theme.text)
         .background(Theme.bg.ignoresSafeArea())
         .fullScreenCover(item: $app.playing) { req in
@@ -135,6 +138,8 @@ struct TopBar: View {
         )
         .ignoresSafeArea(edges: .top) // sits right at the top of the screen, like Netflix
         .focusSection()
+        // Back on the tabs asks before leaving the app.
+        .onExitCommand { app.confirmClose = true }
     }
 }
 
@@ -336,4 +341,64 @@ private struct BackGoesToTabs: ViewModifier {
 extension View {
     /// Put on a tab's main page only. Pages opened on top of it keep the system's Back.
     func backGoesToTabs() -> some View { modifier(BackGoesToTabs()) }
+}
+
+/// "Close PirateTV?" — shown when you press Back on the tabs.
+struct CloseAppDialog: View {
+    @EnvironmentObject var app: AppState
+    @FocusState private var focused: Int?
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.45).ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 18) {
+                Text("Close PirateTV?").font(.system(size: 36, weight: .bold))
+                Text("You're about to leave PirateTV and return to the Home Screen.").font(.system(size: 24)).foregroundStyle(Theme.soft)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 20) {
+                    Button { app.confirmClose = false } label: { Text("Keep Watching") }
+                        .buttonStyle(DialogButtonStyle(kind: .primary))
+                        .focused($focused, equals: 0)
+                    Button {
+                        app.confirmClose = false
+                        // Goes back to the Apple TV Home Screen (PirateTV stays ready in the background).
+                        UIControl().sendAction(#selector(URLSessionTask.suspend), to: UIApplication.shared, for: nil)
+                    } label: { Text("Close App") }
+                        .buttonStyle(DialogButtonStyle(kind: .destructive))
+                        .focused($focused, equals: 1)
+                }
+                .padding(.top, 10)
+            }
+            .padding(40)
+            .frame(width: 720)
+            .background(RoundedRectangle(cornerRadius: 34, style: .continuous).fill(.ultraThinMaterial).environment(\.colorScheme, .dark))
+            .overlay(RoundedRectangle(cornerRadius: 34, style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 1.5))
+            .shadow(color: .black.opacity(0.5), radius: 40, y: 20)
+            .focusSection()
+        }
+        .onAppear { focused = 0 }
+        .onExitCommand { app.confirmClose = false }
+    }
+}
+
+struct DialogButtonStyle: ButtonStyle {
+    enum Kind { case primary, destructive }
+    let kind: Kind
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, kind: kind) }
+    private struct Face: View {
+        let configuration: ButtonStyleConfiguration
+        let kind: Kind
+        @Environment(\.isFocused) private var focused
+        var body: some View {
+            let pink = Color(red: 0.93, green: 0.27, blue: 0.47)
+            configuration.label
+                .font(.system(size: 26, weight: .semibold))
+                .padding(.horizontal, 34).frame(height: 64)
+                .foregroundStyle(kind == .primary ? (focused ? Color.black : .white) : .white)
+                .background(Capsule().fill(kind == .primary ? (focused ? Color.white : Color.white.opacity(0.16)) : (focused ? pink : pink.opacity(0.55))))
+                .scaleEffect(focused ? 1.06 : 1)
+                .shadow(color: .black.opacity(focused ? 0.35 : 0), radius: 14, y: 6)
+                .animation(.easeOut(duration: 0.15), value: focused)
+        }
+    }
 }

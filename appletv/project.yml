@@ -25,6 +25,7 @@ targets:
         UIUserInterfaceStyle: Dark
         UIRequiredDeviceCapabilities: [arm64]
         UIAppSupportsHDR: true
+        UIBackgroundModes: [audio]
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         NSLocalNetworkUsageDescription: PirateTV connects to your PirateTV server on your home network.

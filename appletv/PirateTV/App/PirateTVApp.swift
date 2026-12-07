@@ -49,7 +49,8 @@ final class AppState: ObservableObject {
         }
     }
 
-    @Published var pendingItem: MediaItem?       // opened from the home screen's top row
+    @Published var pendingItem: MediaItem?
+    @Published var confirmClose = false          // "Close PirateTV?" after Back on the tabs       // opened from the home screen's top row
 
     /// Shares the server address with the Top Shelf (the home screen's top row).
     static func shareConfig() {

@@ -9,6 +9,7 @@ struct PlayerScreen: View {
     @EnvironmentObject var app: AppState
     @Environment(\.dismiss) private var dismiss
     @StateObject private var model = PlayerModel()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack {
@@ -81,6 +82,7 @@ struct PlayerScreen: View {
             model.start(request)
         }
         .onDisappear { model.stop() }
+        .onChange(of: scenePhase) { _, phase in if phase == .background { model.appMovedToBackground() } }
     }
 }
 
@@ -512,6 +514,7 @@ final class PlayerModel: NSObject, ObservableObject {
             if abs(behind - liveBehind) > 1 { liveBehind = behind }
         }
         subtitles.update(time: t)
+        if info?.isAudio == true { lyrics.update(time: t) }
         updateContextualActions(t)
         saveLocalPosition(t)
         if Date().timeIntervalSince(lastReport) > 10 { report(event: "progress") }
@@ -722,7 +725,8 @@ final class PlayerModel: NSObject, ObservableObject {
         audioOverlay?.view.removeFromSuperview()
         audioOverlay = nil
         guard info?.isAudio == true, let item, let overlayView = vc?.contentOverlayView else { return }
-        let host = UIHostingController(rootView: AudioArtwork(item: item))
+        let host = UIHostingController(rootView: AudioArtwork(item: item, lyrics: lyrics))
+        loadLyrics(for: item)
         host.view.backgroundColor = .clear
         host.view.frame = overlayView.bounds
         host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -730,11 +734,46 @@ final class PlayerModel: NSObject, ObservableObject {
         audioOverlay = host
     }
 
+    // MARK: lyrics
+
+    let lyrics = LyricsModel()
+
+    private func loadLyrics(for item: MediaItem) {
+        lyrics.reset()
+        guard item.source == "music" else { return }
+        lyrics.loading = true
+        Task {
+            struct R: Codable { struct Line: Codable { var time: Double; var text: String }; var synced: [Line]?; var plain: String?; var instrumental: Bool? }
+            let r: R? = try? await API.shared.get("/api/lyrics/\(item.id)")
+            guard self.item?.id == item.id else { return }
+            lyrics.lines = (r?.synced ?? []).map { LyricsModel.Line(time: $0.time, text: $0.text) }
+            lyrics.plain = r?.instrumental == true ? "♪ Instrumental ♪" : r?.plain
+            lyrics.loading = false
+        }
+    }
+
+    /// Pauses when the app goes to the background, unless it's music and Settings allows it.
+    func appMovedToBackground() {
+        let keepMusic = UserDefaults.standard.object(forKey: "backgroundMusic") as? Bool ?? true
+        if !(info?.isAudio == true && keepMusic) { player?.pause() }
+    }
+
     // MARK: menus in the player's top bar
 
     func buildMenus() {
         guard let vc else { return }
         var menus: [UIMenuElement] = []
+
+        if info?.isAudio == true {
+            menus.append(UIAction(title: lyrics.showing ? "Hide Lyrics" : "Lyrics", image: UIImage(systemName: "quote.bubble"), state: lyrics.showing ? .on : .off) { [weak self] _ in
+                guard let self else { return }
+                self.lyrics.showing.toggle()
+                if self.lyrics.showing && self.lyrics.lines.isEmpty && self.lyrics.plain == nil && !self.lyrics.loading {
+                    self.app?.show("No lyrics found for this song")
+                }
+                self.buildMenus()
+            })
+        }
 
         if info?.isAudio != true {
             // Everything about subtitles lives under one Subtitles button:
@@ -1044,19 +1083,91 @@ struct SubtitleOverlay: View {
 
 struct AudioArtwork: View {
     let item: MediaItem
+    @ObservedObject var lyrics: LyricsModel
+
     var body: some View {
-        HStack(spacing: 70) {
-            RemoteImage(path: item.poster, width: 800, placeholder: item.displayTitle)
-                .frame(width: 600, height: 600)
-                .clipShape(RoundedRectangle(cornerRadius: 20))
-                .shadow(radius: 30)
-            VStack(alignment: .leading, spacing: 16) {
-                Text(item.displayTitle).font(.system(size: 60, weight: .bold))
-                if let a = item.artist { Text(a).font(.title2).foregroundStyle(Theme.dim) }
+        ZStack {
+            // A soft, blurred copy of the cover fills the background, like Apple Music.
+            RemoteImage(path: item.poster, width: 300, transparentWhileMissing: true)
+                .frame(maxWidth: .infinity, maxHeight: .infinity).blur(radius: 90).opacity(0.5)
+            Color.black.opacity(0.35)
+            HStack(spacing: 80) {
+                VStack(alignment: .leading, spacing: 22) {
+                    RemoteImage(path: item.poster, width: 800, placeholder: item.displayTitle)
+                        .frame(width: lyrics.showing ? 460 : 600, height: lyrics.showing ? 460 : 600)
+                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .shadow(color: .black.opacity(0.5), radius: 40, y: 20)
+                    Text(item.displayTitle).font(.system(size: lyrics.showing ? 40 : 54, weight: .bold)).lineLimit(2)
+                    if let a = item.artist { Text(a).font(.system(size: 28)).foregroundStyle(Theme.soft) }
+                }
+                .frame(width: lyrics.showing ? 460 : 600, alignment: .leading)
+                if lyrics.showing { LyricsView(lyrics: lyrics).frame(width: 980, height: 860) }
             }
+            .animation(.easeInOut(duration: 0.35), value: lyrics.showing)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.bg)
+    }
+}
+
+/// Lyrics that follow the song: the line being sung is bright, the rest are dimmer.
+@MainActor
+final class LyricsModel: ObservableObject {
+    struct Line: Hashable { let time: Double; let text: String }
+    @Published var lines: [Line] = []
+    @Published var plain: String?
+    @Published var current = -1
+    @Published var showing = false
+    @Published var loading = false
+
+    func reset() { lines = []; plain = nil; current = -1; loading = false }
+
+    func update(time: Double) {
+        guard !lines.isEmpty else { return }
+        let i = (lines.lastIndex { $0.time <= time + 0.25 }) ?? -1
+        if i != current { current = i }
+    }
+}
+
+struct LyricsView: View {
+    @ObservedObject var lyrics: LyricsModel
+
+    var body: some View {
+        Group {
+            if !lyrics.lines.isEmpty {
+                ScrollViewReader { proxy in
+                    ScrollView(showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 26) {
+                            Spacer().frame(height: 300)
+                            ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { i, line in
+                                Text(line.text.isEmpty ? "♪" : line.text)
+                                    .font(.system(size: 44, weight: .bold))
+                                    .foregroundStyle(.white.opacity(i == lyrics.current ? 1 : (i < lyrics.current ? 0.32 : 0.45)))
+                                    .scaleEffect(i == lyrics.current ? 1.0 : 0.96, anchor: .leading)
+                                    .blur(radius: abs(i - lyrics.current) > 3 ? 1.2 : 0)
+                                    .id(i)
+                            }
+                            Spacer().frame(height: 400)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .onChange(of: lyrics.current) { _, i in
+                        withAnimation(.easeInOut(duration: 0.5)) { proxy.scrollTo(max(0, i), anchor: UnitPoint(x: 0, y: 0.38)) }
+                    }
+                    .animation(.easeInOut(duration: 0.3), value: lyrics.current)
+                }
+                .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.15), .init(color: .black, location: 0.85), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+            } else if let plain = lyrics.plain {
+                ScrollView(showsIndicators: false) {
+                    Text(plain).font(.system(size: 34, weight: .semibold)).lineSpacing(10).foregroundStyle(.white.opacity(0.85))
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 60)
+                }
+            } else if lyrics.loading {
+                ProgressView()
+            } else {
+                Text("No lyrics found for this song.").font(.system(size: 34, weight: .semibold)).foregroundStyle(Theme.soft)
+            }
+        }
     }
 }
 

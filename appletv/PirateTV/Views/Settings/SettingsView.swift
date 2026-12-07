@@ -132,6 +132,7 @@ struct SettingsView: View {
     @AppStorage("serverURL") private var serverURL = ""
     @AppStorage("accessKey") private var accessKey = ""
     @AppStorage("nightMode") private var nightMode = false
+    @AppStorage("backgroundMusic") private var backgroundMusic = true
     @FocusState private var focus: String?
 
     @State private var genres: [String] = []
@@ -158,6 +159,7 @@ struct SettingsView: View {
             "resume": .init(icon: "clock.arrow.circlepath", color: blue, title: "Resume", detail: "What happens when you go back to something you didn't finish."),
             "subs": .init(icon: "captions.bubble.fill", color: blue, title: "Subtitle Language", detail: "The only language shown in the Subtitles menu: regular, forced (just the foreign-language parts) and SDH."),
             "night": .init(icon: "moon.fill", color: blue, title: "Night Mode", detail: "Starts videos with Night Mode on: softer explosions and clearer voices. You can also switch it in the player's Audio menu."),
+            "bgmusic": .init(icon: "music.note", color: blue, title: "Music in the Background", detail: "Keeps your music playing when you go back to the Apple TV Home Screen or open another app. Videos always pause."),
             "banner": .init(icon: "rectangle.on.rectangle", color: orange, title: "Home Banner", detail: "What the big banner at the top of Home rotates through."),
             "bannerGenre": .init(icon: "theatermasks.fill", color: orange, title: "Banner Genre", detail: "The genre the banner shows."),
             "bannerTime": .init(icon: "timer", color: orange, title: "Change Every", detail: "How long each title stays in the banner. Use ‹ › on the banner to skip."),
@@ -188,6 +190,7 @@ struct SettingsView: View {
             choice("resume", "Resume", options: resumeModes, selected: app.prefs.resumeMode ?? "ask") { app.prefs.resumeMode = $0; save() }
             choice("subs", "Subtitle Language", options: languages, selected: app.prefs.subtitleLanguage ?? "eng") { app.prefs.subtitleLanguage = $0; save() }
             toggle("night", "Night Mode", $nightMode)
+            toggle("bgmusic", "Keep Music Playing in the Background", $backgroundMusic)
 
             SettingsHeader(text: "Home")
             choice("banner", "Banner Shows", options: bannerSources, selected: app.prefs.bannerSource ?? "mix") { app.prefs.bannerSource = $0; save(home: true) }
