@@ -119,22 +119,31 @@ async function buildRows({ max = 6 } = {}) {
   return out.sort((x, y) => x.order - y.order).map((x) => x.row);
 }
 
-export async function search(q) {
-  const results = [];
-  for (const url of getSettings().addons) {
+// Results grouped by add-on, in the order you added them: [{ name, items }].
+// Only add-ons with a search catalog can answer (stream-only add-ons like Torrentio don't search).
+export async function searchGroups(q) {
+  const groups = await Promise.all(getSettings().addons.map(async (url) => {
     const b = addonBase(url);
     let m;
-    try { m = await manifest(b); } catch { continue; }
+    try { m = await manifest(b); } catch { return null; }
     const cats = (m.catalogs || []).filter((c) => (c.extra || []).some((e) => e.name === 'search') || (c.extraSupported || []).includes('search'));
-    await Promise.all(cats.map(async (c) => {
+    if (!cats.length) return null;
+    const lists = await Promise.all(cats.map(async (c) => {
       try {
-        const r = await getJson(`${b}/catalog/${c.type}/${encodeURIComponent(c.id)}/search=${encodeURIComponent(q)}.json`);
-        for (const x of (r.metas || []).slice(0, 20)) results.push(normalizeMeta(x, b));
-      } catch {}
+        const r = await getJson(`${b}/catalog/${c.type}/${encodeURIComponent(c.id)}/search=${encodeURIComponent(q)}.json`, 10000);
+        return (r.metas || []).slice(0, 20).map((x) => normalizeMeta(x, b));
+      } catch { return []; }
     }));
-  }
+    const seen = new Set();
+    const items = lists.flat().filter((r) => (seen.has(r.type + r.id) ? false : seen.add(r.type + r.id)));
+    return items.length ? { id: b, name: m.name || b, items } : null;
+  }));
+  return groups.filter(Boolean);
+}
+
+export async function search(q) {
   const seen = new Set();
-  return results.filter((r) => (seen.has(r.type + r.id) ? false : seen.add(r.type + r.id)));
+  return (await searchGroups(q)).flatMap((g) => g.items).filter((r) => (seen.has(r.type + r.id) ? false : seen.add(r.type + r.id)));
 }
 
 export async function meta(type, id) {

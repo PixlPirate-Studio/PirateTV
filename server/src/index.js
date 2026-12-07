@@ -584,15 +584,19 @@ app.get('/api/mylist', wrap(async (req, res) => res.json(jelly.configured() ? aw
 
 app.get('/api/search', wrap(async (req, res) => {
   const q = String(req.query.q || '').trim();
-  if (!q) return res.json({ channels: [], library: [], addons: [] });
+  if (!q) return res.json({ channels: [], library: [], addons: [], addonGroups: [] });
   const needle = q.toLowerCase();
   const channels = iptv.listChannels().filter((c) => c.name.toLowerCase().includes(needle) || c.now?.title?.toLowerCase().includes(needle)).slice(0, 30).map(liveSlide);
   const [library, addonResults] = await Promise.all([
     jelly.configured() ? jelly.search(q).catch(() => []) : [],
-    addons.search(q).catch(() => []),
+    addons.searchGroups(q).catch(() => []),
   ]);
   const hiddenIds = new Set(getState().hiddenItems.map((h) => h.id));
-  res.json({ channels, library: [...library, ...music.search(q)], addons: addonResults.filter((i) => !hiddenIds.has(i.id)) });
+  // One row per add-on, under its own name.
+  const addonGroups = addonResults.map((g) => ({ ...g, items: g.items.filter((i) => !hiddenIds.has(i.id)) })).filter((g) => g.items.length);
+  const seen = new Set();
+  const flat = addonGroups.flatMap((g) => g.items).filter((r) => (seen.has(r.type + r.id) ? false : seen.add(r.type + r.id)));
+  res.json({ channels, library: [...library, ...music.search(q)], addons: flat, addonGroups });
 }));
 
 // ---- web pages -----------------------------------------------------------
