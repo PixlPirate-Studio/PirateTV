@@ -16,6 +16,7 @@ import * as trailers from './trailers.js';
 import * as prerolls from './prerolls.js';
 import * as nowplaying from './nowplaying.js';
 import * as trick from './trick.js';
+import * as lyrics from './lyrics.js';
 import * as ratings from './ratings.js';
 import * as trakt from './trakt.js';
 import * as music from './music.js';
@@ -399,6 +400,8 @@ app.post('/api/play', wrap(async (req, res) => {
 }));
 
 app.post('/api/live/:id/keepalive', (req, res) => { tuner.keepAlive(req.params.id); res.json({ ok: true }); });
+
+app.get('/api/lyrics/:id', wrap(async (req, res) => res.json(await lyrics.forTrack(music.track(req.params.id)))));
 
 // ---- scrubbing thumbnails --------------------------------------------------
 app.get('/api/trick/:id/:file', (req, res) => {

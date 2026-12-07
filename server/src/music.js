@@ -203,6 +203,8 @@ async function playableFile(t) {
   return converting.get(t.id);
 }
 
+export function track(id) { return trackById(id); }
+
 export async function playInfo(id) {
   const t = trackById(id);
   if (!t) throw new Error('Song not found');
