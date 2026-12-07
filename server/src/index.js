@@ -414,9 +414,13 @@ app.post('/api/play', wrap(async (req, res) => {
       // so the server fetches it (with the site as the Referer and any headers the add-on gave).
       const hdrs = streamHeaders(s);
       if (/\.m3u8(\?|$)/i.test(s.url) && !s.headers) return res.json(await extras({ url: s.url }));
-      if (/\.(mp4|m4v|mov)(\/|\?|$)/i.test(s.url)) {
-        return res.json(await extras({ url: `/api/addonproxy?u=${encodeURIComponent(s.url)}&h=${encodeURIComponent(JSON.stringify(s.headers || {}))}` }));
+      // Peek at the start of the link first: is it really a video, and what kind?
+      const peek = await peekStream(s.url, hdrs);
+      if (peek.refused) return res.status(502).json({ error: peek.refused });
+      if (peek.kind === 'mp4') {
+        return res.json(await extras({ url: `/api/addonproxy?u=${encodeURIComponent(peek.url)}&h=${encodeURIComponent(JSON.stringify(s.headers || {}))}` }));
       }
+      s.url = peek.url || s.url;
       const sess = await sessions.start(s.url, { headers: Object.entries(hdrs).map(([k, v]) => `${k}: ${v}\r\n`).join('') });
       return res.json(await extras({ url: `/api/session/${sess.id}/index.m3u8`, session: sess.id }));
     }
@@ -437,6 +441,34 @@ function streamHeaders(s) {
   let origin = '';
   try { origin = new URL(s.url).origin + '/'; } catch {}
   return { 'User-Agent': BROWSER_UA, ...(origin ? { Referer: origin } : {}), ...(s.headers || {}) };
+}
+
+// Looks at the first few KB of an add-on's link. Sites often answer a link they won't serve with a
+// web page instead of the video, which the Apple TV reports as "Cannot Decode".
+async function peekStream(url, headers) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15000);
+  try {
+    const r = await fetch(url, { headers: { ...headers, Range: 'bytes=0-4095' }, redirect: 'follow', signal: ctrl.signal });
+    const finalUrl = r.url || url;
+    if (r.status >= 400) {
+      return { refused: `The site wouldn't send this video (it answered ${r.status}). Links from this add-on often only work for a short time or from the add-on's own connection — try another stream or search again.` };
+    }
+    const reader = r.body?.getReader();
+    const { value } = reader ? await reader.read() : { value: null };
+    try { reader?.cancel(); } catch {}
+    const head = Buffer.from(value || []);
+    const text = head.subarray(0, 512).toString('latin1');
+    const type = r.headers.get('content-type') || '';
+    if (/^\s*#EXTM3U/.test(text)) return { kind: 'hls', url: finalUrl };
+    if (/text\/html/i.test(type) || /^\s*</.test(text)) {
+      return { refused: "The site sent a web page instead of the video (it's blocking outside players or the link has expired). Try another stream or search again." };
+    }
+    if (head.subarray(4, 8).toString('latin1') === 'ftyp') return { kind: 'mp4', url: finalUrl };
+    return { kind: 'other', url: finalUrl }; // webm, flv, ts…: converted on the server
+  } catch {
+    return { kind: 'other', url }; // couldn't peek; let the converter try
+  } finally { clearTimeout(timer); }
 }
 
 // Passes an add-on's video file through the server with the right headers (seeking works too).
