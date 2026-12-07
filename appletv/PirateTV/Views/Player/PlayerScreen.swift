@@ -318,6 +318,21 @@ final class PlayerModel: NSObject, ObservableObject {
         next?()
     }
 
+    private var lastStart: Double = 0
+
+    /// If a video won't play with Night Mode, Volume Boost or Audio Delay on, turn them off and
+    /// play it normally from the same spot instead of getting stuck on an error.
+    private func fallBackToPlainSound() -> Bool {
+        guard soundChanged, let item, !item.isLive else { return false }
+        let at = max(position ?? 0, lastStart)
+        nightMode = false; UserDefaults.standard.set(false, forKey: "nightMode")
+        audioBoost = 0; UserDefaults.standard.set(0, forKey: "audioBoost")
+        audioDelay = 0
+        app?.show("This video couldn't play with the sound changes, so they're off")
+        load(item, stream: stream, audioIndex: selectedAudio, burnSubtitle: nil, seekTo: at)
+        return true
+    }
+
     func retry() {
         guard let item else { return }
         error = nil
@@ -336,12 +351,14 @@ final class PlayerModel: NSObject, ObservableObject {
         Task {
             do {
                 let startAt = seekTo ?? resumePoint(newItem) ?? 0
+                self.lastStart = startAt
                 let info = try await fetchInfo(newItem, stream: stream, audioIndex: audioIndex, burnSubtitle: burnSubtitle, startAt: startAt)
                 guard let url = API.shared.url(info.url) else { throw APIError.notSetUp }
                 self.info = info
                 // Night mode starts the video where you are, so there's nothing left to skip ahead.
                 self.begin(url: url, seekTo: startAt - (info.offset ?? 0))
             } catch {
+                if self.fallBackToPlainSound() { return }
                 self.error = error.localizedDescription
                 self.loading = false
             }
@@ -404,6 +421,7 @@ final class PlayerModel: NSObject, ObservableObject {
                     p.play()
                     self.report(event: "start")
                 } else if it.status == .failed {
+                    if self.fallBackToPlainSound() { return }
                     self.error = PlayerModel.describe(it)
                     self.loading = false
                 }

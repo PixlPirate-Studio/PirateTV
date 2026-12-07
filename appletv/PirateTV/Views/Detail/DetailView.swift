@@ -9,6 +9,9 @@ struct DetailView: View {
     @State private var error: String?
     @State private var seasonIndex = 0
     @State private var streamsFor: StreamTarget?
+    @State private var isHidden = false
+    @State private var askDelete = false
+    @Environment(\.dismiss) private var dismiss
 
     private var main: MediaItem { detail?.item ?? item }
     private var isAddon: Bool { item.source == "addon" }
@@ -45,6 +48,8 @@ struct DetailView: View {
     func load() async {
         do {
             detail = try await API.shared.detail(item)
+            let hidden: [HiddenEntry] = (try? await API.shared.get("/api/hidden")) ?? []
+            isHidden = hidden.contains { $0.id == (item.seriesId ?? item.id) }
             // Jump to the season of the episode you came from, or the first unfinished one.
             if let seasons = detail?.seasons {
                 if let s = item.season, let i = seasons.firstIndex(where: { $0.number == s }) { seasonIndex = i }
@@ -113,19 +118,70 @@ struct DetailView: View {
                 } label: { Label("Get It on Server", systemImage: "arrow.down.circle") }
             }
             if main.source == "jellyfin" {
+                // Watched / not watched (a whole show marks every episode).
+                let watched = main.played == true
+                Button {
+                    Task {
+                        do {
+                            try await API.shared.send("/api/jf/played", ["id": AnyCodable(main.id), "played": AnyCodable(!watched)])
+                            detail?.item.played = !watched
+                            app.show(watched ? "Marked as not watched" : "Marked as watched")
+                            app.homeVersion += 1
+                            if main.type == "series" { await load() }
+                        } catch { app.show(error.localizedDescription) }
+                    }
+                } label: { Image(systemName: watched ? "checkmark.circle.fill" : "checkmark.circle") }
+                    .accessibilityLabel(watched ? "Mark as not watched" : "Mark as watched")
+                // My List.
                 let fav = main.favorite == true
                 Button {
                     Task {
                         try? await API.shared.send("/api/jf/favorite", ["id": AnyCodable(main.id), "favorite": AnyCodable(!fav)])
                         detail?.item.favorite = !fav
                         app.show(fav ? "Removed from My List" : "Added to My List")
+                        app.homeVersion += 1
                     }
                 } label: { Image(systemName: fav ? "checkmark" : "plus") }
+                    .accessibilityLabel(fav ? "Remove from My List" : "Add to My List")
             }
+            // Hide / show again.
             Button {
-                Task { do { try await API.shared.hide(main); app.show("Hidden — undo it in Settings › Hidden"); app.homeVersion += 1 } catch { app.show(error.localizedDescription) } }
-            } label: { Image(systemName: "eye.slash") }
+                let on = !isHidden
+                Task {
+                    do {
+                        try await API.shared.hide(main, on)
+                        isHidden = on
+                        app.show(on ? "Hidden from your rows" : "Showing again")
+                        app.homeVersion += 1
+                    } catch { app.show(error.localizedDescription) }
+                }
+            } label: { Image(systemName: isHidden ? "eye" : "eye.slash") }
+                .accessibilityLabel(isHidden ? "Show again" : "Hide")
+            // Delete from the server (asks first).
+            if main.source == "jellyfin" && main.type != "album" {
+                Button { askDelete = true } label: { Image(systemName: "trash") }
+                    .accessibilityLabel("Delete from server")
+                    .confirmationDialog(deleteQuestion, isPresented: $askDelete, titleVisibility: .visible) {
+                        Button("Delete", role: .destructive) {
+                            Task {
+                                do {
+                                    try await API.shared.send("/api/jf/delete", ["id": AnyCodable(main.id)])
+                                    app.show("Deleted \(main.displayTitle)")
+                                    app.homeVersion += 1
+                                    dismiss()
+                                } catch { app.show(error.localizedDescription) }
+                            }
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("This removes the files from your server for good. If Radarr or Sonarr is watching it, turn that off there too or it may download it again.")
+                    }
+            }
         }
+    }
+
+    private var deleteQuestion: String {
+        main.type == "series" ? "Delete all of \(main.displayTitle) from your server?" : "Delete \(main.displayTitle) from your server?"
     }
 
     private var nextEpisode: MediaItem? {
