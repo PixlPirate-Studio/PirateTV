@@ -1,5 +1,6 @@
 // Stremio-style add-ons. An add-on is just a web address that answers with lists of titles and streams.
 import { getSettings, saveSettings } from './store.js';
+import * as tmdb from './tmdb.js';
 
 const manifests = new Map(); // url -> manifest
 
@@ -121,7 +122,21 @@ async function buildRows({ max = 6 } = {}) {
 
 // Results grouped by add-on, in the order you added them: [{ name, items }].
 // Only add-ons with a search catalog can answer (stream-only add-ons like Torrentio don't search).
+// The same search within 10 minutes gives the same answer (add-ons can be slow or patchy).
+const searchCache = new Map(); // key -> { at, value }
 export async function searchGroups(q) {
+  const key = JSON.stringify([getSettings().addons, q.toLowerCase()]);
+  const hit = searchCache.get(key);
+  if (hit && Date.now() - hit.at < 10 * 60e3) return hit.value;
+  const value = await searchGroupsFresh(q);
+  if (value.length) {
+    searchCache.set(key, { at: Date.now(), value });
+    if (searchCache.size > 200) searchCache.delete(searchCache.keys().next().value);
+  }
+  return value;
+}
+
+async function searchGroupsFresh(q) {
   const groups = await Promise.all(getSettings().addons.map(async (url) => {
     const b = addonBase(url);
     let m;
@@ -171,23 +186,55 @@ export async function meta(type, id) {
   throw new Error('No add-on had details for this title');
 }
 
+// Stream add-ons (Torrentio, Comet…) mostly only know IMDb numbers (tt…). A title found through
+// another add-on may have a different kind of id (like tmdb:123), so look up its IMDb number too.
+const imdbCache = new Map();
+async function imdbIdFor(type, baseId) {
+  if (/^tt\d+$/.test(baseId)) return baseId;
+  if (imdbCache.has(baseId)) return imdbCache.get(baseId);
+  let imdb = null;
+  try { imdb = (await meta(type === 'movie' ? 'movie' : 'series', baseId)).item.providerIds?.imdb || null; } catch {}
+  const t = /^tmdb:(\d+)$/.exec(baseId);
+  if (!imdb && t && tmdb.configured()) {
+    try { imdb = (await tmdb.detail(type === 'movie' ? 'movie' : 'tv', t[1])).providerIds?.imdb || null; } catch {}
+  }
+  imdbCache.set(baseId, imdb);
+  return imdb;
+}
+
+// The same movie or episode written with an IMDb number, if it has another kind of id.
+async function imdbVersion(type, id) {
+  const ep = type === 'movie' ? null : /^(.+):(\d+):(\d+)$/.exec(id);
+  const baseId = ep ? ep[1] : id;
+  if (/^tt\d+$/.test(baseId)) return null; // already IMDb
+  const imdb = await imdbIdFor(type, baseId);
+  return imdb ? (ep ? `${imdb}:${ep[2]}:${ep[3]}` : imdb) : null;
+}
+
 // Gathers every stream the add-ons offer for a movie or episode.
 export async function streams(type, id) {
   const out = [];
+  const alt = await imdbVersion(type, id).catch(() => null);
+  const ids = alt ? [alt, id] : [id];
   await Promise.all(getSettings().addons.map(async (url, ai) => {
     const b = addonBase(url);
     let m;
     try { m = await manifest(b); } catch { return; }
     if (!provides(m, 'stream', type)) return;
-    if (m.idPrefixes && !m.idPrefixes.some((p) => id.startsWith(p))) return;
+    // Ask with each form of the id the add-on understands, until one gives streams.
+    const usable = ids.filter((x) => !m.idPrefixes || m.idPrefixes.some((p) => x.startsWith(p)));
+    for (const sid of usable) {
     try {
-      const r = await getJson(`${b}/stream/${type}/${encodeURIComponent(id)}.json`, 25000);
+      const r = await getJson(`${b}/stream/${type}/${encodeURIComponent(sid)}.json`, 25000);
+      if (!(r.streams || []).length) continue;
       for (const s of r.streams || []) {
         const label = [s.name, s.title || s.description].filter(Boolean).join(' — ');
         if (s.url) out.push({ addon: m.name, label, kind: 'url', url: s.url, headers: s.behaviorHints?.proxyHeaders?.request || null });
         else if (s.infoHash) out.push({ addon: m.name, label, kind: 'torrent', infoHash: s.infoHash.toLowerCase(), fileIdx: s.fileIdx ?? null, sources: s.sources || [], filename: s.behaviorHints?.filename || '' });
       }
+      return;
     } catch {}
+    }
   }));
   return out;
 }
