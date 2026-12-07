@@ -5,6 +5,7 @@ struct SearchView: View {
     @State private var query = ""
     @State private var results: SearchResponse?
     @State private var searching = false
+    @State private var searchedFor = "" // coming back from a result keeps the same results
 
     var body: some View {
         ScrollView(.vertical) {
@@ -33,10 +34,14 @@ struct SearchView: View {
         .task(id: query) {
             let q = query.trimmingCharacters(in: .whitespaces)
             guard q.count >= 2 else { results = nil; return }
+            if q == searchedFor && results != nil { return }
             try? await Task.sleep(nanoseconds: 450_000_000) // wait until you stop typing
             if Task.isCancelled { return }
             searching = true
-            results = try? await API.shared.get("/api/search?q=\(q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q)")
+            if let r: SearchResponse = try? await API.shared.get("/api/search?q=\(q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q)") {
+                results = r
+                searchedFor = q
+            }
             searching = false
         }
         .background(Theme.bg.ignoresSafeArea())
