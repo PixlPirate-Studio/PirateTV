@@ -12,7 +12,14 @@ struct SearchView: View {
                 if let r = results {
                     if !r.channels.isEmpty { ItemRow(title: "Live Channels", items: r.channels, style: .live) { open($0) } }
                     if !r.library.isEmpty { ItemRow(title: "Your Library", items: r.library, style: .poster) { open($0) } }
-                    if !r.addons.isEmpty { ItemRow(title: "From Add-ons", items: r.addons, style: .poster) { open($0) } }
+                    // One row per add-on, under its name (e.g. Cinemeta, then TMDB…).
+                    if let groups = r.addonGroups {
+                        ForEach(groups) { g in
+                            ItemRow(title: g.name, subtitle: "Add-on", items: g.items, style: .poster) { open($0) }
+                        }
+                    } else if !r.addons.isEmpty {
+                        ItemRow(title: "From Add-ons", items: r.addons, style: .poster) { open($0) }
+                    }
                     if r.channels.isEmpty && r.library.isEmpty && r.addons.isEmpty {
                         MessageView(icon: "magnifyingglass", title: "Nothing found", message: "Try another name.")
                     }

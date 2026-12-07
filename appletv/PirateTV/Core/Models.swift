@@ -324,6 +324,13 @@ struct SearchResponse: Codable {
     var channels: [MediaItem]
     var library: [MediaItem]
     var addons: [MediaItem]
+    var addonGroups: [AddonGroup]? // the same results, one group per add-on (newer servers)
+}
+
+struct AddonGroup: Codable, Identifiable {
+    var id: String
+    var name: String
+    var items: [MediaItem]
 }
 
 struct Library: Codable, Identifiable, Hashable {
