@@ -89,15 +89,18 @@ struct PlayRequest: Identifiable {
 /// Colors and text sizes, tuned to look like Netflix on Apple TV: a charcoal background
 /// (not pure black), off-white text, and smaller, lighter type than tvOS's defaults.
 enum Theme {
-    static let bg = Color(red: 0.07, green: 0.075, blue: 0.095)   // a cool near-black, like the Netflix app
-    static let card = Color(white: 0.14)
-    static let accent = Color(red: 0.65, green: 0.55, blue: 0.98)
+    // The icon's colors: a deep pirate purple with glowing teal.
+    static let bg = Color(red: 0.055, green: 0.03, blue: 0.105)          // deep purple, almost black
+    static let card = Color(red: 0.13, green: 0.08, blue: 0.21)
+    static let accent = Color(red: 0.25, green: 0.84, blue: 0.84)        // the icon's teal
+    static let purple = Color(red: 0.42, green: 0.22, blue: 0.78)
+    static let deepPurple = Color(red: 0.16, green: 0.06, blue: 0.3)
     static let live = Color(red: 0.9, green: 0.28, blue: 0.3)
     static let text = Color(white: 0.9)                 // off-white, easier on the eyes than pure white
     static let soft = Color(white: 0.74)                // info lines and descriptions
     static let dim = Color(white: 0.55)                 // the quietest text
     static let score = Color(red: 0.27, green: 0.8, blue: 0.45)
-    static let highlight = Color(red: 0.35, green: 0.7, blue: 1.0)   // focus glow on people, links
+    static let highlight = Color(red: 0.25, green: 0.86, blue: 0.86)  // teal focus glow on people, links
 
     static let pageTitle = Font.system(size: 40, weight: .bold)
     static let rowTitle = Font.system(size: 29, weight: .semibold)

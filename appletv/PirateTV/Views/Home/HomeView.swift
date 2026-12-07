@@ -76,6 +76,8 @@ struct BrowseView: View {
     private var ambientBackground: some View {
         ZStack {
             Theme.bg
+            RadialGradient(colors: [Theme.deepPurple.opacity(0.9), .clear], center: .topLeading, startRadius: 0, endRadius: 1400)
+            RadialGradient(colors: [Theme.accent.opacity(0.08), .clear], center: .bottomTrailing, startRadius: 0, endRadius: 1200)
             if let ambient {
                 RemoteImage(path: ambient, width: 240, transparentWhileMissing: true)
                     .frame(width: 1920, height: 1080)
@@ -321,7 +323,7 @@ struct BannerButtonStyle: ButtonStyle {
                 .padding(.horizontal, round ? 0 : 34)
                 .frame(width: round ? 66 : nil, height: 66)
                 .foregroundStyle(primary || focused ? Color.black : Theme.text)
-                .background(Capsule().fill(primary || focused ? Color.white.opacity(primary && !focused ? 0.9 : 1) : Color(white: 0.55).opacity(0.45)))
+                .background(Capsule().fill(focused ? Color.white : primary ? Theme.accent : Theme.purple.opacity(0.45)))
                 .scaleEffect(focused ? 1.06 : 1)
                 .shadow(color: .black.opacity(focused ? 0.4 : 0), radius: 14, y: 6)
                 .animation(.easeOut(duration: 0.15), value: focused)

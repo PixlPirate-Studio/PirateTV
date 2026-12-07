@@ -83,7 +83,7 @@ struct MediaCard: View {
                             titleOverlay.padding(.horizontal, 16).padding(.bottom, 16)
                         }
                         if let p = progress, p > 0.01 {
-                            ProgressLine(value: p, color: item.isLive ? Theme.live : Color(red: 0.9, green: 0.1, blue: 0.15))
+                            ProgressLine(value: p, color: item.isLive ? Theme.live : Theme.accent)
                         }
                     }
                     .frame(width: style.size.width, height: style.size.height)
@@ -305,7 +305,7 @@ struct ExpandingCardStyle: ButtonStyle {
                     }
                 }
                 if let p = item.progress, p > 0.01, p < 0.97 {
-                    ProgressLine(value: p, color: Color(red: 0.9, green: 0.1, blue: 0.15))
+                    ProgressLine(value: p, color: Theme.accent)
                 }
             }
             .frame(width: focused ? height * 16 / 9 : height * 2 / 3, height: height)
@@ -449,7 +449,7 @@ struct SegmentStyle: ButtonStyle {
                 .font(.system(size: 24, weight: .semibold))
                 .padding(.horizontal, 34).frame(height: 58)
                 .foregroundStyle(focused ? Color.black : selected ? Theme.text : Theme.dim)
-                .background(Capsule().fill(focused ? Color.white : selected ? Color.white.opacity(0.18) : Color.clear))
+                .background(Capsule().fill(focused ? Color.white : selected ? Theme.purple.opacity(0.55) : Color.clear))
                 .scaleEffect(focused ? 1.05 : 1)
                 .animation(.easeOut(duration: 0.15), value: focused)
         }

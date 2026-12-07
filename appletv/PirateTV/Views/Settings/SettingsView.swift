@@ -81,7 +81,7 @@ struct SettingsRowStyle: ButtonStyle {
                 .padding(.horizontal, 26).padding(.vertical, 12)
                 .frame(minHeight: 70)
                 .frame(maxWidth: .infinity)
-                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(focused ? Color.white : Color.white.opacity(0.07)))
+                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(focused ? Color.white : Theme.purple.opacity(0.16)))
                 .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(focused ? 0 : 0.06), lineWidth: 1))
                 .scaleEffect(focused ? 1.02 : (configuration.isPressed ? 0.99 : 1))
                 .shadow(color: .black.opacity(focused ? 0.35 : 0), radius: 18, y: 8)

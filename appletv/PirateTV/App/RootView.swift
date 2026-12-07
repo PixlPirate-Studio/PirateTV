@@ -159,7 +159,7 @@ struct TopTabStyle: ButtonStyle {
                 .foregroundStyle(focused ? Color.black : (selected ? Theme.text : Theme.dim))
                 .padding(.horizontal, 26)
                 .padding(.vertical, 12)
-                .background(Capsule().fill(focused ? Color.white : (selected ? Color.white.opacity(0.16) : Color.clear)))
+                .background(Capsule().fill(focused ? Color.white : (selected ? Theme.accent.opacity(0.22) : Color.clear)))
                 .scaleEffect(focused ? 1.06 : 1)
                 .animation(.easeOut(duration: 0.15), value: focused)
         }
