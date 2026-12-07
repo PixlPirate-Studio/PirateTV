@@ -830,6 +830,11 @@ export async function setPlayed(id, played) {
   await jf(`/Users/${u}/PlayedItems/${id}`, { method: played ? 'POST' : 'DELETE' });
 }
 
+// Deletes a movie, episode, season or show from Jellyfin — including its files on disk.
+export async function deleteItem(id) {
+  await jf(`/Items/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
 export async function setFavorite(id, fav) {
   const u = await userId();
   await jf(`/Users/${u}/FavoriteItems/${id}`, { method: fav ? 'POST' : 'DELETE' });

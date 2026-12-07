@@ -19,8 +19,11 @@ export const NIGHT_MODE = 'acompressor=threshold=0.06:ratio=5:attack=8:release=2
 
 function probe(url, headers = '') {
   return new Promise((resolve) => {
-    execFile('ffprobe', ['-v', 'error', ...(headers ? ['-headers', headers] : []), '-select_streams', 'v:0', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', url], { timeout: 20000 }, (err, out) => {
-      resolve(err ? '' : String(out).trim());
+    execFile('ffprobe', ['-v', 'error', ...(headers ? ['-headers', headers] : []), '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,pix_fmt', '-of', 'csv=p=0', url], { timeout: 30000 }, (err, out) => {
+      const [codec = '', pix = ''] = err ? [] : String(out).trim().split('\n')[0].split(',');
+      // The Apple TV can't decode 10-bit H.264 or unusual colour formats, so those get converted.
+      const okPix = codec === 'h264' ? ['yuv420p', 'yuvj420p'] : codec === 'hevc' ? ['yuv420p', 'yuv420p10le'] : [];
+      resolve(okPix.includes(pix) ? codec : codec ? `${codec}:convert` : '');
     });
   });
 }

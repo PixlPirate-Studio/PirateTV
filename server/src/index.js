@@ -217,6 +217,15 @@ app.post('/api/jf/progress', wrap(async (req, res) => {
   if (req.body?.event === 'stop') jelly.clearBrowseCache(); // Continue Watching changes after you stop
   res.json({ ok: true });
 }));
+app.post('/api/jf/delete', wrap(async (req, res) => {
+  if (!req.body?.id) return res.status(400).json({ error: 'Nothing to delete' });
+  try { await jelly.deleteItem(req.body.id); } catch (e) {
+    if (/ 40[13] /.test(e.message)) throw new Error("Jellyfin didn't allow deleting. In Jellyfin › Dashboard › Users › your user, turn on \"Allow media deletion\".");
+    throw e;
+  }
+  jelly.clearBrowseCache();
+  res.json({ ok: true });
+}));
 app.post('/api/jf/played', wrap(async (req, res) => { await jelly.setPlayed(req.body.id, req.body.played ?? true); jelly.clearBrowseCache(); res.json({ ok: true }); }));
 app.post('/api/jf/favorite', wrap(async (req, res) => { await jelly.setFavorite(req.body.id, req.body.favorite ?? true); jelly.clearBrowseCache(); res.json({ ok: true }); }));
 app.get('/api/library/:kind', wrap(async (req, res) => req.params.kind === 'music'
