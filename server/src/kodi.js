@@ -223,7 +223,8 @@ export async function run(addon, url, answers = [], context = {}) {
     refresh: !!raw.refresh,
     ask: raw.ask || null,
     notes: [...new Set(raw.notes || [])].filter(Boolean).slice(0, 3),
-    error: raw.error ? 'The add-on had a problem with this page' : null,
+    // The add-on's own error (shortened), so it can be passed on if something needs fixing.
+    error: raw.error ? `The add-on had a problem with this page (${String(raw.error).slice(0, 160)})` : null,
     title: raw.category || null,
   };
   if (result.items.length && !result.ask) {
