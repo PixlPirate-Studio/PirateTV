@@ -31,8 +31,17 @@ function getTorrent(infoHash, sources) {
     const existing = client.torrents.find((t) => t.infoHash === infoHash);
     const ready = (t) => (t.ready ? resolve(t) : t.once('ready', () => resolve(t)));
     if (existing) return ready(existing);
-    const t = client.add(magnetFor(infoHash, sources), { path: path.join(ROOT, infoHash), deselect: true });
-    const timer = setTimeout(() => reject(new Error('Could not find anyone sharing this torrent')), 60000);
+    let t;
+    try {
+      t = client.add(magnetFor(infoHash, sources), { path: path.join(ROOT, infoHash), deselect: true });
+    } catch (e) { return reject(e); }
+    // A torrent's later problems are logged, never allowed to stop the server.
+    t.on('error', (e) => console.warn('Torrent', infoHash, e.message));
+    t.on('warning', () => {});
+    const timer = setTimeout(() => {
+      reject(new Error('Could not find anyone sharing this torrent'));
+      try { remove(t); } catch {}
+    }, 60000);
     t.once('ready', () => { clearTimeout(timer); resolve(t); });
     t.once('error', (e) => { clearTimeout(timer); reject(e); });
   });
@@ -77,7 +86,8 @@ export async function serve(req, res, infoHash, fileIdx) {
   res.setHeader('Content-Length', end - start + 1);
   res.setHeader('Content-Type', /\.mp4|\.m4v$/i.test(file.name) ? 'video/mp4' : /\.mkv$/i.test(file.name) ? 'video/x-matroska' : 'application/octet-stream');
   if (req.method === 'HEAD') return res.end();
-  const stream = file.createReadStream({ start, end });
+  let stream;
+  try { stream = file.createReadStream({ start, end }); } catch (e) { return res.destroy(e); }
   const keepAlive = setInterval(() => lastUse.set(infoHash, Date.now()), 15000);
   const done = () => { clearInterval(keepAlive); stream.destroy(); };
   res.on('close', done);

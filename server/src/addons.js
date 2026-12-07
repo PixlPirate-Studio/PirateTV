@@ -8,6 +8,17 @@ function addonBase(url) {
   return String(url).trim().replace(/^stremio:\/\//i, 'https://').replace(/\/manifest\.json.*$/i, '').replace(/\/+$/, '');
 }
 
+// Cinemeta is Stremio's own movie and show directory (popular lists, search, episode lists, all by
+// IMDb number). Stream add-ons like Torrentio and Comet don't have lists or search of their own,
+// so PirateTV always includes Cinemeta to find titles for them to play.
+const CINEMETA = 'https://v3-cinemeta.strem.io';
+export const isCinemeta = (b) => /cinemeta/i.test(b);
+function addonUrls() {
+  const list = getSettings().addons.map(addonBase);
+  return list.some(isCinemeta) ? list : [CINEMETA, ...list];
+}
+const nameOf = (b, m) => (isCinemeta(b) ? 'Movies & Shows' : m.name || b);
+
 async function getJson(url, timeout = 15000) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeout);
@@ -86,7 +97,7 @@ export function normalizeMeta(m, addonUrl) {
 const rowCaches = new Map(); // max -> { at, key, value, pending }
 export async function rows(opts = {}) {
   const max = opts.max || 6;
-  const key = JSON.stringify(getSettings().addons);
+  const key = JSON.stringify(addonUrls());
   if (!rowCaches.has(max)) rowCaches.set(max, { at: 0, key: '', value: null, pending: null });
   const c = rowCaches.get(max);
   const fetchRows = () => {
@@ -103,8 +114,10 @@ export async function rows(opts = {}) {
 
 async function buildRows({ max = 6 } = {}) {
   const out = [];
-  await Promise.all(getSettings().addons.map(async (url, ai) => {
+  await Promise.all(addonUrls().map(async (url, ai) => {
     const b = addonBase(url);
+    // The built-in Cinemeta lists only go on the Add-ons tab, not Home.
+    if (b === CINEMETA && max <= 6) return;
     let m;
     try { m = await manifest(b); } catch { return; }
     const cats = (m.catalogs || []).filter((c) => !(c.extra || []).some((e) => e.isRequired) && !(c.extraRequired || []).length);
@@ -112,7 +125,7 @@ async function buildRows({ max = 6 } = {}) {
       try {
         const r = await getJson(`${b}/catalog/${c.type}/${encodeURIComponent(c.id)}.json`);
         const items = (r.metas || []).slice(0, 30).map((x) => normalizeMeta(x, b));
-        if (items.length) out.push({ order: ai * 100 + ci, row: { id: `addon:${b}:${c.type}:${c.id}`, title: c.name ? `${c.name}` : m.name, subtitle: m.name, style: 'poster', items } });
+        if (items.length) out.push({ order: ai * 100 + ci, row: { id: `addon:${b}:${c.type}:${c.id}`, title: isCinemeta(b) ? `${c.name || 'Popular'} ${c.type === 'series' ? 'Shows' : 'Movies'}` : (c.name || m.name), subtitle: nameOf(b, m), style: 'poster', items } });
       } catch {}
     }));
   }));
@@ -125,7 +138,7 @@ async function buildRows({ max = 6 } = {}) {
 // The same search within 10 minutes gives the same answer (add-ons can be slow or patchy).
 const searchCache = new Map(); // key -> { at, value }
 export async function searchGroups(q) {
-  const key = JSON.stringify([getSettings().addons, q.toLowerCase()]);
+  const key = JSON.stringify([addonUrls(), q.toLowerCase()]);
   const hit = searchCache.get(key);
   if (hit && Date.now() - hit.at < 10 * 60e3) return hit.value;
   const value = await searchGroupsFresh(q);
@@ -137,7 +150,7 @@ export async function searchGroups(q) {
 }
 
 async function searchGroupsFresh(q) {
-  const groups = await Promise.all(getSettings().addons.map(async (url) => {
+  const groups = await Promise.all(addonUrls().map(async (url) => {
     const b = addonBase(url);
     let m;
     try { m = await manifest(b); } catch { return null; }
@@ -151,7 +164,7 @@ async function searchGroupsFresh(q) {
     }));
     const seen = new Set();
     const items = lists.flat().filter((r) => (seen.has(r.type + r.id) ? false : seen.add(r.type + r.id)));
-    return items.length ? { id: b, name: m.name || b, items } : null;
+    return items.length ? { id: b, name: nameOf(b, m), items } : null;
   }));
   return groups.filter(Boolean);
 }
@@ -162,7 +175,7 @@ export async function search(q) {
 }
 
 export async function meta(type, id) {
-  for (const url of getSettings().addons) {
+  for (const url of addonUrls()) {
     const b = addonBase(url);
     let m;
     try { m = await manifest(b); } catch { continue; }
@@ -216,7 +229,7 @@ export async function streams(type, id) {
   const out = [];
   const alt = await imdbVersion(type, id).catch(() => null);
   const ids = alt ? [alt, id] : [id];
-  await Promise.all(getSettings().addons.map(async (url, ai) => {
+  await Promise.all(addonUrls().map(async (url, ai) => {
     const b = addonBase(url);
     let m;
     try { m = await manifest(b); } catch { return; }

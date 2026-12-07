@@ -23,6 +23,11 @@ import * as tmdb from './tmdb.js';
 import * as music from './music.js';
 import * as subs from './subtitles.js';
 import * as intros from './intros.js';
+import { Readable } from 'node:stream';
+
+// One bad stream or torrent should never take the whole server down: log it and keep going.
+process.on('uncaughtException', (e) => console.error('Kept running after an error:', e?.stack || e));
+process.on('unhandledRejection', (e) => console.error('Kept running after an error:', e?.stack || e));
 
 const app = express();
 app.disable('x-powered-by');
@@ -400,13 +405,19 @@ app.post('/api/play', wrap(async (req, res) => {
         const f = await torrent.prepare(s.infoHash, { fileIdx: s.fileIdx, sources: s.sources, filename: s.filename });
         src = selfUrl(`/api/torrent/${f.infoHash}/${f.fileIdx}`, req);
       }
-      const sess = await sessions.start(src, { nightMode: true, seconds: from });
+      const hdr = s.kind === 'url' ? Object.entries(streamHeaders(s)).map(([k, v]) => `${k}: ${v}\r\n`).join('') : '';
+      const sess = await sessions.start(src, { nightMode: true, seconds: from, headers: hdr });
       return res.json(await extras({ url: `/api/session/${sess.id}/index.m3u8`, session: sess.id, offset: from, nightMode: true }));
     }
     if (s.kind === 'url') {
-      const direct = /\.(m3u8|mp4|m4v|mov)(\?|$)/i.test(s.url) && !s.headers;
-      if (direct) return res.json(await extras({ url: s.url }));
-      const sess = await sessions.start(s.url);
+      // Many video sites refuse a link unless the request looks like it came from their own page,
+      // so the server fetches it (with the site as the Referer and any headers the add-on gave).
+      const hdrs = streamHeaders(s);
+      if (/\.m3u8(\?|$)/i.test(s.url) && !s.headers) return res.json(await extras({ url: s.url }));
+      if (/\.(mp4|m4v|mov)(\/|\?|$)/i.test(s.url)) {
+        return res.json(await extras({ url: `/api/addonproxy?u=${encodeURIComponent(s.url)}&h=${encodeURIComponent(JSON.stringify(s.headers || {}))}` }));
+      }
+      const sess = await sessions.start(s.url, { headers: Object.entries(hdrs).map(([k, v]) => `${k}: ${v}\r\n`).join('') });
       return res.json(await extras({ url: `/api/session/${sess.id}/index.m3u8`, session: sess.id }));
     }
     if (s.kind === 'torrent') {
@@ -418,6 +429,37 @@ app.post('/api/play', wrap(async (req, res) => {
     }
   }
   res.status(400).json({ error: 'Unknown thing to play' });
+}));
+
+// Headers for fetching an add-on's video link: a normal browser, coming from the site's own page.
+const BROWSER_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15';
+function streamHeaders(s) {
+  let origin = '';
+  try { origin = new URL(s.url).origin + '/'; } catch {}
+  return { 'User-Agent': BROWSER_UA, ...(origin ? { Referer: origin } : {}), ...(s.headers || {}) };
+}
+
+// Passes an add-on's video file through the server with the right headers (seeking works too).
+app.get('/api/addonproxy', wrap(async (req, res) => {
+  const u = String(req.query.u || '');
+  if (!/^https?:\/\//i.test(u)) return res.status(400).end();
+  let extra = {};
+  try { extra = JSON.parse(String(req.query.h || '{}')) || {}; } catch {}
+  const headers = streamHeaders({ url: u, headers: extra });
+  if (req.headers.range) headers.Range = req.headers.range;
+  const ctrl = new AbortController();
+  res.on('close', () => ctrl.abort());
+  let up;
+  try { up = await fetch(u, { headers, redirect: 'follow', signal: ctrl.signal }); } catch (e) { return res.status(502).end(); }
+  res.status(up.status);
+  for (const k of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified', 'etag']) {
+    const v = up.headers.get(k);
+    if (v) res.setHeader(k, v);
+  }
+  if (req.method === 'HEAD' || !up.body) return res.end();
+  const body = Readable.fromWeb(up.body);
+  body.on('error', () => res.destroy());
+  body.pipe(res);
 }));
 
 app.post('/api/live/:id/keepalive', (req, res) => { tuner.keepAlive(req.params.id); res.json({ ok: true }); });
