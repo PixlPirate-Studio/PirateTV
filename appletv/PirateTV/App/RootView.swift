@@ -18,8 +18,9 @@ struct RootView: View {
                         .id(tab)
                         // Back on a tab's main page goes up to the top bar. Pressing Back again
                         // from the top bar closes the app, like Netflix.
-                        // (When a page is open, the system's Back pops it instead.)
-                        .onExitCommand(perform: app.navDepth + app.pageDepth == 0 ? { showTabs() } : nil)
+                        // Only each tab's main page handles Back (see .backGoesToTabs()); any page opened
+                        // on top of it — details, genres, Settings choices — gets the normal Back.
+                        .environment(\.backToTabs, BackToTabsAction { showTabs() })
                     if app.detailDepth == 0 && (!app.barHidden || focusedTab != nil) {
                         TopBar(tab: $tab, focus: $focusedTab)
                             .transition(.opacity)
@@ -76,7 +77,7 @@ extension RootView {
         case "mylist": BrowseStack { MyListView() }
         case "music": BrowseStack { LibraryView(kind: "music", title: "Music") }
         case "dvr": BrowseStack { DVRView() }
-        case "settings": NavigationStack { SettingsView() }
+        case "settings": NavigationStack { SettingsView().backGoesToTabs() }
         default: BrowseStack { BrowseView(kind: "home") }
         }
     }
@@ -221,6 +222,7 @@ struct BrowseStack<Content: View>: View {
     var body: some View {
         NavigationStack(path: $path) {
             content()
+                .backGoesToTabs()
                 .navigationDestination(for: MediaItem.self) { DetailView(item: $0) }
                 .navigationDestination(for: GenreRoute.self) { r in
                     LibraryView(kind: r.kind, title: r.genre ?? (r.kind == "movies" ? "All Movies" : "All TV Shows"), presetGenre: r.genre)
@@ -308,4 +310,30 @@ extension AppState {
             return false
         }
     }
+}
+
+/// What Back does on a tab's main page: go up to the tabs. (Pressing Back again there closes the app.)
+struct BackToTabsAction {
+    let run: () -> Void
+}
+
+private struct BackToTabsKey: EnvironmentKey {
+    static let defaultValue = BackToTabsAction { }
+}
+
+extension EnvironmentValues {
+    var backToTabs: BackToTabsAction {
+        get { self[BackToTabsKey.self] }
+        set { self[BackToTabsKey.self] = newValue }
+    }
+}
+
+private struct BackGoesToTabs: ViewModifier {
+    @Environment(\.backToTabs) private var back
+    func body(content: Content) -> some View { content.onExitCommand { back.run() } }
+}
+
+extension View {
+    /// Put on a tab's main page only. Pages opened on top of it keep the system's Back.
+    func backGoesToTabs() -> some View { modifier(BackGoesToTabs()) }
 }
