@@ -1427,8 +1427,12 @@ extension PlayerModel {
 
     func skip(_ seconds: Double) {
         guard let p = player else { return }
-        let t = p.currentTime().seconds + seconds
-        p.seek(to: CMTime(seconds: max(0, t), preferredTimescale: 600))
+        var t = max(0, p.currentTime().seconds + seconds)
+        // Live TV: stay inside what's been saved so far (up to about 3 hours back) and not past "now".
+        if let r = p.currentItem?.seekableTimeRanges.last?.timeRangeValue {
+            t = min(max(t, r.start.seconds + 1), r.end.seconds)
+        }
+        p.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { _ in p.play() }
     }
 
     func recordCurrent() {
@@ -1481,6 +1485,7 @@ struct LiveControls: View {
     @State private var lastMove: (dir: MoveCommandDirection, at: Date)?
     @FocusState private var catcherFocused: Bool
     @FocusState private var focusedRow: Row?
+    @State private var paused = false
     @State private var clock = Date()
     private enum Row: Hashable { case buttons, channels }
 
@@ -1542,22 +1547,16 @@ struct LiveControls: View {
     private var item: MediaItem? { model.item }
 
     private var overlay: some View {
+        // Uses the whole screen: channel info pinned to the very top, controls and channels to the very bottom.
         VStack(spacing: 0) {
             topCard
             Spacer(minLength: 0)
             bottom
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(
-            VStack(spacing: 0) {
-                LinearGradient(colors: [.black.opacity(0.75), .clear], startPoint: .top, endPoint: .bottom).frame(height: 300)
-                Spacer()
-                LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .top, endPoint: .bottom).frame(height: 520)
-            }
-            .ignoresSafeArea()
-        )
+        .ignoresSafeArea()
         .onExitCommand { hide() }
-        .onPlayPauseCommand { model.togglePause(); scheduleHide() }
+        .onPlayPauseCommand { model.togglePause(); paused = model.isPaused; scheduleHide() }
     }
 
     // MARK: top
@@ -1582,17 +1581,25 @@ struct LiveControls: View {
                 if let next = item?.next?.title { Text("Next: \(next)").font(.system(size: 20)).foregroundStyle(Theme.dim).lineLimit(1) }
             }
         }
-        .padding(.horizontal, 30).padding(.vertical, 22)
+        .padding(.horizontal, 30).padding(.vertical, 20)
+        .background(RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Color.black.opacity(0.72)))
         .background(RoundedRectangle(cornerRadius: 26, style: .continuous).fill(.ultraThinMaterial).environment(\.colorScheme, .dark))
         .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
-        .padding(.horizontal, 60).padding(.top, 40)
+        .padding(.horizontal, 40).padding(.top, 24)
     }
 
     // MARK: bottom
 
     private var bottom: some View {
-        VStack(alignment: .leading, spacing: 26) {
-            HStack(spacing: 18) {
+        VStack(alignment: .leading, spacing: 22) {
+            HStack(spacing: 16) {
+                // Rewind / pause / forward: live TV keeps the last few hours, so you can go back.
+                Button { model.skip(-10); scheduleHide() } label: { Image(systemName: "gobackward.10") }
+                    .buttonStyle(LivePillStyle())
+                Button { model.togglePause(); paused = model.isPaused; scheduleHide() } label: { Image(systemName: paused ? "play.fill" : "pause.fill") }
+                    .buttonStyle(LivePillStyle())
+                Button { model.skip(10); scheduleHide() } label: { Image(systemName: "goforward.10") }
+                    .buttonStyle(LivePillStyle())
                 Menu {
                     ForEach(Array(model.liveCaptionChoices.enumerated()), id: \.offset) { _, c in
                         Button { c.pick(); scheduleHide() } label: { if c.on { Label(c.title, systemImage: "checkmark") } else { Text(c.title) } }
@@ -1642,8 +1649,18 @@ struct LiveControls: View {
             }
             .focusSection()
         }
-        .padding(.bottom, 50)
-        .padding(.leading, 60)
+        .padding(.top, 26)
+        .padding(.bottom, 34)
+        .padding(.leading, 40)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // A solid dark panel so the buttons and channels are easy to read over any picture.
+        .background(
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial).environment(\.colorScheme, .dark)
+                Rectangle().fill(Color.black.opacity(0.7))
+            }
+            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.12)], startPoint: .top, endPoint: .bottom))
+        )
     }
 
     private var progress: some View {
@@ -1679,7 +1696,7 @@ struct LiveControls: View {
         .padding(.horizontal, 26).padding(.vertical, 14)
         .background(Capsule().fill(Color.black.opacity(0.45)))
         .frame(maxWidth: .infinity)
-        .padding(.trailing, 60)
+        .padding(.trailing, 40)
     }
 
     private func channelCard(_ c: Channel) -> some View {
