@@ -49,11 +49,18 @@ struct KodiView: View {
                                                         .shadow(radius: 6).padding(12)
                                                 } else if it.hidden == true {
                                                     Image(systemName: "eye.slash.fill").font(.system(size: 30)).padding(12).shadow(radius: 6)
+                                                } else if it.favorite == true {
+                                                    Image(systemName: "heart.fill").font(.system(size: 30)).foregroundStyle(.pink).padding(12).shadow(radius: 6)
                                                 }
                                             }
                                     }
                                     .buttonStyle(.card)
                                     .contextMenu {
+                                        if it.favorite == true {
+                                            Button { favorite(it, on: false) } label: { Label("Remove from Favorites", systemImage: "heart.slash") }
+                                        } else {
+                                            Button { favorite(it, on: true) } label: { Label("Save to Favorites", systemImage: "heart") }
+                                        }
                                         if it.hidden == true {
                                             Button { hide([it.url], on: false) } label: { Label("Show Again", systemImage: "eye") }
                                         } else {
@@ -152,6 +159,24 @@ struct KodiView: View {
             } catch { app.show(error.localizedDescription) }
         }
     }
+
+    // MARK: favorites
+
+    /// Saved sites and videos show up on the add-on's first page (next to Sites).
+    private func favorite(_ it: KodiItem, on: Bool) {
+        Task {
+            do {
+                let item: [String: AnyCodable] = ["label": AnyCodable(it.label), "label2": AnyCodable(it.label2 ?? ""), "url": AnyCodable(it.url),
+                                                  "folder": AnyCodable(it.folder), "playable": AnyCodable(it.playable), "thumb": AnyCodable(it.thumb ?? ""),
+                                                  "fanart": AnyCodable(it.fanart ?? ""), "plot": AnyCodable(it.plot ?? ""), "duration": AnyCodable(it.duration ?? "")]
+                try await API.shared.send("/api/kodi/favorite", ["addon": AnyCodable(route.addon), "item": AnyCodable(item), "on": AnyCodable(on)])
+                app.show(on ? "Saved to Favorites — it's on the first page" : "Removed from Favorites")
+                if isFirstPage { await load() }
+                else if let i = items?.firstIndex(where: { $0.url == it.url }) { items?[i].favorite = on }
+            } catch { app.show(error.localizedDescription) }
+        }
+    }
+    private var isFirstPage: Bool { !route.url.contains("?") || route.url.hasSuffix("?") }
 
     // MARK: loading and running
 

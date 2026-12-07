@@ -452,6 +452,7 @@ struct KodiItem: Codable, Identifiable, Hashable {
     var plot: String?
     var duration: String?
     var hidden: Bool?
+    var favorite: Bool?
     var id: String { url }
 }
 
