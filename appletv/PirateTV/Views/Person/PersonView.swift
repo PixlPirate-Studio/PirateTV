@@ -4,6 +4,7 @@ import SwiftUI
 /// left; what they're known for and their full filmography (from your library) on the right.
 struct PersonView: View {
     let route: PersonRoute
+    @EnvironmentObject var app: AppState
     @Environment(\.openItem) private var open
     @State private var person: PersonDetail?
     @State private var error: String?
@@ -27,6 +28,9 @@ struct PersonView: View {
         }
         .animation(.easeInOut(duration: 0.25), value: showBio)
         .task { await load() }
+        // Full screen, like a details page: the tabs step aside.
+        .onAppear { app.detailDepth += 1 }
+        .onDisappear { app.detailDepth = max(0, app.detailDepth - 1) }
     }
 
     private func load() async {
@@ -130,7 +134,7 @@ struct PersonView: View {
     private var right: some View {
         VStack(alignment: .leading, spacing: 30) {
             SegmentedChoice(options: [("overview", "Overview"), ("films", "Filmography")] + ((person?.photos?.count ?? 0) > 1 ? [("photos", "Photos")] : []), selection: $tab)
-                .padding(.top, 50)
+                .padding(.top, 60)
             if let error {
                 MessageView(icon: "exclamationmark.triangle", title: "Can't load \(route.name)", message: error) { Task { await load() } }
             } else if let p = person {
