@@ -151,6 +151,7 @@ final class PlayerModel: NSObject, ObservableObject {
         }
         overlay = host
         if let p = player { vc.player = p }
+        if inPreroll { showPrerollSkip() }
         buildMenus()
         setupAudioArtwork()
     }
@@ -168,13 +169,70 @@ final class PlayerModel: NSObject, ObservableObject {
 
     func start(_ req: PlayRequest) {
         queue = req.queue.filter { $0.id != req.item.id }
-        load(req.item, stream: req.stream)
+        Task {
+            // A preroll first, if you've turned them on in the server's Prerolls page.
+            if let pre = await prerollURL(for: req.item) {
+                playPreroll(pre) { [weak self] in self?.load(req.item, stream: req.stream) }
+            } else {
+                load(req.item, stream: req.stream)
+            }
+        }
         if req.item.isLive {
             Task {
                 channels = (try? await API.shared.get("/api/channels", as: [Channel].self)) ?? []
                 buildMenus()
             }
         }
+    }
+
+    // MARK: prerolls
+
+    private struct PrerollInfo: Codable { var url: String?; var name: String? }
+    private var afterPreroll: (() -> Void)?
+    private(set) var inPreroll = false
+
+    /// Only for a movie or episode started from the beginning (never live TV, music, trailers or a resume).
+    private func prerollURL(for item: MediaItem) async -> URL? {
+        guard !item.isLive, let type = item.type, ["movie", "episode"].contains(type), resumePoint(item) == nil else { return nil }
+        guard let pre = try? await API.shared.get("/api/preroll?type=\(type)", as: PrerollInfo.self), let path = pre.url else { return nil }
+        return API.shared.url(path)
+    }
+
+    private func playPreroll(_ url: URL, then next: @escaping () -> Void) {
+        teardownPlayer()
+        inPreroll = true
+        afterPreroll = next
+        let pi = AVPlayerItem(url: url)
+        let p = AVPlayer(playerItem: pi)
+        player = p
+        vc?.player = p
+        hasPlayer = true
+        loading = false
+        statusObserver = pi.observe(\.status, options: [.new]) { [weak self] it, _ in
+            Task { @MainActor in
+                if it.status == .readyToPlay { p.play() }
+                else if it.status == .failed { self?.endPreroll() }   // a broken preroll never blocks the movie
+            }
+        }
+        endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: pi, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.endPreroll() }
+        }
+        showPrerollSkip()
+    }
+
+    private func showPrerollSkip() {
+        shownActions = "preroll"
+        vc?.contextualActions = [UIAction(title: "Skip", image: UIImage(systemName: "forward.end.fill")) { [weak self] _ in self?.endPreroll() }]
+    }
+
+    private func endPreroll() {
+        guard inPreroll else { return }
+        inPreroll = false
+        let next = afterPreroll
+        afterPreroll = nil
+        teardownPlayer()
+        loading = true
+        next?()
     }
 
     func retry() {
@@ -577,6 +635,8 @@ final class PlayerModel: NSObject, ObservableObject {
     }
 
     func stop() {
+        inPreroll = false
+        afterPreroll = nil
         reportStop()
         teardownPlayer()
         app?.homeVersion += 1
