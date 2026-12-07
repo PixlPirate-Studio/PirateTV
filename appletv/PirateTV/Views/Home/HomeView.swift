@@ -55,7 +55,7 @@ struct BrowseView: View {
                         }
                         if kind == "addons" && page.rows.isEmpty {
                             MessageView(icon: "puzzlepiece.extension", title: "Nothing from your add-ons yet",
-                                        message: "Add-ons you add on the PirateTV server show their movies and shows here. If you just added some, give them a minute to load.")
+                                        message: "Only add-ons that have their own lists of movies and shows (like Cinemeta or TMDB) show up here. Stream add-ons like Torrentio and Comet don't have lists; they find the video when you press Play.")
                         }
                         Spacer().frame(height: 500)
                     } else if let error {
@@ -110,6 +110,12 @@ struct BrowseView: View {
         do {
             var fresh: HomeResponse
             if kind == "home" { fresh = try await API.shared.home() } else { fresh = try await API.shared.get("/api/browse/\(kind)") }
+            // An older server answers the Add-ons page with the Movies page instead.
+            if kind == "addons" && fresh.page != "addons" {
+                page = nil
+                self.error = "Your PirateTV server needs updating to show your add-ons here."
+                return
+            }
             // Keep the banner you're looking at unless something actually changed (like its settings).
             if let page, !changed, !page.billboard.isEmpty { fresh.billboard = page.billboard }
             page = fresh

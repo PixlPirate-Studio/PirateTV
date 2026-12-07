@@ -106,6 +106,7 @@ struct Row: Codable, Identifiable, Hashable {
 struct HomeResponse: Codable {
     var billboard: [MediaItem]
     var rows: [Row]
+    var page: String? // "addons" from servers that have the Add-ons page
 }
 
 struct Channel: Codable, Identifiable, Hashable {
