@@ -570,7 +570,7 @@ app.get('/api/browse/addons', wrap(async (req, res) => {
     if (i) { seen.add(i.id); picks.push(i); }
     if (picks.length >= 6) break;
   }
-  res.json({ billboard: picks, rows });
+  res.json({ page: 'addons', billboard: picks, rows });
 }));
 
 // Movies and Shows pages: their own banner and rows, like Netflix's tabs.
