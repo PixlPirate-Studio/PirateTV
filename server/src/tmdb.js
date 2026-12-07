@@ -143,3 +143,10 @@ export async function recommendations(type, id) {
   }
   return out;
 }
+
+// Movies coming to theaters soon (for the poster frame's "Coming Soon" posters).
+export async function upcoming() {
+  const names = await genres();
+  const r = await get('/movie/upcoming', { region: 'US' });
+  return (r.results || []).filter((x) => x.poster_path).map((x) => ({ ...toItem(x, 'movie', names), poster: img(x.poster_path, 'w780'), backdrop: img(x.backdrop_path, 'w1280'), release: x.release_date || null }));
+}

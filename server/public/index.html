@@ -32,6 +32,26 @@
   video { width:100%; aspect-ratio:16/9; background:#000; border-radius:12px; }
   .chan { cursor:pointer; } .chan:hover { background:#161A24; }
   .toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:#1C2130; padding:12px 18px; border-radius:10px; display:none; }
+  .frame-wrap { display:grid; grid-template-columns: minmax(280px, 420px) 1fr; gap:16px; align-items:start; }
+  @media (max-width: 900px) { .frame-wrap { grid-template-columns: 1fr; } }
+  .frame-preview { position:sticky; top:12px; }
+  .pvbox { margin:12px auto 0; background:#000; border-radius:10px; overflow:hidden; position:relative; }
+  .pvbox iframe { border:0; transform-origin:top left; position:absolute; left:0; top:0; }
+  .themes { display:grid; grid-template-columns:repeat(auto-fill, minmax(118px, 1fr)); gap:10px; }
+  .theme { border:2px solid var(--line); border-radius:10px; padding:10px; cursor:pointer; text-align:center; background:#0A0C10; }
+  .theme.on { border-color:var(--accent); box-shadow:0 0 0 3px rgba(167,139,250,.25); }
+  .theme .sw { height:54px; border-radius:6px; display:flex; align-items:center; justify-content:center; font-size:17px; margin-bottom:6px; letter-spacing:.12em; }
+  .checks { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:8px 16px; }
+  .checks label { flex-direction:row; align-items:center; gap:8px; color:var(--text); font-size:14px; }
+  .checks input { height:auto; }
+  .media-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:14px; margin-top:14px; }
+  .mcard { background:#0A0C10; border:1px solid var(--line); border-radius:12px; overflow:hidden; display:flex; flex-direction:column; }
+  .mcard .thumb { aspect-ratio:2/3; background:#000; display:flex; align-items:center; justify-content:center; position:relative; }
+  .mcard .thumb img, .mcard .thumb video { width:100%; height:100%; object-fit:cover; }
+  .mcard .tag { position:absolute; top:8px; left:8px; font-size:11px; font-weight:800; padding:2px 7px; border-radius:6px; background:var(--accent); color:#120A26; }
+  .mcard .body { padding:10px; display:flex; flex-direction:column; gap:6px; }
+  .mcard input { height:34px; font-size:13px; }
+  .mcard .checks label { font-size:13px; }
   img.logo-sm { width:44px; height:30px; object-fit:contain; background:#1A1F2C; border-radius:5px; }
 </style>
 </head>
@@ -45,6 +65,7 @@
     <button data-tab="settings">Settings</button>
     <button data-tab="addons">Add-ons</button>
     <button data-tab="prerolls">Prerolls</button>
+    <button data-tab="frame">Poster Frame</button>
     <button data-tab="automation">Smart Home</button>
   </nav>
 </header>
@@ -146,12 +167,126 @@
       <video id="prerollPreview" controls style="display:none;margin-top:12px"></video></div>
   </section>
 
+  <section id="frame">
+    <div class="card"><h2>Poster Frame</h2>
+      <p class="hint">A "Now Showing" movie-poster display for a spare TV, tablet or digital frame. It shows what's playing on the Apple TV, and when nothing is, it rotates posters. Each screen can have its own <b>look</b>: make one per screen and open that screen's address on it.</p>
+      <div class="row">
+        <label style="flex:1;min-width:180px">Look<select id="fProfile" onchange="pickProfile(this.value)"></select></label>
+        <button class="ghost" style="align-self:flex-end" onclick="newProfile(false)">New look</button>
+        <button class="ghost" style="align-self:flex-end" onclick="newProfile(true)">Duplicate</button>
+        <button class="ghost" style="align-self:flex-end" onclick="deleteProfile()">Delete</button>
+      </div>
+      <div class="row" style="margin-top:12px"><input id="frameUrl" readonly style="flex:1" onclick="this.select()"><button class="ghost" onclick="copyText('frameUrl')">Copy</button><button class="ghost" onclick="window.open($('frameUrl').value)">Open</button></div>
+    </div>
+
+    <div class="frame-wrap">
+      <div class="frame-preview card">
+        <div class="row" style="justify-content:space-between"><h2>Preview</h2>
+          <div class="row"><button class="ghost" id="pvPortrait" onclick="previewShape('portrait')">Portrait</button><button class="ghost" id="pvLandscape" onclick="previewShape('landscape')">Landscape</button><button class="ghost" id="pvBar" onclick="previewShape('bar')">Ultra-wide</button></div></div>
+        <div class="pvbox" id="pvbox"><iframe id="pv" title="Preview"></iframe></div>
+        <p class="hint" style="margin-top:10px">Changes show here after you press Save. Your frames pick them up within a few seconds — no need to touch them.</p>
+      </div>
+
+      <div class="frame-settings">
+        <div class="card"><h2>Theme</h2><p class="hint">Each theme sets the fonts, colors and marquee sign. You can fine-tune them below.</p>
+          <div class="themes" id="themes"></div></div>
+
+        <div class="card"><h2>Marquee sign</h2>
+          <div class="grid">
+            <label>Sign style<select data-f="frame">
+              <option value="theme">Theme's own</option><option value="bulbs">Light bulbs (theater)</option><option value="neon">Neon tube</option>
+              <option value="readerboard">Readerboard (black letters)</option><option value="deco">Art Deco</option><option value="rain">Digital rain</option><option value="none">No border</option></select></label>
+            <label>Lights<select data-f="frameAnim"><option value="chase">Chase</option><option value="pulse">Pulse</option><option value="twinkle">Twinkle</option><option value="flicker">Neon flicker</option><option value="steady">Steady</option></select></label>
+            <label>Accent color<div class="row" style="flex-wrap:nowrap"><input type="color" id="fAccentPick" style="width:56px;flex:0 0 56px;padding:2px" oninput="$('fAccent').value=this.value"><input id="fAccent" data-f="accent" placeholder="Theme's own" style="flex:1;min-width:0"></div></label>
+            <label>Font<select data-f="font"><option value="">Theme's own</option>
+              <option>Bebas Neue</option><option>Abril Fatface</option><option>Cinzel</option><option>Limelight</option><option>Monoton</option><option>Oswald</option>
+              <option>Orbitron</option><option>Playfair Display</option><option>Poiret One</option><option>Righteous</option><option>Inter</option></select></label>
+          </div>
+          <div class="grid" style="margin-top:12px">
+            <label>While playing<input data-f="texts.playing"></label>
+            <label>While paused<input data-f="texts.paused"></label>
+            <label>Live TV<input data-f="texts.live"></label>
+            <label>Nothing playing<input data-f="texts.idle"></label>
+            <label>Coming Soon posters<input data-f="texts.soon"></label>
+          </div></div>
+
+        <div class="card"><h2>Layout</h2>
+          <div class="grid">
+            <label>Layout<select data-f="layout"><option value="auto">Automatic (fits the screen)</option><option value="portrait">Poster on top, details below</option><option value="landscape">Poster beside details</option><option value="wall">4-poster wall</option><option value="bar">Ultra-wide bar</option></select></label>
+            <label>Screen turned<select data-f="rotate"><option value="0">Not turned</option><option value="90">Turned right (portrait)</option><option value="270">Turned left (portrait)</option></select></label>
+            <label>Poster<select data-f="fit"><option value="contain">Whole poster</option><option value="cover">Fill the space (may crop)</option></select></label>
+            <label>Poster size <span id="zoomVal"></span><input type="range" min="70" max="130" data-f="zoom" oninput="$('zoomVal').textContent=this.value+'%'" style="height:auto"></label>
+          </div></div>
+
+        <div class="card"><h2>What to show</h2>
+          <div class="checks">
+            <label><input type="checkbox" data-f="show.marquee">Marquee sign</label>
+            <label><input type="checkbox" data-f="show.title">Title</label>
+            <label><input type="checkbox" data-f="show.tagline">Tagline</label>
+            <label><input type="checkbox" data-f="show.meta">Year, runtime, genres</label>
+            <label><input type="checkbox" data-f="show.ratings">Rating (PG-13…) and score</label>
+            <label><input type="checkbox" data-f="show.badges">4K / HDR / Dolby Atmos badges</label>
+            <label><input type="checkbox" data-f="show.overview">Story summary</label>
+            <label><input type="checkbox" data-f="show.cast">Cast photos</label>
+            <label><input type="checkbox" data-f="show.endsAt">"Ends at" time</label>
+            <label><input type="checkbox" data-f="show.clock">Clock</label>
+            <label><input type="checkbox" data-f="show.backdrop">Blurred background</label>
+            <label><input type="checkbox" data-f="show.dynamicColor">Match colors to the poster</label>
+            <label><input type="checkbox" data-f="show.ticker">Scrolling message at the bottom</label>
+          </div>
+          <div class="grid" style="margin-top:12px">
+            <label>Time left<select data-f="progress"><option value="bar">Progress bar</option><option value="tall">Big "minutes left"</option><option value="bubble">Small bubble in the corner</option><option value="none">Don't show</option></select></label>
+            <label style="grid-column:span 2">Scrolling message<input data-f="ticker"></label>
+          </div></div>
+
+        <div class="card"><h2>When nothing is playing</h2>
+          <p class="hint">Where the rotating posters come from.</p>
+          <div class="checks">
+            <label><input type="checkbox" class="fSrc" value="library">Random from your library</label>
+            <label><input type="checkbox" class="fSrc" value="recent">Recently added</label>
+            <label><input type="checkbox" class="fSrc" value="unwatched">Movies you haven't watched</label>
+            <label><input type="checkbox" class="fSrc" value="toprated">Your top rated</label>
+            <label><input type="checkbox" class="fSrc" value="mylist">My List</label>
+            <label><input type="checkbox" class="fSrc" value="upcoming">Coming soon to theaters (needs a TMDB key)</label>
+            <label><input type="checkbox" class="fSrc" value="custom">Your own posters (below)</label>
+          </div>
+          <div class="grid" style="margin-top:12px">
+            <label>Change every<select data-f="idle.seconds"><option value="10">10 seconds</option><option value="20">20 seconds</option><option value="30">30 seconds</option><option value="60">1 minute</option><option value="120">2 minutes</option><option value="300">5 minutes</option><option value="900">15 minutes</option></select></label>
+            <label>Transition<select data-f="idle.transition"><option value="fade">Fade</option><option value="slide">Slide</option><option value="zoom">Zoom</option><option value="flip">Flip</option><option value="kenburns">Slow zoom (Ken Burns)</option><option value="none">None</option></select></label>
+            <label>Highest rating<select data-f="idle.maxRating"><option value="">Anything</option><option value="G">G</option><option value="PG">PG</option><option value="PG-13">PG-13</option><option value="R">R</option></select></label>
+            <label>Only these genres<input id="fGenres" placeholder="Leave empty for all, or e.g. Horror, Comedy" list="genreList"></label>
+          </div>
+          <div class="checks" style="margin-top:10px">
+            <label><input type="checkbox" data-f="idle.shuffle">Shuffle</label>
+            <label><input type="checkbox" data-f="idle.info">Show the title and details</label>
+          </div></div>
+
+        <div class="card"><h2>Dim at night</h2>
+          <div class="checks"><label><input type="checkbox" data-f="dim.on">Dim the screen</label></div>
+          <div class="grid" style="margin-top:10px">
+            <label>From<input type="time" data-f="dim.from"></label>
+            <label>Until<input type="time" data-f="dim.to"></label>
+            <label>Brightness <span id="dimVal"></span><input type="range" min="5" max="90" data-f="dim.level" oninput="$('dimVal').textContent=this.value+'%'" style="height:auto"></label>
+          </div></div>
+
+        <div class="row" style="position:sticky;bottom:12px;justify-content:flex-end"><button class="main" style="box-shadow:0 6px 24px rgba(0,0,0,.5)" onclick="saveFrame()">Save look</button></div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:16px"><h2>Your posters and animated posters</h2>
+      <p class="hint">Upload your own posters, photos, banners or <b>animated posters</b> (short videos or GIFs — they loop silently). Each one can:
+        show in the rotation when nothing is playing, and/or <b>replace the normal poster</b> when a certain movie or show plays (type its name in "Use for").
+        Add dates (like 10-01 to 10-31) to only use it at that time of year.</p>
+      <div class="row"><input type="file" id="frameFiles" accept="image/*,video/*" multiple style="flex:1;padding-top:8px"><button class="main" onclick="uploadFrameMedia()">Upload</button></div>
+      <div class="sub" id="frameUpProgress" style="margin-top:8px"></div>
+      <div class="media-grid" id="frameMedia"></div>
+    </div>
+  </section>
+
   <section id="automation">
     <div class="card"><h2>Playing now</h2><div id="npNow" class="sub">Nothing is playing.</div></div>
 
-    <div class="card"><h2>Poster frame</h2>
-      <p class="hint">A "Now Showing" movie-poster display, like Posterr. Open this address in the browser of a spare screen, tablet or digital frame (turn it sideways for the classic poster look). It shows what's playing on the Apple TV, and slowly cycles posters from your library when nothing is.</p>
-      <div class="row"><input id="frameUrl" readonly style="flex:1"><button class="ghost" onclick="copyText('frameUrl')">Copy</button><button class="ghost" onclick="window.open($('frameUrl').value)">Open</button></div></div>
+    <div class="card"><h2>Poster frame</h2><p class="hint">The "Now Showing" poster display has its own tab now: <a href="#" style="color:var(--accent)" onclick="document.querySelector('[data-tab=frame]').click();return false">Poster Frame</a>.</p></div>
 
     <div class="card"><h2>Webhooks</h2>
       <p class="hint">PirateTV calls these addresses when something starts, pauses, resumes or stops on the Apple TV. That's how Home Assistant or Homebridge can dim the lights when a movie starts and bring them back up when you pause or stop.</p>
@@ -227,6 +362,7 @@ async function load(tab) {
     if (tab === 'settings') { fillSettings(await api('/api/settings')); traktShow(await api('/api/trakt/status')); }
     if (tab === 'addons') renderAddons(await api('/api/addons'));
     if (tab === 'prerolls') renderPrerolls(await api('/api/prerolls'));
+    if (tab === 'frame') await loadFrame();
     if (tab === 'automation') renderAutomation(await api('/api/nowplaying'), await api('/api/automation/webhooks'));
   } catch (e) { toast(e.message); }
 }
@@ -412,7 +548,6 @@ async function removePreroll(n) { if (confirm('Delete this preroll?')) { await a
 const EVENT_NAMES = { play: 'Starts', pause: 'Pauses', resume: 'Resumes', stop: 'Stops' };
 const TYPE_NAMES = { movie: 'Movies', episode: 'TV episodes', live: 'Live TV', other: 'everything else' };
 function renderAutomation(np, hooks) {
-  $('frameUrl').value = location.origin + '/nowshowing' + keyParam();
   $('npNow').innerHTML = np.state === 'stopped' || !np.title ? 'Nothing is playing.' :
     `<b>${np.state === 'paused' ? 'Paused' : 'Playing'}:</b> ${esc(np.seriesTitle ? np.seriesTitle + ' · ' : '')}${esc(np.title)}${np.duration ? ` · ${Math.round((np.progress || 0) * 100)}%` : ''}`;
   $('hookList').innerHTML = hooks.map((h) => `<div><div class="grow"><div>${esc(h.name)} ${h.enabled === false ? '<span class="bad">(off)</span>' : ''}</div>
@@ -438,7 +573,169 @@ async function toggleHook(id) {
   await api('/api/automation/webhooks', { method: 'POST', body: JSON.stringify({ ...h, enabled: h.enabled === false }) }); load('automation');
 }
 async function removeHook(id) { if (confirm('Delete this webhook?')) { await api(`/api/automation/webhooks/${id}`, { method: 'DELETE' }); load('automation'); } }
-function copyText(id) { const el = $(id); el.select(); navigator.clipboard?.writeText(el.value).catch(() => document.execCommand('copy')); toast('Copied'); }
+// Copying: the modern clipboard only works on https pages, so on the server's plain http address
+// fall back to the older way (select the text and copy it). Only says "Copied" if it really was.
+async function copyText(id) {
+  const text = $(id).value;
+  try { if (window.isSecureContext && navigator.clipboard) { await navigator.clipboard.writeText(text); return toast('Copied'); } } catch {}
+  const t = document.createElement('textarea');
+  t.value = text; t.setAttribute('readonly', ''); t.style.position = 'fixed'; t.style.opacity = '0';
+  document.body.append(t); t.select(); t.setSelectionRange(0, text.length);
+  let ok = false; try { ok = document.execCommand('copy'); } catch {}
+  t.remove();
+  if (ok) toast('Copied'); else { $(id).select(); toast('Press Ctrl+C (or ⌘C) to copy — it\'s selected'); }
+}
+
+// ---- Poster Frame ----
+const THEMES = [
+  ['marquee', 'Classic Marquee', 'background:linear-gradient(#1c1208,#0b0703);color:#ffcc4d;font-family:Bebas Neue,Impact;border:2px dotted #ffd98a'],
+  ['artdeco', 'Art Deco', 'background:#0d0b07;color:#d4af37;font-family:Poiret One,serif;border:2px double #d4af37'],
+  ['neon', 'Neon', 'background:#0b0014;color:#fff;text-shadow:0 0 6px #ff3df2,0 0 14px #ff3df2;font-family:Monoton,cursive;font-size:14px;border:2px solid #ff3df2;box-shadow:0 0 10px #ff3df2'],
+  ['playbill', 'Playbill', 'background:#f4d03f;color:#111;font-family:Abril Fatface,serif'],
+  ['modern', 'Modern', 'background:#111;color:#fff;font-family:Inter,sans-serif;font-weight:800;letter-spacing:.3em;font-size:12px'],
+  ['noir', 'Film Noir', 'background:linear-gradient(#222,#000);color:#e8e8e8;font-family:Cinzel,serif;filter:grayscale(1)'],
+  ['digital', 'Digital', 'background:#000;color:#39ff88;font-family:Orbitron,monospace;font-size:13px;border:1px solid #39ff88'],
+  ['drivein', 'Drive-In', 'background:linear-gradient(#ff7a59,#3b1f5c);color:#fff;font-family:Monoton,cursive;font-size:13px'],
+  ['minimal', 'Minimal', 'background:#000;color:#bbb;font-family:Inter,sans-serif;font-size:12px'],
+];
+let FRAME = { profiles: {}, defaults: {}, current: 'default', look: null, shape: 'portrait' };
+const setPath = (o, p, v) => { const ks = p.split('.'); const last = ks.pop(); const t = ks.reduce((a, k) => (a[k] ??= {}), o); t[last] = v; };
+
+async function loadFrame() {
+  const r = await api('/api/frame/profiles');
+  FRAME.profiles = r.profiles; FRAME.defaults = r.defaults;
+  if (!FRAME.profiles[FRAME.current]) FRAME.current = 'default';
+  $('fProfile').innerHTML = Object.entries(FRAME.profiles).map(([id, p]) => `<option value="${esc(id)}">${esc(p.name || id)}</option>`).join('');
+  $('fProfile').value = FRAME.current;
+  $('themes').innerHTML = THEMES.map(([id, name, css]) => `<div class="theme" data-theme="${id}" onclick="pickTheme('${id}')"><div class="sw" style="${css}">NOW SHOWING</div>${name}</div>`).join('');
+  fillFrame(FRAME.profiles[FRAME.current]);
+  renderFrameMedia(await api('/api/frame/media'));
+  try { const g = await api('/api/genres/all'); $('genreList').innerHTML = g.map((x) => `<option value="${esc(x)}">`).join(''); } catch {}
+}
+function pickProfile(id) { FRAME.current = id; fillFrame(FRAME.profiles[id]); }
+function frameAddress() {
+  const q = new URLSearchParams();
+  if (FRAME.current !== 'default') q.set('profile', FRAME.current);
+  if (KEY) q.set('key', KEY);
+  return location.origin + '/nowshowing' + (q.toString() ? '?' + q : '');
+}
+function fillFrame(p) {
+  FRAME.look = JSON.parse(JSON.stringify(p));
+  document.querySelectorAll('#frame [data-f]').forEach((el) => {
+    const v = getPath(p, el.dataset.f);
+    if (el.type === 'checkbox') el.checked = !!v; else el.value = v ?? '';
+  });
+  document.querySelectorAll('.fSrc').forEach((c) => (c.checked = (p.idle?.sources || []).includes(c.value)));
+  $('fGenres').value = (p.idle?.genres || []).join(', ');
+  $('fAccentPick').value = /^#[0-9a-f]{6}$/i.test(p.accent || '') ? p.accent : '#ffcc4d';
+  $('zoomVal').textContent = (p.zoom || 100) + '%'; $('dimVal').textContent = (p.dim?.level ?? 35) + '%';
+  document.querySelectorAll('.theme').forEach((t) => t.classList.toggle('on', t.dataset.theme === p.theme));
+  $('frameUrl').value = frameAddress();
+  // Preview in the shape this look is meant for.
+  previewShape(p.layout === 'bar' ? 'bar' : p.layout === 'landscape' ? 'landscape' : p.rotate && p.rotate !== '0' ? 'portrait' : FRAME.shape);
+}
+function pickTheme(id) {
+  FRAME.look.theme = id;
+  document.querySelectorAll('.theme').forEach((t) => t.classList.toggle('on', t.dataset.theme === id));
+}
+function readFrame() {
+  const p = JSON.parse(JSON.stringify(FRAME.look));
+  document.querySelectorAll('#frame [data-f]').forEach((el) => {
+    let v = el.type === 'checkbox' ? el.checked : el.value;
+    if (['zoom', 'rotate', 'idle.seconds', 'dim.level'].includes(el.dataset.f)) v = Number(v);
+    setPath(p, el.dataset.f, v);
+  });
+  p.idle.sources = [...document.querySelectorAll('.fSrc:checked')].map((c) => c.value);
+  p.idle.genres = $('fGenres').value.split(',').map((x) => x.trim()).filter(Boolean);
+  return p;
+}
+async function saveFrame() {
+  try {
+    const p = readFrame();
+    const r = await api(`/api/frame/profiles/${encodeURIComponent(FRAME.current)}`, { method: 'PUT', body: JSON.stringify(p) });
+    FRAME.profiles[r.id] = r.profile;
+    toast('Saved — your frames will update in a few seconds');
+    reloadPreview();
+  } catch (e) { toast(e.message); }
+}
+async function newProfile(copy) {
+  const name = prompt(copy ? 'Name for the copy' : 'Name for the new look (e.g. Living Room, Hallway, Theater Room)');
+  if (!name) return;
+  const base = copy ? readFrame() : JSON.parse(JSON.stringify(FRAME.defaults));
+  base.name = name;
+  try {
+    const r = await api(`/api/frame/profiles/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify(base) });
+    FRAME.current = r.id; await loadFrame(); toast('Made "' + name + '"');
+  } catch (e) { toast(e.message); }
+}
+async function deleteProfile() {
+  if (FRAME.current === 'default') return toast("The Default look can't be deleted");
+  if (!confirm(`Delete the look "${FRAME.profiles[FRAME.current].name}"?`)) return;
+  await api(`/api/frame/profiles/${encodeURIComponent(FRAME.current)}`, { method: 'DELETE' });
+  FRAME.current = 'default'; loadFrame();
+}
+function previewShape(shape) {
+  FRAME.shape = shape;
+  ['Portrait', 'Landscape', 'Bar'].forEach((n) => ($('pv' + n).style.borderColor = shape === n.toLowerCase() ? 'var(--accent)' : ''));
+  const [w, h] = shape === 'landscape' ? [1920, 1080] : shape === 'bar' ? [1920, 540] : [1080, 1920];
+  const box = $('pvbox'); const bw = Math.min(box.parentElement.clientWidth - 40, shape === 'portrait' ? 300 : 9999);
+  const scale = bw / w;
+  box.style.width = bw + 'px'; box.style.height = h * scale + 'px';
+  const f = $('pv'); f.style.width = w + 'px'; f.style.height = h + 'px'; f.style.transform = `scale(${scale})`;
+  reloadPreview();
+}
+function reloadPreview() {
+  const q = new URLSearchParams({ profile: FRAME.current, preview: '1' });
+  if (KEY) q.set('key', KEY);
+  $('pv').src = '/nowshowing?' + q + '&t=' + Date.now();
+}
+
+function renderFrameMedia(list) {
+  window.FRAME_MEDIA = list;
+  const profileOpts = Object.entries(FRAME.profiles);
+  $('frameMedia').innerHTML = list.map((m) => {
+    const src = m.url + keyParam();
+    const video = m.kind === 'animated' && !/\.gif$/i.test(m.file);
+    return `<div class="mcard">
+      <div class="thumb">${m.status ? `<span class="sub">${esc(m.status)}</span>` : video ? `<video src="${esc(src)}" muted loop autoplay playsinline></video>` : `<img src="${esc(src)}" alt="">`}
+        ${m.kind === 'animated' ? '<span class="tag">ANIMATED</span>' : ''}</div>
+      <div class="body">
+        <input value="${esc(m.name)}" placeholder="Name" onchange="patchMedia('${m.id}', { name: this.value })">
+        <input value="${esc(m.match)}" placeholder="Use for… (movie or show name)" onchange="patchMedia('${m.id}', { match: this.value })" title="When this plays, show this instead of the normal poster">
+        <div class="row" style="gap:6px"><input value="${esc(m.from)}" placeholder="From MM-DD" style="flex:1" onchange="patchMedia('${m.id}', { from: this.value })"><input value="${esc(m.to)}" placeholder="To MM-DD" style="flex:1" onchange="patchMedia('${m.id}', { to: this.value })"></div>
+        <div class="checks" style="grid-template-columns:1fr">
+          <label><input type="checkbox" ${m.idle ? 'checked' : ''} onchange="patchMedia('${m.id}', { idle: this.checked })">In the rotation</label>
+          <label><input type="checkbox" ${m.playing ? 'checked' : ''} onchange="patchMedia('${m.id}', { playing: this.checked })">Replace poster when it plays</label>
+        </div>
+        ${profileOpts.length > 1 ? `<select multiple style="height:auto;min-height:60px;font-size:13px" title="Which looks use it (none picked = all)" onchange="patchMedia('${m.id}', { profiles: [...this.selectedOptions].map((o) => o.value) })">
+          ${profileOpts.map(([id, p]) => `<option value="${esc(id)}" ${(m.profiles || []).includes(id) ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select><div class="sub" style="font-size:12px">None picked = every look</div>` : ''}
+        <button class="ghost" onclick="removeMedia('${m.id}')">Delete</button>
+      </div></div>`;
+  }).join('') || '<div class="sub">Nothing uploaded yet.</div>';
+}
+async function patchMedia(id, patch) { try { await api(`/api/frame/media/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }); toast('Saved'); } catch (e) { toast(e.message); } }
+async function removeMedia(id) { if (confirm('Delete this poster?')) { await api(`/api/frame/media/${id}`, { method: 'DELETE' }); renderFrameMedia(await api('/api/frame/media')); } }
+async function uploadFrameMedia() {
+  const files = [...$('frameFiles').files];
+  if (!files.length) return toast('Choose pictures or videos first');
+  let failed = 0;
+  for (const [i, f] of files.entries()) {
+    const ok = await new Promise((done) => {
+      const x = new XMLHttpRequest();
+      x.open('PUT', '/api/frame/media/upload?name=' + encodeURIComponent(f.name));
+      x.setRequestHeader('Content-Type', 'application/octet-stream');
+      x.setRequestHeader('X-PirateTV-Key', KEY);
+      x.upload.onprogress = (e) => { if (e.lengthComputable) $('frameUpProgress').textContent = `Uploading ${i + 1} of ${files.length}: ${f.name}… ${Math.round(e.loaded / e.total * 100)}%`; };
+      x.onload = () => done(x.status === 200); x.onerror = () => done(false);
+      x.send(f);
+    });
+    if (!ok) failed++;
+  }
+  $('frameUpProgress').textContent = failed ? `${failed} didn't upload (pictures and videos only).` : 'Done.';
+  $('frameFiles').value = '';
+  renderFrameMedia(await api('/api/frame/media'));
+  setTimeout(async () => renderFrameMedia(await api('/api/frame/media')), 8000); // conversions finishing
+}
 
 // ---- Trakt ----
 function traktShow(t) {

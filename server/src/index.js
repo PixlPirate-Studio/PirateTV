@@ -23,6 +23,7 @@ import * as tmdb from './tmdb.js';
 import * as music from './music.js';
 import * as subs from './subtitles.js';
 import * as intros from './intros.js';
+import * as frame from './frame.js';
 import { Readable } from 'node:stream';
 
 // One bad stream or torrent should never take the whole server down: log it and keep going.
@@ -549,12 +550,24 @@ app.get('/api/automation/webhooks', (req, res) => res.json(nowplaying.listWebhoo
 app.post('/api/automation/webhooks', wrap(async (req, res) => res.json(nowplaying.saveWebhook(req.body || {}))));
 app.delete('/api/automation/webhooks/:id', (req, res) => { nowplaying.removeWebhook(req.params.id); res.json({ ok: true }); });
 app.post('/api/automation/webhooks/:id/test', wrap(async (req, res) => res.json(await nowplaying.testWebhook(req.params.id, req.body?.event))));
-// Posters for the Now Showing page while nothing is playing.
-app.get('/api/nowshowing/idle', wrap(async (req, res) => {
-  if (!jelly.configured()) return res.json([]);
-  const list = await jelly.library('all', { sort: 'Random', limit: 30 });
-  res.json(list.filter((i) => i.poster).map((i) => ({ title: i.title, year: i.year, type: i.type, poster: i.poster, backdrop: i.backdrop, rating: i.rating })));
-}));
+// ---- poster frame ("Now Showing") ----
+app.get('/api/frame/state', wrap(async (req, res) => res.json(await frame.state(req.query.profile))));
+app.get('/api/frame/idle', wrap(async (req, res) => res.json(await frame.idle(req.query.profile))));
+app.get('/api/frame/profiles', (req, res) => res.json({ profiles: frame.profiles(), defaults: frame.DEFAULTS }));
+app.put('/api/frame/profiles/:id', (req, res) => { const r = frame.saveProfile(req.params.id, req.body); frame.clearIdle(); res.json(r); });
+app.delete('/api/frame/profiles/:id', wrap(async (req, res) => { frame.removeProfile(req.params.id); res.json({ ok: true }); }));
+app.get('/api/frame/media', (req, res) => res.json(frame.listMedia()));
+app.put('/api/frame/media/upload', wrap(async (req, res) => { const r = await frame.upload(req, req.query.name); frame.clearIdle(); res.json(r); }));
+app.patch('/api/frame/media/:id', wrap(async (req, res) => { const r = frame.updateMedia(req.params.id, req.body); frame.clearIdle(); res.json(r); }));
+app.delete('/api/frame/media/:id', (req, res) => { frame.removeMedia(req.params.id); frame.clearIdle(); res.json({ ok: true }); });
+app.get('/api/frame/media/:id/file', (req, res) => {
+  const f = frame.mediaFile(req.params.id);
+  if (!f || !fs.existsSync(f)) return res.status(404).end();
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.sendFile(f);
+});
+// The old address still works.
+app.get('/api/nowshowing/idle', wrap(async (req, res) => res.json(await frame.idle(req.query.profile))));
 app.get('/nowshowing', (req, res) => res.sendFile(path.join(here, '..', 'public', 'nowshowing.html')));
 
 // The dice button.

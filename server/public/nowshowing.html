@@ -5,113 +5,421 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Now Showing · PirateTV</title>
 <!--
-  A movie-poster display for a spare screen or digital frame (like Posterr).
-  Open http://YOUR-SERVER:8790/nowshowing in the frame's browser (add ?key=YOUR-ACCESS-KEY if you set one).
-  Shows what's playing on the Apple TV; when nothing is, it slowly cycles posters from your library.
+  PirateTV's poster frame. Open http://YOUR-SERVER:8790/nowshowing on a spare screen, tablet or digital frame.
+  Add ?profile=NAME for a different look (set up on the server page's Poster Frame tab), and ?key=… if you use an access key.
 -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Abril+Fatface&family=Bebas+Neue&family=Cinzel:wght@500;700&family=Limelight&family=Monoton&family=Oswald:wght@400;600&family=Orbitron:wght@500;800&family=Playfair+Display:ital,wght@0,700;1,500&family=Poiret+One&family=Righteous&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
   * { box-sizing: border-box; margin: 0; }
-  html, body { height: 100%; background: #000; color: #f2f2f2; overflow: hidden; font-family: "Bebas Neue", Oswald, Impact, "Arial Narrow", system-ui, sans-serif; cursor: none; }
-  #bg { position: fixed; inset: -60px; background: center/cover no-repeat; filter: blur(40px) brightness(.35); transition: background-image 1.2s; }
-  .stage { position: relative; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 3vh 4vw; gap: 2vh; }
-  .marquee { font-size: 7vh; letter-spacing: .35em; padding: 1.2vh 4vw .8vh; border: .5vh solid currentColor; border-radius: 1.5vh;
-    text-shadow: 0 0 2vh currentColor; box-shadow: 0 0 3vh -0.5vh currentColor, inset 0 0 3vh -1vh currentColor; white-space: nowrap; }
-  .marquee.playing { color: #ff3b47; } .marquee.paused { color: #ffc53d; } .marquee.idle { color: #7dd3fc; }
-  .poster { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; width: 100%; }
-  .poster img { max-height: 100%; max-width: 100%; border-radius: 1.2vh; box-shadow: 0 3vh 8vh rgba(0,0,0,.7); opacity: 0; transition: opacity 1s; }
-  .poster img.on { opacity: 1; }
-  .info { text-align: center; width: 100%; font-family: system-ui, -apple-system, sans-serif; }
-  .title { font-family: "Bebas Neue", Oswald, Impact, "Arial Narrow", sans-serif; font-size: 5.5vh; letter-spacing: .06em; line-height: 1.05; }
-  .meta { color: #bdbdbd; font-size: 2.3vh; margin-top: .8vh; }
-  .bar { height: .8vh; background: rgba(255,255,255,.18); border-radius: 1vh; overflow: hidden; margin: 1.6vh auto 0; width: min(70vw, 70vh); }
-  .bar div { height: 100%; background: #e50914; width: 0; transition: width 1s linear; }
-  .times { color: #9a9a9a; font-size: 1.8vh; margin-top: .6vh; }
-  @media (orientation: landscape) {
-    .stage { flex-direction: row; justify-content: center; gap: 5vw; }
-    .side { display: flex; flex-direction: column; align-items: flex-start; gap: 3vh; max-width: 45vw; }
-    .info { text-align: left; } .bar { margin-left: 0; }
-    .poster { flex: 0 1 auto; height: 92vh; width: auto; }
-  }
+  html, body { height: 100%; background: #000; overflow: hidden; cursor: none; }
+  :root { --accent: #ffcc4d; --accent2: #ff4757; --ink: #f6f1e7; --dim: rgba(255,255,255,.65); --panel: rgba(0,0,0,.55);
+          --font: 'Bebas Neue', Oswald, Impact, sans-serif; --body: Inter, system-ui, sans-serif; --mfont: var(--font); }
+  #root { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; color: var(--ink); font-family: var(--body); transform-origin: top left; overflow: hidden; }
+  #root.rot90 { width: 100vh; height: 100vw; transform: translateX(100vw) rotate(90deg); }
+  #root.rot270 { width: 100vh; height: 100vw; transform: translateY(100vh) rotate(-90deg); }
+
+  /* background: the backdrop, blurred */
+  #bg { position: absolute; inset: -80px; background: center/cover no-repeat; filter: blur(46px) brightness(.32) saturate(1.2); transition: background-image 1.5s, opacity 1.5s; }
+  .no-backdrop #bg { opacity: 0; }
+  #rain { position: absolute; inset: 0; width: 100%; height: 100%; display: none; opacity: .5; }
+  .frame-rain #rain { display: block; }
+
+  .stage { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; gap: 2.2vmin; padding: 3vmin 4vmin; }
+  .row-layout .stage { flex-direction: row; justify-content: center; gap: 5vmin; }
+  .side { display: contents; }
+  .row-layout .side { display: flex; flex-direction: column; justify-content: center; gap: 3vmin; flex: 0 1 46%; min-width: 0; }
+
+  /* ---- the marquee sign ---- */
+  .marquee { position: relative; z-index: 2; flex: 0 0 auto; padding: 1.6vmin 6vmin 1.2vmin; font-family: var(--mfont); color: var(--accent); font-size: 7.5vmin; letter-spacing: .22em; white-space: nowrap; text-align: center; line-height: 1.1; }
+  .row-layout .marquee { font-size: 6vmin; align-self: flex-start; }
+  .hide-marquee .marquee { display: none; }
+  .marquee .mtext { position: relative; z-index: 2; text-shadow: 0 0 1.2vmin var(--accent); }
+  .bulbs { position: absolute; inset: 0; pointer-events: none; }
+  .bulb { position: absolute; width: 1.4vmin; height: 1.4vmin; margin: -.7vmin 0 0 -.7vmin; border-radius: 50%; background: #fff6d6; box-shadow: 0 0 1vmin #ffd98a, 0 0 2.2vmin #ffb02e; }
+  .anim-chase .bulb { animation: chase 1.2s infinite steps(1); }
+  .anim-chase .bulb:nth-child(3n+1) { animation-delay: -.4s; } .anim-chase .bulb:nth-child(3n+2) { animation-delay: -.8s; }
+  @keyframes chase { 0%,66% { opacity: 1 } 67%,100% { opacity: .18 } }
+  .anim-pulse .bulb, .anim-pulse .mtext { animation: pulse 2.4s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1 } 50% { opacity: .35 } }
+  .anim-twinkle .bulb { animation: twinkle 3s infinite; }
+  .anim-twinkle .bulb:nth-child(5n) { animation-delay: -1s } .anim-twinkle .bulb:nth-child(5n+2) { animation-delay: -2.1s } .anim-twinkle .bulb:nth-child(7n+3) { animation-delay: -.6s }
+  @keyframes twinkle { 0%,80%,100% { opacity: 1 } 88% { opacity: .1 } }
+  .anim-flicker .mtext { animation: flicker 5s infinite; }
+  @keyframes flicker { 0%,19%,21%,23%,55%,57%,100% { opacity: 1 } 20%,22%,56% { opacity: .25 } }
+
+  .f-bulbs .marquee { background: linear-gradient(#1c1208, #0b0703); border: .5vmin solid #6b4a1d; border-radius: 1.6vmin; box-shadow: 0 0 4vmin rgba(255,180,60,.25), inset 0 0 3vmin rgba(0,0,0,.8); }
+  .f-neon .marquee { border: .45vmin solid var(--accent); border-radius: 2vmin; box-shadow: 0 0 1.5vmin var(--accent), 0 0 5vmin var(--accent), inset 0 0 2vmin var(--accent); }
+  .f-neon .marquee .mtext { text-shadow: 0 0 .6vmin #fff, 0 0 1.6vmin var(--accent), 0 0 4vmin var(--accent); color: #fff; }
+  .f-readerboard .marquee { background: #f4eedd; color: #141414; border: 1.2vmin solid #1d1d1d; border-radius: .6vmin; box-shadow: 0 0 0 .4vmin #c9a54a, 0 2vmin 5vmin rgba(0,0,0,.7); background-image: repeating-linear-gradient(transparent 0 2.4vmin, rgba(0,0,0,.08) 2.4vmin 2.6vmin); }
+  .f-readerboard .marquee .mtext { text-shadow: none; color: #141414; }
+  .f-deco .marquee { border: .35vmin solid var(--accent); outline: .35vmin solid var(--accent); outline-offset: .8vmin; border-radius: 0; background: rgba(0,0,0,.6); clip-path: polygon(3vmin 0, calc(100% - 3vmin) 0, 100% 50%, calc(100% - 3vmin) 100%, 3vmin 100%, 0 50%); padding-left: 8vmin; padding-right: 8vmin; }
+  .f-rain .marquee { border: .3vmin solid var(--accent); background: rgba(0,10,0,.6); border-radius: .4vmin; }
+  .f-none .marquee { border: 0; background: none; box-shadow: none; }
+
+  /* ---- the poster ---- */
+  .art { position: relative; flex: 1 1 auto; min-height: 0; width: 100%; display: flex; align-items: center; justify-content: center; perspective: 1500px; }
+  .row-layout .art { flex: 0 1 auto; height: 94%; width: auto; aspect-ratio: 2 / 3; }
+  .slot { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; transition: opacity 1.2s ease, transform 1.2s ease; container-type: size; }
+  /* As big as the space allows, keeping the poster's shape (small pictures are scaled up too). */
+  .slot img, .slot video { max-width: 100%; max-height: 100%; width: min(100cqw, calc(100cqh * var(--ar, .6667))); height: auto; border-radius: 1.2vmin; box-shadow: 0 3vmin 8vmin rgba(0,0,0,.75), 0 0 0 .2vmin rgba(255,255,255,.06); transform: scale(var(--zoom, 1)); }
+  .fit-cover .slot img, .fit-cover .slot video { width: 100%; height: 100%; object-fit: cover; }
+  .slot.out { opacity: 0; }
+  .t-slide .slot.out.leaving { transform: translateX(-30%); } .t-slide .slot.out.entering { transform: translateX(30%); }
+  .t-zoom .slot.out.leaving { transform: scale(1.15); } .t-zoom .slot.out.entering { transform: scale(.85); }
+  .t-flip .slot.out.leaving { transform: rotateY(-90deg); } .t-flip .slot.out.entering { transform: rotateY(90deg); }
+  .t-none .slot { transition: none; }
+  .t-kenburns .slot:not(.out) img { animation: kb 30s ease-in-out infinite alternate; }
+  @keyframes kb { from { transform: scale(1) } to { transform: scale(1.08) translateY(-1%) } }
+  .corner-label { position: absolute; top: 2vmin; left: 50%; transform: translateX(-50%); z-index: 3; font-family: var(--font); letter-spacing: .25em; font-size: 2.4vmin; padding: .5vmin 2vmin; background: var(--accent2); color: #fff; border-radius: .6vmin; display: none; }
+
+  /* ---- details ---- */
+  .info { position: relative; z-index: 2; flex: 0 0 auto; width: 100%; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 1vmin; }
+  .row-layout .info { text-align: left; align-items: flex-start; }
+  .title { font-family: var(--font); font-size: 6vmin; line-height: 1.02; letter-spacing: .03em; }
+  .row-layout .title { font-size: 7vmin; }
+  .logoimg { max-height: 14vmin; max-width: 80%; display: none; filter: drop-shadow(0 .6vmin 1.4vmin rgba(0,0,0,.6)); }
+  .tagline { font-style: italic; color: var(--dim); font-size: 2.3vmin; }
+  .meta { color: var(--dim); font-size: 2.2vmin; letter-spacing: .04em; }
+  .chips { display: flex; gap: 1vmin; flex-wrap: wrap; justify-content: inherit; }
+  .chip { font-size: 1.8vmin; font-weight: 700; padding: .4vmin 1.2vmin; border-radius: .6vmin; border: .2vmin solid rgba(255,255,255,.35); color: var(--ink); letter-spacing: .04em; }
+  .chip.gold { border-color: var(--accent); color: var(--accent); }
+  .overview { color: var(--dim); font-size: 2.1vmin; line-height: 1.45; max-width: 90%; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+  .cast { display: flex; gap: 2vmin; justify-content: inherit; }
+  .cast div { width: 10vmin; text-align: center; font-size: 1.5vmin; color: var(--dim); }
+  .cast img { width: 8vmin; height: 8vmin; border-radius: 50%; object-fit: cover; display: block; margin: 0 auto .6vmin; border: .25vmin solid var(--accent); background: #222; }
+  .progress { width: min(80%, 70vmin); }
+  .row-layout .progress { width: 100%; }
+  .bar { height: 1vmin; background: rgba(255,255,255,.18); border-radius: 1vmin; overflow: hidden; }
+  .bar div { height: 100%; width: 0; background: var(--accent2); transition: width 1s linear; border-radius: 1vmin; }
+  .times { display: flex; justify-content: space-between; color: var(--dim); font-size: 1.8vmin; margin-top: .6vmin; }
+  .tall { display: none; font-family: var(--font); font-size: 9vmin; line-height: 1; color: var(--accent); }
+  .tall small { display: block; font-size: 2.2vmin; letter-spacing: .3em; color: var(--dim); font-family: var(--body); }
+  .p-tall .tall { display: block; } .p-tall .bar, .p-tall .times { display: none; }
+  .bubble { display: none; position: absolute; z-index: 4; bottom: 4vmin; right: 4vmin; padding: 1.2vmin 2.4vmin; border-radius: 4vmin; background: rgba(0,0,0,.6); backdrop-filter: blur(10px); border: .2vmin solid rgba(255,255,255,.18); font-size: 2.4vmin; font-weight: 700; }
+  .p-bubble .bubble.on { display: block; } .p-bubble .progress { display: none; }
+  .p-none .progress, .p-none .tall { display: none; }
+
+  .clock { position: absolute; z-index: 4; bottom: 2vmin; right: 3vmin; font-size: 2.6vmin; font-weight: 600; color: var(--dim); font-family: var(--body); display: none; }
+  .show-clock .clock { display: block; }
+  .ticker { position: absolute; z-index: 4; left: 0; right: 0; bottom: 0; height: 5vmin; overflow: hidden; background: rgba(0,0,0,.7); border-top: .25vmin solid var(--accent); display: none; }
+  .show-ticker .ticker { display: block; } .show-ticker .clock { bottom: 6.5vmin; } .show-ticker .stage { padding-bottom: 7vmin; }
+  .ticker span { position: absolute; white-space: nowrap; top: 50%; transform: translateY(-50%); font-family: var(--font); font-size: 3vmin; letter-spacing: .12em; color: var(--accent); animation: scroll 30s linear infinite; padding-left: 100%; }
+  @keyframes scroll { from { transform: translate(0, -50%) } to { transform: translate(-100%, -50%) } }
+  #dim { position: absolute; inset: 0; z-index: 9; background: #000; opacity: 0; pointer-events: none; transition: opacity 3s; }
+
+  /* ---- 4-poster wall ---- */
+  .wall { display: none; position: absolute; inset: 0; padding: 3vmin; gap: 2vmin; grid-template-columns: repeat(2, 1fr); grid-template-rows: repeat(2, 1fr); z-index: 1; }
+  .is-wall .wall { display: grid; } .is-wall .stage { display: none; }
+  .landscape.is-wall .wall { grid-template-columns: repeat(4, 1fr); grid-template-rows: 1fr; }
+  .wall div { position: relative; display: flex; align-items: center; justify-content: center; min-height: 0; }
+  .wall img, .wall video { max-width: 100%; max-height: 100%; border-radius: 1vmin; box-shadow: 0 2vmin 5vmin rgba(0,0,0,.7); transition: opacity 1.2s; }
+
+  /* ---- ultra-wide bar ---- */
+  .is-bar .stage { flex-direction: row; padding: 2vmin 3vmin; gap: 3vmin; align-items: stretch; }
+  .is-bar .art { flex: 0 0 auto; height: 100%; width: auto; aspect-ratio: 2/3; }
+  .is-bar .side { display: flex; flex-direction: column; justify-content: center; gap: 1.6vmin; flex: 1; min-width: 0; }
+  .is-bar .marquee { font-size: 5vmin; align-self: flex-start; } .is-bar .info { text-align: left; align-items: flex-start; } .is-bar .title { font-size: 9vmin; }
+  .is-bar .overview { -webkit-line-clamp: 2; font-size: 3.6vmin; }
+  .is-bar .meta, .is-bar .tagline { font-size: 4vmin; } .is-bar .chip { font-size: 3.2vmin; } .is-bar .times { font-size: 3.2vmin; } .is-bar .bar { height: 1.6vmin; }
+  .is-bar .clock { font-size: 4vmin; }
+
+  /* ---- themes ---- */
+  .th-marquee { --accent: #ffcc4d; --accent2: #e50914; --font: 'Bebas Neue', Oswald, sans-serif; }
+  .th-artdeco { --accent: #d4af37; --accent2: #b8860b; --ink: #f5ecd6; --font: 'Poiret One', 'Cinzel', serif; --mfont: 'Limelight', 'Poiret One', serif; }
+  .th-artdeco #root-bg-tint, .th-artdeco .stage { background: radial-gradient(ellipse at top, rgba(212,175,55,.08), transparent 60%); }
+  .th-artdeco .title { letter-spacing: .12em; text-transform: uppercase; }
+  .th-neon { --accent: #ff3df2; --accent2: #22e5ff; --font: 'Righteous', sans-serif; --mfont: 'Monoton', 'Righteous', sans-serif; }
+  .th-neon .title { text-shadow: 0 0 1vmin var(--accent2); }
+  .th-playbill { --accent: #f4d03f; --accent2: #f4d03f; --ink: #fff; --font: 'Abril Fatface', 'Playfair Display', serif; --body: 'Playfair Display', Georgia, serif; }
+  .th-playbill .info { background: #f4d03f; color: #111; padding: 2vmin 3vmin; border-radius: .4vmin; } .th-playbill .info .meta, .th-playbill .info .tagline, .th-playbill .info .overview, .th-playbill .times { color: #333; }
+  .th-playbill .chip { color: #111; border-color: #111; }
+  .th-modern { --accent: #ffffff; --accent2: #2dd4bf; --font: 'Inter', system-ui, sans-serif; --mfont: 'Inter', sans-serif; }
+  .th-modern .marquee { font-weight: 800; font-size: 3.6vmin; letter-spacing: .5em; }
+  .th-modern .title { font-weight: 800; letter-spacing: -.01em; }
+  .th-noir { --accent: #e8e8e8; --accent2: #c40000; --ink: #eee; --font: 'Oswald', sans-serif; --mfont: 'Cinzel', serif; }
+  .th-noir #bg { filter: blur(46px) brightness(.25) grayscale(1); } .th-noir .slot img { filter: grayscale(.85) contrast(1.15); }
+  .th-digital { --accent: #39ff88; --accent2: #39ff88; --ink: #d8ffe6; --font: 'Orbitron', sans-serif; --mfont: 'Orbitron', sans-serif; --body: 'Orbitron', sans-serif; }
+  .th-digital .marquee { font-size: 5vmin; }
+  .th-drivein { --accent: #ff7a59; --accent2: #ffd166; --font: 'Righteous', sans-serif; --mfont: 'Monoton', sans-serif; }
+  .th-drivein .stage { background: linear-gradient(180deg, rgba(255,122,89,.12), transparent 40%, rgba(17,6,40,.4)); }
+  .th-minimal { --accent: rgba(255,255,255,.8); --accent2: #fff; --font: 'Inter', sans-serif; --mfont: 'Inter', sans-serif; }
+  .th-minimal .marquee { display: none; } .th-minimal .title { font-weight: 600; font-size: 4vmin; }
 </style>
 </head>
 <body>
-<div id="bg"></div>
-<div class="stage">
-  <div class="marquee idle" id="marquee">ON DEMAND</div>
-  <div class="poster"><img id="poster" alt=""></div>
-  <div class="info">
-    <div class="title" id="title"></div>
-    <div class="meta" id="meta"></div>
-    <div class="bar" id="barWrap" style="display:none"><div id="bar"></div></div>
-    <div class="times" id="times"></div>
+<div id="root">
+  <div id="bg"></div>
+  <canvas id="rain"></canvas>
+  <div class="stage">
+    <div class="marquee" id="marquee"><div class="bulbs" id="bulbs"></div><div class="mtext" id="mtext">NOW SHOWING</div></div>
+    <div class="art" id="art"><div class="corner-label" id="label"></div><div class="slot" id="slotA"></div><div class="slot out" id="slotB"></div></div>
+    <div class="side" id="side">
+      <div class="info" id="info">
+        <img class="logoimg" id="logo" alt="">
+        <div class="title" id="title"></div>
+        <div class="tagline" id="tagline"></div>
+        <div class="meta" id="meta"></div>
+        <div class="chips" id="chips"></div>
+        <div class="overview" id="overview"></div>
+        <div class="cast" id="cast"></div>
+        <div class="tall" id="tall"></div>
+        <div class="progress" id="progress"><div class="bar"><div id="bar"></div></div><div class="times"><span id="t1"></span><span id="t2"></span></div></div>
+      </div>
+    </div>
   </div>
+  <div class="wall" id="wall"><div></div><div></div><div></div><div></div></div>
+  <div class="bubble" id="bubble"></div>
+  <div class="clock" id="clock"></div>
+  <div class="ticker"><span id="tickerText"></span></div>
+  <div id="dim"></div>
 </div>
 <script>
-const KEY = new URLSearchParams(location.search).get('key') || '';
-const withKey = (u) => (!u ? '' : /^https?:/.test(u) ? u : u + (KEY ? (u.includes('?') ? '&' : '?') + 'key=' + encodeURIComponent(KEY) : ''));
+const Q = new URLSearchParams(location.search);
+const KEY = Q.get('key') || '';
+const PROFILE = Q.get('profile') || 'default';
+const PREVIEW = Q.get('preview') === '1';
+const withKey = (u) => (!u ? '' : /^(https?:|data:|blob:)/.test(u) ? u : u + (KEY ? (u.includes('?') ? '&' : '?') + 'key=' + encodeURIComponent(KEY) : ''));
 const api = (p) => fetch(withKey(p)).then((r) => (r.ok ? r.json() : Promise.reject(r.status)));
 const $ = (id) => document.getElementById(id);
-const clock = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? `${h}:${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : `${m}:${String(s % 60).padStart(2, '0')}`; };
+const root = $('root');
+const clockText = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? `${h}:${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : `${m}:${String(s % 60).padStart(2, '0')}`; };
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-// Landscape screens put the marquee and details beside the poster.
-if (matchMedia('(orientation: landscape)').matches) {
-  const side = document.createElement('div'); side.className = 'side';
-  side.append($('marquee'), document.querySelector('.info'));
-  document.querySelector('.stage').append(side);
+let P = null;           // the look
+let lookKey = '';
+let mode = '';          // playing | idle
+let idleList = [], idleAt = 0, idleIdx = 0, lastSwap = 0, nowKey = '';
+
+// ---- applying a look ----
+function applyLook(p) {
+  const key = JSON.stringify(p);
+  if (key === lookKey) return;
+  lookKey = key; P = p;
+  const rot = Number(p.rotate) || 0;
+  const w = rot ? innerHeight : innerWidth, h = rot ? innerWidth : innerHeight;
+  const layout = p.layout === 'auto' ? (w > h * 2.4 ? 'bar' : w > h ? 'landscape' : 'portrait') : p.layout;
+  const frameStyle = p.frame === 'theme' ? ({ marquee: 'bulbs', artdeco: 'deco', neon: 'neon', playbill: 'readerboard', modern: 'none', noir: 'deco', digital: 'rain', drivein: 'bulbs', minimal: 'none' }[p.theme] || 'bulbs') : p.frame;
+  root.className = [
+    'th-' + p.theme, 'f-' + frameStyle, 'frame-' + frameStyle, 'anim-' + p.frameAnim, 't-' + (p.idle?.transition || 'fade'), 'p-' + (p.progress || 'bar'),
+    'fit-' + (p.fit || 'contain'), rot === 90 ? 'rot90' : rot === 270 ? 'rot270' : '',
+    layout === 'landscape' ? 'row-layout landscape' : layout === 'bar' ? 'is-bar landscape' : layout === 'wall' ? 'is-wall' + (w > h ? ' landscape' : '') : '',
+    p.show?.clock ? 'show-clock' : '', p.show?.ticker ? 'show-ticker' : '', p.show?.marquee === false ? 'hide-marquee' : '', p.show?.backdrop === false ? 'no-backdrop' : '',
+  ].filter(Boolean).join(' ');
+  root.style.setProperty('--zoom', (Number(p.zoom) || 100) / 100);
+  if (p.accent) root.style.setProperty('--accent', p.accent); else root.style.removeProperty('--accent');
+  if (p.font) { root.style.setProperty('--font', `'${p.font}'`); root.style.setProperty('--mfont', `'${p.font}'`); } else { root.style.removeProperty('--font'); root.style.removeProperty('--mfont'); }
+  $('tickerText').textContent = p.ticker || '';
+  // In "bar" and "landscape" layouts the marquee and details sit beside the poster.
+  const side = $('side');
+  if (/row-layout|is-bar/.test(root.className)) { side.prepend($('marquee')); } else { document.querySelector('.stage').prepend($('marquee')); }
+  setTimeout(buildBulbs, 50);
+  if (frameStyle === 'rain') startRain(); else stopRain();
+  idleAt = 0; // new look: fetch the rotation again
 }
 
-let shown = '', idle = [], idleAt = 0, idleIndex = 0, mode = '', lastIdle = 0;
-function show(src, bg) {
-  if (src === shown) return;
-  shown = src;
-  const img = $('poster');
-  img.classList.remove('on');
-  const next = new Image();
-  next.onload = () => { img.src = src; img.classList.add('on'); };
-  next.src = src;
-  $('bg').style.backgroundImage = bg ? `url("${bg}")` : `url("${src}")`;
+// Long marquee words shrink to fit the screen instead of being cut off.
+function fitMarquee() {
+  const m = $('marquee');
+  m.style.fontSize = '';
+  const max = (m.parentElement.clientWidth || root.clientWidth) * 0.96;
+  let size = parseFloat(getComputedStyle(m).fontSize);
+  for (let i = 0; i < 30 && m.offsetWidth > max && size > 10; i++) { size *= 0.93; m.style.fontSize = size + 'px'; }
+}
+
+function buildBulbs() {
+  fitMarquee();
+  const m = $('marquee'), b = $('bulbs');
+  b.innerHTML = '';
+  if (!root.classList.contains('f-bulbs')) return;
+  const r = m.getBoundingClientRect();
+  const W = m.offsetWidth, H = m.offsetHeight;
+  const gap = Math.max(18, Math.min(W, H) / 4.5);
+  const pts = [];
+  const nx = Math.max(4, Math.round(W / gap)), ny = Math.max(2, Math.round(H / gap));
+  for (let i = 0; i <= nx; i++) { pts.push([i / nx * W, 6]); pts.push([i / nx * W, H - 6]); }
+  for (let j = 1; j < ny; j++) { pts.push([6, j / ny * H]); pts.push([W - 6, j / ny * H]); }
+  for (const [x, y] of pts) { const d = document.createElement('i'); d.className = 'bulb'; d.style.left = x + 'px'; d.style.top = y + 'px'; b.append(d); }
+}
+
+// ---- digital rain ----
+let rainTimer = null;
+function startRain() {
+  if (rainTimer) return;
+  const c = $('rain'), x = c.getContext('2d');
+  const size = () => { c.width = root.clientWidth; c.height = root.clientHeight; };
+  size();
+  const cols = Math.ceil(c.width / 18); const drops = Array(cols).fill(0).map(() => Math.random() * -50);
+  rainTimer = setInterval(() => {
+    x.fillStyle = 'rgba(0,0,0,.08)'; x.fillRect(0, 0, c.width, c.height);
+    x.fillStyle = getComputedStyle(root).getPropertyValue('--accent') || '#39ff88'; x.font = '16px monospace';
+    drops.forEach((y, i) => { x.fillText(String.fromCharCode(0x30a0 + Math.random() * 96), i * 18, y * 18); drops[i] = y * 18 > c.height && Math.random() > .975 ? 0 : y + 1; });
+  }, 60);
+}
+function stopRain() { clearInterval(rainTimer); rainTimer = null; }
+
+// ---- showing a poster (two slots, so it can fade/slide/flip between them) ----
+let front = 'slotA';
+function mediaEl(src, video) {
+  if (video) {
+    const v = document.createElement('video'); v.src = withKey(src); v.autoplay = true; v.muted = true; v.loop = true; v.playsInline = true;
+    v.addEventListener('loadedmetadata', () => v.videoHeight && v.style.setProperty('--ar', v.videoWidth / v.videoHeight));
+    return v;
+  }
+  const i = new Image();
+  i.addEventListener('load', () => i.naturalHeight && i.style.setProperty('--ar', i.naturalWidth / i.naturalHeight));
+  i.src = withKey(src); return i;
+}
+function showPoster(src, video, key) {
+  if (!src || key === nowKey) return;
+  nowKey = key;
+  const el = mediaEl(src, video);
+  const ready = () => {
+    const back = front === 'slotA' ? 'slotB' : 'slotA';
+    const b = $(back), f = $(front);
+    b.innerHTML = ''; b.append(el);
+    b.classList.add('out', 'entering'); b.classList.remove('leaving');
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      b.classList.remove('out', 'entering');
+      f.classList.add('out', 'leaving');
+      setTimeout(() => { f.innerHTML = ''; f.classList.remove('leaving'); }, 1300);
+    }));
+    front = back;
+    if (P?.show?.dynamicColor !== false && !video) tint(el);
+  };
+  if (video) { el.addEventListener('loadeddata', ready, { once: true }); el.addEventListener('error', ready, { once: true }); }
+  else if (el.complete) ready(); else { el.onload = ready; el.onerror = ready; }
+}
+function setBackdrop(src) { $('bg').style.backgroundImage = src ? `url("${withKey(src)}")` : 'none'; }
+
+// The poster's main colour tints the progress bar (only for pictures from this server).
+function tint(img) {
+  try {
+    const c = document.createElement('canvas'); c.width = c.height = 24;
+    const x = c.getContext('2d'); x.drawImage(img, 0, 0, 24, 24);
+    const d = x.getImageData(0, 0, 24, 24).data; let r = 0, g = 0, b = 0, n = 0;
+    for (let i = 0; i < d.length; i += 4) { const s = Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]); if (s > 40) { r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; } }
+    if (n > 10) root.style.setProperty('--accent2', `rgb(${r / n | 0},${g / n | 0},${b / n | 0})`);
+  } catch {}
+}
+
+function setInfo({ title, logo, tagline, meta, chips, overview, cast }) {
+  const s = P.show || {};
+  $('title').textContent = title || '';
+  $('title').style.display = s.title === false ? 'none' : '';
+  $('logo').style.display = 'none';
+  $('tagline').textContent = s.tagline === false ? '' : tagline || '';
+  $('meta').textContent = s.meta === false ? '' : meta || '';
+  $('chips').innerHTML = (chips || []).map((c) => `<span class="chip ${c.gold ? 'gold' : ''}">${esc(c.text)}</span>`).join('');
+  $('overview').textContent = s.overview ? overview || '' : '';
+  $('cast').innerHTML = s.cast && cast?.length ? cast.slice(0, 5).map((c) => `<div>${c.photo ? `<img src="${esc(withKey(c.photo))}" alt="">` : ''}${esc(c.name)}</div>`).join('') : '';
+}
+function setMarquee(text, color) {
+  $('mtext').textContent = text;
+  const prev = $('marquee').dataset.t;
+  $('marquee').dataset.t = text;
+  if (prev !== text) setTimeout(buildBulbs, 30);
+}
+
+// ---- what's playing ----
+function renderPlaying(np) {
+  mode = 'playing';
+  const s = P.show || {}, t = P.texts || {};
+  setMarquee(np.state === 'paused' ? t.paused : np.type === 'live' ? t.live : t.playing);
+  $('label').style.display = 'none';
+  showPoster(np.poster || np.backdrop, np.video, 'np:' + (np.poster || np.title));
+  setBackdrop(np.backdrop || np.poster);
+  const title = np.type === 'episode' && np.seriesTitle ? np.seriesTitle : np.title;
+  const bits = [];
+  if (np.type === 'episode') bits.push(`S${np.season} · E${np.episode}  ${np.title}`);
+  if (np.channel) bits.push(np.channel);
+  if (np.year) bits.push(np.year);
+  if (np.runtimeMinutes) bits.push(`${Math.floor(np.runtimeMinutes / 60) ? Math.floor(np.runtimeMinutes / 60) + 'h ' : ''}${np.runtimeMinutes % 60}m`);
+  if (np.genres?.length) bits.push(np.genres.slice(0, 3).join(' / '));
+  const chips = [];
+  if (s.ratings !== false) { if (np.rating) chips.push({ text: np.rating }); if (np.score) chips.push({ text: '★ ' + Number(np.score).toFixed(1), gold: true }); }
+  if (s.badges !== false) (np.badges || []).forEach((b) => chips.push({ text: b, gold: /Dolby|4K|HDR|DTS/.test(b) }));
+  setInfo({ title, tagline: np.tagline, meta: bits.join('   •   '), chips, overview: np.overview, cast: np.cast });
+  const has = np.duration > 0;
+  $('progress').style.visibility = has ? 'visible' : 'hidden';
+  const left = has ? np.duration - np.position : 0;
+  const ends = new Date(Date.now() + left * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  $('bar').style.width = has ? `${Math.round((np.progress || 0) * 100)}%` : '0';
+  $('t1').textContent = has ? clockText(np.position) : '';
+  $('t2').textContent = has ? (s.endsAt !== false ? `−${clockText(left)}  ·  ends ${ends}` : `−${clockText(left)}`) : '';
+  $('tall').style.display = has && P.progress === 'tall' ? 'block' : 'none';
+  $('tall').innerHTML = has ? `${Math.ceil(left / 60)} MIN<small>REMAINING${s.endsAt !== false ? ' · ENDS ' + ends : ''}</small>` : '';
+  $('bubble').classList.toggle('on', has);
+  $('bubble').textContent = has ? `${Math.ceil(left / 60)} min left${s.endsAt !== false ? ' · ends ' + ends : ''}` : '';
+  if (root.classList.contains('is-wall')) { root.classList.remove('is-wall'); root.dataset.wall = '1'; }
+}
+
+// ---- the rotation when nothing is playing ----
+async function renderIdle() {
+  if (root.dataset.wall === '1') { root.classList.add('is-wall'); delete root.dataset.wall; }
+  if (mode !== 'idle') { mode = 'idle'; lastSwap = 0; }
+  if (!idleList.length || Date.now() - idleAt > 10 * 60e3) {
+    try { idleList = await api(`/api/frame/idle?profile=${encodeURIComponent(PROFILE)}`); } catch { idleList = []; }
+    idleAt = Date.now(); idleIdx = 0;
+  }
+  $('bubble').classList.remove('on');
+  $('progress').style.visibility = 'hidden'; $('tall').style.display = 'none';
+  if (!idleList.length) { setMarquee(P.texts?.idle || ''); setInfo({ title: 'PirateTV', meta: 'Add posters on the server page › Poster Frame' }); return; }
+  const secs = Math.max(5, Number(P.idle?.seconds) || 30);
+  if (root.classList.contains('is-wall')) return renderWall(secs);
+  if (Date.now() - lastSwap < secs * 1000) return;
+  lastSwap = Date.now();
+  const it = idleList[idleIdx++ % idleList.length];
+  setMarquee(it.soon ? (P.texts?.soon || 'COMING SOON') : (P.texts?.idle || ''));
+  const label = it.soon ? (it.releaseText ? 'IN THEATERS ' + it.releaseText.toUpperCase() : '') : it.label && !it.custom ? it.label.toUpperCase() : '';
+  $('label').textContent = label; $('label').style.display = label ? 'block' : 'none';
+  showPoster(it.poster, it.video, 'idle:' + it.poster);
+  setBackdrop(it.backdrop || (it.video ? '' : it.poster));
+  if (P.idle?.info === false || it.custom) { setInfo({ title: it.custom ? '' : '' }); return; }
+  const chips = [];
+  if (P.show?.ratings !== false) { if (it.rating) chips.push({ text: it.rating }); if (it.score) chips.push({ text: '★ ' + Number(it.score).toFixed(1), gold: true }); }
+  setInfo({ title: it.title, tagline: it.tagline, meta: [it.year, it.type === 'series' ? 'Series' : it.type === 'movie' ? 'Movie' : '', (it.genres || []).slice(0, 2).join(' / ')].filter(Boolean).join('   •   '), chips, overview: it.overview });
+}
+
+let wallNext = 0, wallSlot = 0;
+function renderWall(secs) {
+  const cells = [...$('wall').children];
+  if (!cells[0].firstChild) { cells.forEach((c) => { const it = idleList[idleIdx++ % idleList.length]; c.innerHTML = ''; c.append(mediaEl(it.poster, it.video)); }); wallNext = Date.now(); return; }
+  // One poster changes at a time, a quarter of the interval apart.
+  if (Date.now() < wallNext) return;
+  wallNext = Date.now() + secs * 250;
+  const c = cells[wallSlot++ % 4]; const it = idleList[idleIdx++ % idleList.length];
+  const el = mediaEl(it.poster, it.video); el.style.opacity = 0;
+  const go = () => { c.innerHTML = ''; c.append(el); requestAnimationFrame(() => (el.style.opacity = 1)); };
+  if (it.video) el.addEventListener('loadeddata', go, { once: true }); else el.onload = go;
+}
+
+// ---- dimming at night ----
+function dim() {
+  const d = P?.dim;
+  let on = false;
+  if (d?.on) {
+    const n = new Date(); const t = n.getHours() * 60 + n.getMinutes();
+    const [fh, fm] = String(d.from).split(':').map(Number), [th, tm] = String(d.to).split(':').map(Number);
+    const a = fh * 60 + fm, b = th * 60 + tm;
+    on = a <= b ? t >= a && t < b : t >= a || t < b;
+  }
+  $('dim').style.opacity = on ? Math.min(.95, 1 - (Number(d.level) || 35) / 100) : 0;
 }
 
 async function tick() {
-  let np = null;
-  try { np = await api('/api/nowplaying'); } catch {}
-  const m = $('marquee');
-  if (np && np.state !== 'stopped' && np.title) {
-    mode = 'playing';
-    m.className = 'marquee ' + np.state;
-    m.textContent = np.state === 'paused' ? 'INTERMISSION' : np.type === 'live' ? 'LIVE NOW' : 'NOW SHOWING';
-    show(np.poster || np.backdrop || '', np.backdrop);
-    $('title').textContent = np.type === 'episode' && np.seriesTitle ? np.seriesTitle : np.title;
-    const bits = [];
-    if (np.type === 'episode') bits.push(`S${np.season}·E${np.episode}  ${np.title}`);
-    if (np.channel) bits.push(np.channel);
-    if (np.year) bits.push(np.year);
-    if (np.rating) bits.push(np.rating);
-    if (np.genres?.length) bits.push(np.genres.slice(0, 2).join(' / '));
-    $('meta').textContent = bits.join('  •  ');
-    if (np.duration > 0) {
-      $('barWrap').style.display = '';
-      $('bar').style.width = `${Math.round((np.progress || 0) * 100)}%`;
-      $('times').textContent = `${clock(np.position)} / ${clock(np.duration)}  ·  ends ${new Date(Date.now() + (np.duration - np.position) * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
-    } else { $('barWrap').style.display = 'none'; $('times').textContent = ''; }
-    return;
-  }
-  // Nothing playing: a new poster from your library every 30 seconds.
-  m.className = 'marquee idle'; m.textContent = 'ON DEMAND';
-  $('barWrap').style.display = 'none'; $('times').textContent = '';
-  if (!idle.length || Date.now() - idleAt > 10 * 60e3) { try { idle = await api('/api/nowshowing/idle'); idleIndex = 0; } catch { idle = []; } idleAt = Date.now(); }
-  if (!idle.length) { $('title').textContent = 'PirateTV'; $('meta').textContent = ''; return; }
-  if (mode !== 'idle' || Date.now() - lastIdle > 30e3) {
-    mode = 'idle';
-    const p = idle[idleIndex++ % idle.length];
-    lastIdle = Date.now();
-    show(withKey(p.poster), withKey(p.backdrop));
-    $('title').textContent = p.title;
-    $('meta').textContent = [p.year, p.rating, p.type === 'series' ? 'Series' : 'Movie'].filter(Boolean).join('  •  ');
-  }
+  let st = null;
+  try { st = await api(`/api/frame/state?profile=${encodeURIComponent(PROFILE)}`); } catch { return; }
+  applyLook(st.profile);
+  $('clock').textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  dim();
+  if (st.now) renderPlaying(st.now); else await renderIdle();
 }
 tick();
-setInterval(tick, 3000);
+setInterval(tick, PREVIEW ? 2000 : 3000);
+addEventListener('resize', () => { lookKey = ''; });
+// Keep the screen awake where the browser allows it.
+try { navigator.wakeLock?.request('screen').catch(() => {}); } catch {}
 </script>
 </body>
 </html>

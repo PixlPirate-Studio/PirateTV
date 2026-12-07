@@ -29,6 +29,9 @@ export function snapshot() {
   const live = current.state === 'playing' ? current.position + (Date.now() - current.at) / 1000 : current.position;
   return {
     state: current.state, // playing | paused | stopped
+    id: i?.id || null,
+    source: i?.source || null,
+    seriesId: i?.seriesId || null,
     since: new Date(current.at).toISOString(),
     type: i ? typeGroup(i.type, i.source) : null,
     // For live TV, the show on now (the channel goes in "channel").
