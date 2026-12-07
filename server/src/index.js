@@ -249,8 +249,16 @@ app.post('/api/jf/delete', wrap(async (req, res) => {
 }));
 app.post('/api/jf/played', wrap(async (req, res) => { await jelly.setPlayed(req.body.id, req.body.played ?? true); jelly.clearBrowseCache(); res.json({ ok: true }); }));
 app.post('/api/jf/favorite', wrap(async (req, res) => { await jelly.setFavorite(req.body.id, req.body.favorite ?? true); jelly.clearBrowseCache(); res.json({ ok: true }); }));
+// Where each letter starts (A–Z jump bar on the Movies, Shows and Music pages).
+app.get('/api/library/:kind/letters', wrap(async (req, res) => res.json(req.params.kind === 'music'
+  ? music.artistLetters({ genre: req.query.genre || '' })
+  : await jelly.libraryLetters(req.params.kind, { parentId: req.query.parentId || '', genre: req.query.genre || '', unwatched: req.query.unwatched === '1' }))));
 app.get('/api/library/:kind', wrap(async (req, res) => req.params.kind === 'music'
-  ? res.json(music.albums({ sort: req.query.sort || 'SortName', start: Number(req.query.start) || 0, limit: Math.min(200, Number(req.query.limit) || 60), genre: req.query.genre || '' }))
+  ? res.json(req.query.parentId
+    ? music.albums({ sort: req.query.sort || 'SortName', start: Number(req.query.start) || 0, limit: Math.min(200, Number(req.query.limit) || 60), genre: req.query.genre || '', artist: req.query.parentId })
+    : req.query.view === 'albums'
+      ? music.albums({ sort: req.query.sort || 'SortName', start: Number(req.query.start) || 0, limit: Math.min(200, Number(req.query.limit) || 60), genre: req.query.genre || '' })
+      : music.artists({ sort: req.query.sort || 'SortName', start: Number(req.query.start) || 0, limit: Math.min(200, Number(req.query.limit) || 60), genre: req.query.genre || '' }))
   : res.json(await jelly.library(req.params.kind, {
   start: Number(req.query.start) || 0, limit: Math.min(200, Number(req.query.limit) || 60), sort: req.query.sort || 'SortName',
   parentId: req.query.parentId || '', genre: req.query.genre || '', unwatched: req.query.unwatched === '1', order: req.query.order || '',

@@ -144,13 +144,56 @@ const asTrack = (t) => ({
   poster: `/api/music/art/${t.albumId}`, thumb: `/api/music/art/${t.albumId}`,
 });
 
-export function albums({ sort = 'SortName', start = 0, limit = 60, genre = '' } = {}) {
+const artistName = (a) => a.artist || 'Unknown Artist';
+export const artistId = (name) => 'ar' + hash('artist:' + String(name).toLowerCase());
+const sortable = (s) => String(s || '').replace(/^(the|a|an)\s+/i, '');
+
+/** Every artist (by album artist), each with the cover of one of their albums. */
+function artistList({ sort = 'SortName', genre = '' } = {}) {
+  const m = new Map();
+  for (const a of albumsMap().values()) {
+    if (genre && (a.genre || '').toLowerCase() !== genre.toLowerCase()) continue;
+    const name = artistName(a);
+    const id = artistId(name);
+    let x = m.get(id);
+    if (!x) { x = { id, name, albums: 0, added: 0, cover: a.id }; m.set(id, x); }
+    x.albums += 1;
+    if (a.added > x.added) { x.added = a.added; x.cover = a.id; }
+  }
+  const list = [...m.values()];
+  if (sort === 'DateCreated') list.sort((a, b) => b.added - a.added);
+  else if (sort === 'Random') list.sort(() => Math.random() - 0.5);
+  else list.sort((a, b) => sortable(a.name).localeCompare(sortable(b.name)));
+  return list;
+}
+export function artists({ sort = 'SortName', start = 0, limit = 60, genre = '' } = {}) {
+  return artistList({ sort, genre }).slice(start, start + limit).map((x) => ({
+    id: x.id, source: 'music', type: 'artist', title: x.name, overview: x.albums === 1 ? '1 album' : `${x.albums} albums`,
+    poster: `/api/music/art/${x.cover}`, thumb: `/api/music/art/${x.cover}`,
+  }));
+}
+export function artistLetters({ genre = '' } = {}) {
+  const out = {};
+  artistList({ genre }).forEach((x, i) => {
+    const c = sortable(x.name).charAt(0).toUpperCase();
+    const k = /[A-Z]/.test(c) ? c : '#';
+    if (out[k] == null) out[k] = i;
+  });
+  return out;
+}
+
+export function albums({ sort = 'SortName', start = 0, limit = 60, genre = '', artist = '' } = {}) {
   let list = [...albumsMap().values()];
+  if (artist) {
+    list = list.filter((a) => artistId(artistName(a)) === artist);
+    // An artist's albums: newest first unless you pick another order.
+    if (sort === 'SortName') list.sort((a, b) => (b.year || 0) - (a.year || 0) || a.title.localeCompare(b.title));
+  }
   if (genre) list = list.filter((a) => (a.genre || '').toLowerCase() === genre.toLowerCase());
   if (sort === 'DateCreated') list.sort((a, b) => b.added - a.added);
   else if (sort === 'PremiereDate') list.sort((a, b) => (b.year || 0) - (a.year || 0));
   else if (sort === 'Random') list.sort(() => Math.random() - 0.5);
-  else list.sort((a, b) => a.artist.localeCompare(b.artist) || a.title.localeCompare(b.title));
+  else if (!artist) list.sort((a, b) => a.artist.localeCompare(b.artist) || a.title.localeCompare(b.title));
   return list.slice(start, start + limit).map(asAlbum);
 }
 
@@ -160,6 +203,7 @@ export function album(id) {
   const a = albumsMap().get(id);
   if (!a) throw new Error('Album not found');
   const list = a.tracks.sort((x, y) => (x.disc - y.disc) || ((x.track || 999) - (y.track || 999)) || x.title.localeCompare(y.title));
+  warmLoudness(list.map((t) => t.id)); // so every song in it starts at an even volume
   return { item: asAlbum(a), tracks: list.map(asTrack), seasons: [], similar: [] };
 }
 
@@ -205,10 +249,49 @@ async function playableFile(t) {
 
 export function track(id) { return trackById(id); }
 
+// ---- even volume (like Apple Music's Sound Check) ---------------------------
+// Most songs are mastered very loud. Each song is measured once (its loudness in LUFS) and the
+// Apple TV turns it down to a common level, so nothing sounds boosted and songs match each other.
+const TARGET_LUFS = -16;
+let loud = readJson(cacheFile('loudness.json'), {}); // track id -> LUFS
+let loudSave = null;
+const measuring = new Map();
+function measure(t) {
+  if (loud[t.id] != null) return Promise.resolve(loud[t.id]);
+  if (!measuring.has(t.id)) {
+    measuring.set(t.id, new Promise((resolve) => {
+      execFile('ffmpeg', ['-hide_banner', '-nostats', '-i', t.path, '-map', '0:a:0', '-af', 'ebur128=framelog=quiet', '-f', 'null', '-'], { timeout: 60000, maxBuffer: 8 * 1024 * 1024 }, (err, out, errOut) => {
+        measuring.delete(t.id);
+        const m = String(errOut || '').match(/I:\s+(-?[\d.]+) LUFS/g);
+        const v = m ? parseFloat(m[m.length - 1].replace(/[^\d.-]/g, '')) : NaN;
+        if (Number.isFinite(v) && v > -70) {
+          loud[t.id] = v;
+          clearTimeout(loudSave);
+          loudSave = setTimeout(() => writeJson(cacheFile('loudness.json'), loud), 2000);
+          resolve(v);
+        } else resolve(null);
+      });
+    }));
+  }
+  return measuring.get(t.id);
+}
+/** How loud to play a song on the Apple TV (1 = as is). Only ever turns songs down. */
+async function volumeFor(t) {
+  const wait = new Promise((r) => setTimeout(() => r(null), 5000));
+  const lufs = await Promise.race([measure(t), wait]);
+  if (lufs == null) return null;
+  return Math.max(0.1, Math.min(1, Math.pow(10, (TARGET_LUFS - lufs) / 20)));
+}
+/** Measure songs ahead of time (the next ones in an album or queue). */
+export function warmLoudness(ids = []) {
+  (async () => { for (const id of ids.slice(0, 30)) { const t = trackById(id); if (t) await measure(t); } })().catch(() => {});
+}
+
 export async function playInfo(id) {
   const t = trackById(id);
   if (!t) throw new Error('Song not found');
-  return { url: `/api/music/track/${id}/stream`, isAudio: true, title: t.title };
+  const volume = await volumeFor(t).catch(() => null);
+  return { url: `/api/music/track/${id}/stream`, isAudio: true, title: t.title, volume, loudness: loud[t.id] ?? null };
 }
 
 export async function stream(req, res, id) {

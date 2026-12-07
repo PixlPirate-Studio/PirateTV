@@ -48,7 +48,7 @@ const FIELDS = 'Overview,ProviderIds,Genres,OfficialRating,CommunityRating,Produ
 export function normalize(i) {
   const backdropId = i.BackdropImageTags?.length ? i.Id : (i.ParentBackdropItemId || i.SeriesId || null);
   // Jellyfin forgets where you stopped if it's in the first few minutes, so PirateTV keeps its own note too.
-  const mine = !i.UserData?.Played && !i.UserData?.PlaybackPositionTicks ? localPosition(i.Id) : 0;
+  const mine = !i.UserData?.PlaybackPositionTicks ? localPosition(i.Id) : 0;
   const pct = i.UserData?.PlayedPercentage || (mine && i.RunTimeTicks ? (mine * 1e7 / i.RunTimeTicks) * 100 : 0);
   return {
     id: i.Id,
@@ -140,7 +140,7 @@ export async function homeRows() {
   const libs = (await safe(libraries())).filter((l) => !l.hidden);
   const videoLibs = libs.filter((l) => ['movies', 'tvshows', 'mixed', 'homevideos'].includes(l.type));
   const [resume, nextUp, perLib, featured] = await Promise.all([
-    safe(jf(`/Users/${u}/Items/Resume?Limit=20&MediaTypes=Video&${q}`).then((r) => r.Items.map(normalize))),
+    safe(jf(`/Users/${u}/Items/Resume?Limit=20&MediaTypes=Video&${q}`).then((r) => withLocalResume(r.Items.map(normalize)))),
     safe(jf(`/Shows/NextUp?UserId=${u}&Limit=20&${q}`).then((r) => r.Items.map(normalize))),
     Promise.all(libs.map((l) => safe(jf(`/Users/${u}/Items/Latest?ParentId=${l.id}&Limit=24&GroupItems=true&${q}`).then((r) => ({ lib: l, items: r.map(normalize) }))))),
     Promise.all(videoLibs.map((l) => safe(items(`ParentId=${l.id}&IncludeItemTypes=Movie,Series&Recursive=true&SortBy=Random&HasOverview=true&ImageTypes=Backdrop&Limit=3`)))),
@@ -346,7 +346,7 @@ export async function browse(kind = 'home') {
     const anchorTitle = anchors[0]?.title || null;
 
     const [resume, nextUp, mine, fresh, top, topShows, because, again, acclaimed, ...genreRows] = await Promise.all([
-      kind === 'shows' ? [] : safe(jf(`/Users/${u}/Items/Resume?Limit=20&MediaTypes=Video&${q}`).then((r) => notHidden(r.Items.map(normalize)).filter((i) => kind !== 'movies' || i.type === 'movie'))),
+      kind === 'shows' ? [] : safe(jf(`/Users/${u}/Items/Resume?Limit=20&MediaTypes=Video&${q}`).then((r) => withLocalResume(r.Items.map(normalize), kind)).then((l) => notHidden(l).filter((i) => kind !== 'movies' || i.type === 'movie'))),
       kind === 'movies' ? [] : safe(jf(`/Shows/NextUp?UserId=${u}&Limit=20&${q}`).then((r) => notHidden(r.Items.map(normalize)))),
       safe(myList(kind, 30)),
       safe(inLibs(`IncludeItemTypes=${type}&SortBy=DateCreated&SortOrder=Descending`, 24)),
@@ -403,6 +403,24 @@ export async function library(kind, { start = 0, limit = 60, sort = 'SortName', 
   const order = dir === 'asc' ? 'Ascending' : dir === 'desc' ? 'Descending' : sort === 'SortName' ? 'Ascending' : 'Descending';
   const extra = (parentId ? `&ParentId=${parentId}` : '') + (genre ? `&Genres=${encodeURIComponent(genre)}` : '') + (unwatched ? '&IsPlayed=false' : '');
   return notHidden(await items(`IncludeItemTypes=${type}&Recursive=true&SortBy=${sort}&SortOrder=${order}&StartIndex=${start}&Limit=${limit}${extra}`));
+}
+
+// Where each letter starts in the A–Z list (for the jump-to-letter bar).
+export function letterIndex(names) {
+  const out = {};
+  names.forEach((n, i) => {
+    const c = String(n || '').trim().charAt(0).toUpperCase();
+    const k = /[A-Z]/.test(c) ? c : '#';
+    if (out[k] == null) out[k] = i;
+  });
+  return out;
+}
+export async function libraryLetters(kind, { parentId = '', genre = '', unwatched = false } = {}) {
+  const type = { movies: 'Movie', shows: 'Series' }[kind] || 'Movie,Series';
+  const extra = (parentId ? `&ParentId=${parentId}` : '') + (genre ? `&Genres=${encodeURIComponent(genre)}` : '') + (unwatched ? '&IsPlayed=false' : '');
+  const u = await userId();
+  const r = await jf(`/Users/${u}/Items?IncludeItemTypes=${type}&Recursive=true&SortBy=SortName&SortOrder=Ascending&Fields=SortName&EnableImages=false&EnableUserData=false${extra}`);
+  return letterIndex((r.Items || []).map((i) => i.SortName || i.Name));
 }
 
 export async function genres(kind) {
@@ -795,6 +813,18 @@ export async function trailerSource(id) {
 
 // PirateTV's own note of where you stopped (seconds). Jellyfin ignores stops in the first 5% of a
 // movie (about 6 minutes), so anything past 30 seconds is remembered here as well.
+// Continue Watching also lists things PirateTV saw you stop part-way (in case Jellyfin missed it).
+async function withLocalResume(list, kind = 'home') {
+  const pos = getState().positions || {};
+  const have = new Set(list.map((i) => i.id));
+  const ids = Object.keys(pos).filter((id) => !have.has(id)).sort((a, b) => pos[b].at - pos[a].at).slice(0, 20);
+  if (!ids.length) return list;
+  let extra = [];
+  try { extra = await items(`Ids=${ids.join(',')}`); } catch { return list; }
+  extra = extra.filter((i) => (i.type === 'movie' || (i.type === 'episode' && kind !== 'movies')));
+  const at = (i) => pos[i.id]?.at || 0;
+  return [...list, ...extra.sort((a, b) => at(b) - at(a))].slice(0, 25);
+}
 function localPosition(id) {
   const p = getState().positions?.[id];
   return p && p.s >= 30 ? p.s : 0;
@@ -814,14 +844,23 @@ function rememberPosition(id, seconds, runtimeTicks) {
 }
 
 export async function reportProgress({ id, positionTicks, paused, playSession, mediaSourceId, event }) {
+  let runtime = 0;
   if (id && event !== 'start' && positionTicks > 0) {
     // On stop, check the runtime so a movie stopped during the credits isn't offered to resume.
-    if (event === 'stop') jf(`/Users/${await userId()}/Items/${id}`).then((i) => rememberPosition(id, positionTicks / 1e7, i.RunTimeTicks)).catch(() => rememberPosition(id, positionTicks / 1e7, 0));
-    else rememberPosition(id, positionTicks / 1e7, 0);
+    if (event === 'stop') runtime = await jf(`/Users/${await userId()}/Items/${id}`).then((i) => i.RunTimeTicks || 0).catch(() => 0);
+    rememberPosition(id, positionTicks / 1e7, runtime);
   }
   const body = JSON.stringify({ ItemId: id, PositionTicks: Math.round(positionTicks || 0), IsPaused: !!paused, PlaySessionId: playSession, MediaSourceId: mediaSourceId, CanSeek: true });
   const path = event === 'start' ? '/Sessions/Playing' : event === 'stop' ? '/Sessions/Playing/Stopped' : '/Sessions/Playing/Progress';
-  await jf(path, { method: 'POST', body });
+  try { await jf(path, { method: 'POST', body }); } catch (e) { console.warn(`Jellyfin didn't take the ${event} report:`, e.message); }
+  // Make sure Jellyfin keeps the spot even if it didn't recognise the play session.
+  if (event === 'stop' && id && positionTicks > 30e7 && !(runtime && positionTicks > runtime * 0.92)) {
+    const u = await userId();
+    const data = JSON.stringify({ PlaybackPositionTicks: Math.round(positionTicks), LastPlayedDate: new Date().toISOString() });
+    await jf(`/UserItems/${id}/UserData?userId=${u}`, { method: 'POST', body: data })
+      .catch(() => jf(`/Users/${u}/Items/${id}/UserData`, { method: 'POST', body: data }))
+      .catch((e) => console.warn("Couldn't save the spot in Jellyfin:", e.message));
+  }
 }
 
 export async function setPlayed(id, played) {

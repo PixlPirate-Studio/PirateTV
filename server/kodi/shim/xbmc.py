@@ -322,3 +322,45 @@ class Monitor:
 
 class RenderCapture:
     pass
+
+
+def getSupportedMedia(media):
+    # Kodi's list of file types it can play, by kind.
+    return {
+        'video': '.mp4|.mkv|.avi|.mov|.m4v|.ts|.m2ts|.webm|.flv|.wmv|.mpg|.mpeg|.m3u8|.strm',
+        'music': '.mp3|.m4a|.aac|.flac|.ogg|.opus|.wav|.wma',
+        'picture': '.jpg|.jpeg|.png|.gif|.bmp|.webp',
+    }.get(media, '')
+
+
+def getLocalizedString(id):
+    return ''
+
+
+def getInfoImage(label):
+    return ''
+
+
+def getDVDState():
+    return 1
+
+
+def startServer(typ, bStart, bWait=False):
+    return True
+
+
+def __getattr__(name):
+    # Anything else Kodi has that PirateTV doesn't: a harmless stand-in instead of a crash.
+    if name.startswith('__'):
+        raise AttributeError(name)
+    if name.isupper():
+        return 0  # constants like LOGWARNING, PLAYLIST_VIDEO, …
+    if name[:1].isupper():
+        class _Stand:  # a class Kodi has that PirateTV doesn't
+            def __init__(self, *a, **k): pass
+            def __getattr__(self, n):
+                if n.startswith('__'): raise AttributeError(n)
+                return lambda *a, **k: None
+        _Stand.__name__ = name
+        return _Stand
+    return lambda *a, **k: None

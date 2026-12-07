@@ -138,3 +138,21 @@ class Addon:
             def getStringList(self, k): return [x for x in a.getSetting(k).split(',') if x]
             def setStringList(self, k, v): a.setSetting(k, ','.join(v))
         return S()
+
+
+
+def __getattr__(name):
+    # Something Kodi has that PirateTV doesn't: a harmless stand-in instead of a crash.
+    if name.startswith('__'):
+        raise AttributeError(name)
+    if name.isupper():
+        return 0  # constants like LOGWARNING, PLAYLIST_VIDEO, …
+    if name[:1].isupper():
+        class _Stand:  # a class Kodi has that PirateTV doesn't
+            def __init__(self, *a, **k): pass
+            def __getattr__(self, n):
+                if n.startswith('__'): raise AttributeError(n)
+                return lambda *a, **k: None
+        _Stand.__name__ = name
+        return _Stand
+    return lambda *a, **k: None
