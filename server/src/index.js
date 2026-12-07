@@ -457,7 +457,9 @@ app.post('/api/play', wrap(async (req, res) => {
       // Many video sites refuse a link unless the request looks like it came from their own page,
       // so the server fetches it (with the site as the Referer and any headers the add-on gave).
       const hdrs = streamHeaders(s);
-      if (/\.m3u8(\?|$)/i.test(s.url) && !s.headers) return res.json(await extras({ url: s.url }));
+      // Playlists (HLS) with no special headers can go straight to the Apple TV, except Kodi add-on
+      // links, which often only work from the server's own connection.
+      if (/\.m3u8(\?|$)/i.test(s.url) && !s.headers && !/^plugin\./.test(s.addon || "")) return res.json(await extras({ url: s.url }));
       // Peek at the start of the link first: is it really a video, and what kind?
       const peek = await peekStream(s.url, hdrs);
       if (peek.refused) return res.status(502).json({ error: peek.refused });

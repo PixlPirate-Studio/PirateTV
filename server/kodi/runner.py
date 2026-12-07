@@ -72,6 +72,42 @@ for t in threading.enumerate():
     if t is not threading.current_thread() and not t.daemon:
         t.join(timeout=5)
 
+# The site often only sends the video to a visitor with the cookies the add-on picked up
+# (and the browser name it used), so pass those along with the video link.
+def _cookies_for(url):
+    import gc, http.cookiejar, glob
+    from urllib.parse import urlparse
+    host = (urlparse(url).hostname or '').lower()
+    jars = [o for o in gc.get_objects() if isinstance(o, http.cookiejar.CookieJar)]
+    for f in glob.glob(os.path.join(HOME, 'userdata', 'addon_data', '**', '*.lwp'), recursive=True) + \
+             glob.glob(os.path.join(HOME, 'userdata', 'addon_data', '**', 'cookies*'), recursive=True):
+        for cls in (http.cookiejar.LWPCookieJar, http.cookiejar.MozillaCookieJar):
+            try:
+                j = cls(f); j.load(ignore_discard=True, ignore_expires=True); jars.append(j); break
+            except Exception:
+                pass
+    found = {}
+    for j in jars:
+        try:
+            for c in j:
+                d = (c.domain or '').lstrip('.').lower()
+                if d and (host == d or host.endswith('.' + d)):
+                    found[c.name] = c.value
+        except Exception:
+            pass
+    return '; '.join('%s=%s' % kv for kv in found.items())
+
+r = state.get('resolved')
+if r and r.get('url', '').startswith('http'):
+    h = r.setdefault('headers', {})
+    if not any(k.lower() == 'cookie' for k in h):
+        try:
+            ck = _cookies_for(r['url'])
+            if ck:
+                h['Cookie'] = ck
+        except Exception:
+            pass
+
 result.update({k: state[k] for k in ('items', 'resolved', 'redirect', 'refresh', 'notes', 'category')})
 emit(result)
 sys.stdout.flush()

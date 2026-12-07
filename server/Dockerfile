@@ -3,7 +3,8 @@ FROM node:22-bookworm-slim
 # ffmpeg does the live TV / DVR / playback work; mesa drivers let it use AMD graphics (VA-API).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg mesa-va-drivers ca-certificates curl tini \
-    python3 python3-six python3-requests python3-websocket \
+    python3 python3-six python3-requests python3-websocket python3-pip \
+ && pip3 install --no-cache-dir --break-system-packages cloudscraper \
  && rm -rf /var/lib/apt/lists/* \
  && curl -L -o /usr/local/bin/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux \
  && chmod +x /usr/local/bin/yt-dlp
