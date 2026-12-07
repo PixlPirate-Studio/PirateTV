@@ -26,6 +26,12 @@ final class API {
         c.urlCache = URLCache(memoryCapacity: 80 * 1024 * 1024, diskCapacity: 400 * 1024 * 1024)
         return URLSession(configuration: c)
     }()
+    /// For starting playback, which can take a couple of minutes for a torrent.
+    private let slowSession: URLSession = {
+        let c = URLSessionConfiguration.default
+        c.timeoutIntervalForRequest = 150
+        return URLSession(configuration: c)
+    }()
 
     var base: String { serverURL.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/")) }
     var isSetUp: Bool { !base.isEmpty }
@@ -52,16 +58,17 @@ final class API {
         return url(path)
     }
 
-    private func request(_ path: String, method: String = "GET", body: Encodable? = nil) async throws -> Data {
+    private func request(_ path: String, method: String = "GET", body: Encodable? = nil, timeout: TimeInterval? = nil) async throws -> Data {
         guard isSetUp, let u = URL(string: base + path) else { throw APIError.notSetUp }
         var req = URLRequest(url: u)
+        if let timeout { req.timeoutInterval = timeout }
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if !accessKey.isEmpty { req.setValue(accessKey, forHTTPHeaderField: "X-PirateTV-Key") }
         if let body { req.httpBody = try JSONEncoder().encode(AnyEncodable(body)) }
         let data: Data, resp: URLResponse
         do {
-            (data, resp) = try await session.data(for: req)
+            (data, resp) = try await (timeout != nil ? slowSession : session).data(for: req)
         } catch let e as URLError {
             throw APIError.server("Couldn't reach PirateTV at \(base) (\(e.code.rawValue)): \(e.localizedDescription)")
         }
@@ -117,7 +124,14 @@ final class API {
         let id = (item.type == "episode" ? item.seriesId : nil) ?? item.id
         return try await get("/api/item/jellyfin/\(id)")
     }
-    func play(_ body: [String: AnyCodable]) async throws -> PlayInfo { try await post("/api/play", body) }
+    // Starting a torrent can take a while (the server has to find people sharing it), so wait longer.
+    func play(_ body: [String: AnyCodable]) async throws -> PlayInfo {
+        do {
+            return try JSONDecoder().decode(PlayInfo.self, from: try await request("/api/play", method: "POST", body: body, timeout: 150))
+        } catch APIError.server(let m) where m.contains("(-1001)") {
+            throw APIError.server("This took too long to start. For torrents it usually means few people are sharing it right now. Try another stream from the list.")
+        }
+    }
     func streams(type: String, id: String) async throws -> [StreamOption] { try await get("/api/streams/\(type)/\(API.esc(id))") }
     func setFavoriteChannel(_ id: String, _ on: Bool) async throws { try await send("/api/channels/\(id)/favorite", ["on": on]) }
     func setHiddenChannel(_ id: String, _ on: Bool) async throws { try await send("/api/channels/\(id)/hidden", ["on": on]) }
