@@ -31,7 +31,7 @@ struct PlayerScreen: View {
                 }
             }
             // A small red REC badge while the channel you're watching is being recorded.
-            if model.isRecordingThis && !model.showSubtitleSearch {
+            if model.isRecordingThis && model.showRecBadge && !model.showSubtitleSearch {
                 VStack {
                     HStack {
                         Spacer()
@@ -134,6 +134,15 @@ final class PlayerModel: NSObject, ObservableObject {
     private var channels: [Channel] = []   // the guide's channels, in order, for channel up/down
     @Published private(set) var recordingChannel: String?  // live channel you pressed Record on
     var isRecordingThis: Bool { recordingChannel != nil && recordingChannel == item?.channel?.id }
+    /// The red REC badge shows for a few seconds when a recording starts, then gets out of the way.
+    @Published var showRecBadge = false
+    private func flashRecBadge() {
+        showRecBadge = true
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            showRecBadge = false
+        }
+    }
 
     // Subtitles
     let subtitles = SubtitleModel()
@@ -977,18 +986,9 @@ final class PlayerModel: NSObject, ObservableObject {
         }
 
         if item?.isLive == true, let ch = item?.channel {
-            let title = recordingChannel == ch.id ? "Recording" : "Record"
-            let record = UIAction(title: title, image: UIImage(systemName: recordingChannel == ch.id ? "record.circle.fill" : "record.circle"),
-                                  attributes: recordingChannel == ch.id ? [.disabled] : []) { [weak self] _ in
-                Task { @MainActor in
-                    guard let self else { return }
-                    do {
-                        try await API.shared.recordNow(channelId: ch.id)
-                        self.recordingChannel = ch.id
-                        self.app?.show("Recording \(self.item?.displayTitle ?? ch.name ?? "")")
-                        self.buildMenus()
-                    } catch { self.app?.show(error.localizedDescription) }
-                }
+            let title = recordingChannel == ch.id ? "Stop Recording" : "Record"
+            let record = UIAction(title: title, image: UIImage(systemName: recordingChannel == ch.id ? "stop.circle.fill" : "record.circle")) { [weak self] _ in
+                self?.recordCurrent()
             }
             menus.insert(record, at: 0)
         }
@@ -1482,13 +1482,22 @@ extension PlayerModel {
         p.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { _ in p.play() }
     }
 
+    /// Record what's on — or, if it's already recording, stop.
     func recordCurrent() {
         guard let ch = item?.channel else { return }
         Task { @MainActor in
             do {
-                try await API.shared.recordNow(channelId: ch.id)
-                recordingChannel = ch.id
-                app?.show("Recording \(item?.displayTitle ?? ch.name ?? "")")
+                if recordingChannel == ch.id {
+                    try await API.shared.stopRecording(channelId: ch.id)
+                    recordingChannel = nil
+                    showRecBadge = false
+                    app?.show("Recording stopped — it's in the DVR tab")
+                } else {
+                    try await API.shared.recordNow(channelId: ch.id)
+                    recordingChannel = ch.id
+                    flashRecBadge()
+                    app?.show("Recording \(item?.displayTitle ?? ch.name ?? "")")
+                }
                 buildMenus()
             } catch { app?.show(error.localizedDescription) }
         }
@@ -1655,7 +1664,7 @@ struct LiveControls: View {
                     .buttonStyle(LivePillStyle())
                     .focused($focusedRow, equals: .buttons)
                 Button { model.recordCurrent(); scheduleHide() } label: {
-                    Label(model.isRecordingThis ? "Recording" : "Record", systemImage: model.isRecordingThis ? "record.circle.fill" : "record.circle")
+                    Label(model.isRecordingThis ? "Stop Recording" : "Record", systemImage: model.isRecordingThis ? "stop.circle.fill" : "record.circle")
                 }
                 .buttonStyle(LivePillStyle(tint: model.isRecordingThis ? Theme.live : nil))
                 if item?.catchup == true {

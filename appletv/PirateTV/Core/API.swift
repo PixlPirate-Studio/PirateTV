@@ -139,6 +139,7 @@ final class API {
         try await send("/api/hide", ["id": AnyCodable(item.seriesId ?? item.id), "title": AnyCodable(item.seriesTitle ?? item.displayTitle), "source": AnyCodable(item.source ?? ""), "on": AnyCodable(on)])
     }
     func recordNow(channelId: String) async throws { try await send("/api/dvr/record", ["channelId": channelId]) }
+    func stopRecording(channelId: String) async throws { try await send("/api/dvr/stop", ["channelId": channelId]) }
     func record(channelId: String, start: Double) async throws { try await send("/api/dvr/record", ["channelId": AnyCodable(channelId), "start": AnyCodable(start)]) }
     func recordSeries(title: String, channelId: String?) async throws {
         var b: [String: AnyCodable] = ["kind": "series", "title": AnyCodable(title)]
