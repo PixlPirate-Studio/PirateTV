@@ -41,7 +41,7 @@ function getTorrent(infoHash, sources) {
     const timer = setTimeout(() => {
       reject(new Error('Could not find anyone sharing this torrent'));
       try { remove(t); } catch {}
-    }, 60000);
+    }, 120000);
     t.once('ready', () => { clearTimeout(timer); resolve(t); });
     t.once('error', (e) => { clearTimeout(timer); reject(e); });
   });
