@@ -6,6 +6,7 @@ struct RootView: View {
     @AppStorage("serverURL") private var serverURL = ""
     @State private var tab = "home"
     @FocusState private var focusedTab: String?
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Group {
@@ -73,7 +74,13 @@ struct RootView: View {
             }
         }
         .animation(.easeInOut, value: app.toast)
-        .task { await app.loadPrefs(); AppState.shareConfig(); app.watchRecordings() }
+        .task {
+            await app.loadPrefs(); AppState.shareConfig(); app.watchRecordings()
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            if focusedTab == nil || focusedTab == "search" { focusedTab = "home" }
+        }
+        // Leaving the app locks the locked page again.
+        .onChange(of: scenePhase) { _, p in if p != .active && tab == "vault" { tab = "home" } }
         .onChange(of: serverURL) { _, _ in AppState.shareConfig() }
         .onOpenURL { url in
             tab = "home"
@@ -100,6 +107,7 @@ extension RootView {
         case "music": BrowseStack { LibraryView(kind: "music", title: "Music") }
         case "dvr": BrowseStack { DVRView() }
         case "settings": NavigationStack { SettingsView().backGoesToTabs() }
+        case "vault": VaultView { tab = "home"; DispatchQueue.main.async { focusedTab = "home" } }
         default: BrowseStack { BrowseView(kind: "home") }
         }
     }
@@ -147,6 +155,11 @@ struct TopBar: View {
                 .buttonStyle(TopTabStyle(selected: tab == "settings"))
                 .focused(focus, equals: "settings")
                 .accessibilityLabel("Settings")
+            // The locked page (Kodi add-ons).
+            Button { tab = "vault" } label: { Image(systemName: "lock.fill").font(.system(size: 26, weight: .medium)) }
+                .buttonStyle(TopTabStyle(selected: tab == "vault"))
+                .focused(focus, equals: "vault")
+                .accessibilityLabel("Locked")
         }
         .padding(.horizontal, 90)
         .padding(.top, 26)
@@ -157,6 +170,8 @@ struct TopBar: View {
         )
         .ignoresSafeArea(edges: .top) // sits right at the top of the screen, like Netflix
         .focusSection()
+        // The app always starts on Home (not the search button).
+        .defaultFocus(focus, "home")
         // Back on the tabs asks before leaving the app.
         .onExitCommand { app.confirmClose = true }
     }

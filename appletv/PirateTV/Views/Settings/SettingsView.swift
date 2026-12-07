@@ -201,6 +201,9 @@ struct SettingsView: View {
             toggle("trailers", "Trailers in the Banner", pref(\.autoPlayTrailers, true))
             toggle("addons", "Include Add-on Titles", Binding(get: { app.prefs.bannerAddons ?? false }, set: { app.prefs.bannerAddons = $0; save(home: true) }))
 
+            SettingsHeader(text: "Privacy")
+            row("vault", "Locked Page", value: VaultLock.kind == "pin" ? "PIN" : VaultLock.kind == "combo" ? "Combo" : "Off") { VaultSettingsView() }
+
             SettingsHeader(text: "Rows on Each Page")
             row("rows-home", "Home") { RowsView(page: "home", title: "Home") }
             row("rows-movies", "Movies") { RowsView(page: "movies", title: "Movies") }

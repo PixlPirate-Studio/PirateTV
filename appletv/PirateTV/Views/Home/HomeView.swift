@@ -42,10 +42,7 @@ struct BrowseView: View {
                             Spacer().frame(height: 140)
                             if pageTitle != nil { genreHeader.padding(.leading, 80) }
                         }
-                        let firstAddonRow = page.rows.first { $0.id.hasPrefix("addon:") }?.id
                         ForEach(Array(page.rows.enumerated()), id: \.element.id) { n, row in
-                            // Kodi add-ons (like Cumination) you've installed: just before the add-on rows.
-                            if kind == "home" && row.id == firstAddonRow { KodiAddonsRow { kodiCount = $0 } }
                             if n == 2 && !categories.isEmpty {
                                 CategoryRow(genres: categories, onFocus: { slide(proxy, to: "categories") }) { g in
                                     openGenre(GenreRoute(kind: kind == "home" ? "all" : kind, genre: g))
@@ -57,7 +54,6 @@ struct BrowseView: View {
                                     onRowFocus: { slide(proxy, to: row.id) }) { open($0) }
                                 .id(row.id)
                         }
-                        if kind == "home" && firstAddonRow == nil { KodiAddonsRow { kodiCount = $0 } }
                         if kind == "addons" && page.rows.isEmpty && kodiCount == 0 {
                             MessageView(icon: "puzzlepiece.extension", title: "Nothing from your add-ons yet",
                                         message: "Only add-ons that have their own lists of movies and shows (like Cinemeta or TMDB) show up here. Stream add-ons like Torrentio and Comet don't have lists; they find the video when you press Play.")
