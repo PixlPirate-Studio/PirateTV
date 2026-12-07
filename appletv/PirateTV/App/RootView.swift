@@ -27,6 +27,7 @@ struct RootView: View {
                 }
                 .animation(.easeInOut(duration: 0.2), value: app.detailDepth)
                 .animation(.easeInOut(duration: 0.25), value: app.barHidden)
+                .fullScreenCover(isPresented: $app.showDice) { DiceView().environmentObject(app) }
                 .onChange(of: tab) { _, _ in
                     // A new tab starts at its main page.
                     app.navDepth = 0; app.pageDepth = 0; app.detailDepth = 0; app.barHidden = false
@@ -109,6 +110,11 @@ struct TopBar: View {
                 }
             }
             Spacer()
+            // The dice: pick a genre and PirateTV picks something to watch.
+            Button { app.showDice = true } label: { Image(systemName: "dice.fill").font(.system(size: 26, weight: .medium)) }
+                .buttonStyle(TopTabStyle(selected: false))
+                .focused(focus, equals: "dice")
+                .accessibilityLabel("Pick something random")
             Button { tab = "settings" } label: { Image(systemName: "gearshape.fill").font(.system(size: 26, weight: .medium)) }
                 .buttonStyle(TopTabStyle(selected: tab == "settings"))
                 .focused(focus, equals: "settings")

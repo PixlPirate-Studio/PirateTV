@@ -53,6 +53,7 @@ struct DVRView: View {
             }
             .padding(.vertical, 20)
         }
+        .ignoresSafeArea(edges: .horizontal)
         .background(Theme.bg.ignoresSafeArea())
         .task {
             // Keep it fresh while you're looking at it (recordings finish, new ones start).

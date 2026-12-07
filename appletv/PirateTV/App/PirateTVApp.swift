@@ -31,7 +31,8 @@ final class AppState: ObservableObject {
     @Published var pageDepth = 0     // Settings pages opened on top of the Settings tab
     @Published var navDepth = 0      // pages opened on top of a browse tab (counted from the navigation itself)
     @Published var barHidden = false // the tabs tuck away while you browse the rows
-    @Published var popToRoot = 0     // bump to go back to a tab's main page
+    @Published var popToRoot = 0
+    @Published var showDice = false  // the "pick something random" screen     // bump to go back to a tab's main page
 
     func play(_ item: MediaItem, stream: StreamOption? = nil, queue: [MediaItem] = []) {
         playing = PlayRequest(item: item, stream: stream, queue: queue)

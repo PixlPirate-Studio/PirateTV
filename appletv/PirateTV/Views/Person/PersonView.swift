@@ -35,6 +35,7 @@ struct PersonView: View {
             }
             .padding(.horizontal, 80).padding(.top, 40).padding(.bottom, 60)
         }
+        .ignoresSafeArea(edges: .horizontal)
         .task { await load() }
         .sheet(isPresented: $showBio) {
             ScrollView {

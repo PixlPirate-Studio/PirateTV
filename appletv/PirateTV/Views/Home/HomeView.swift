@@ -380,6 +380,7 @@ struct MyListView: View {
             }
             .padding(.horizontal, 80).padding(.vertical, 30)
         }
+        .ignoresSafeArea(edges: .horizontal)
         .background(Theme.bg.ignoresSafeArea())
         .task(id: app.homeVersion) { items = (try? await API.shared.get("/api/mylist")) ?? [] }
     }

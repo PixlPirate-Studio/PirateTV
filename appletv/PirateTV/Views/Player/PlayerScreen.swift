@@ -196,6 +196,7 @@ final class PlayerModel: NSObject, ObservableObject {
             }
             // A preroll first (only when starting from the beginning), if they're on in the server's Prerolls page.
             if from == 0, let pre = await prerollURL(for: req.item) {
+                prerollFor = req.item
                 playPreroll(pre) { [weak self] in self?.load(req.item, stream: req.stream, seekTo: 0) }
             } else {
                 load(req.item, stream: req.stream, seekTo: from)
@@ -251,7 +252,9 @@ final class PlayerModel: NSObject, ObservableObject {
     /// Only for a movie or episode started from the beginning (never live TV, music, trailers or a resume).
     private func prerollURL(for item: MediaItem) async -> URL? {
         guard !item.isLive, let type = item.type, ["movie", "episode"].contains(type) else { return nil }
-        guard let pre = try? await API.shared.get("/api/preroll?type=\(type)", as: PrerollInfo.self), let path = pre.url else { return nil }
+        // The movie's genres let the server pick a preroll made for them (a spooky one for Horror…).
+        let genres = (item.genres ?? []).joined(separator: ",").addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        guard let pre = try? await API.shared.get("/api/preroll?type=\(type)&genres=\(genres)", as: PrerollInfo.self), let path = pre.url else { return nil }
         return API.shared.url(path)
     }
 
@@ -264,6 +267,7 @@ final class PlayerModel: NSObject, ObservableObject {
         player = p
         vc?.player = p
         hasPlayer = true
+        watchPlayState(p)
         loading = false
         statusObserver = pi.observe(\.status, options: [.new]) { [weak self] it, _ in
             Task { @MainActor in
@@ -350,6 +354,8 @@ final class PlayerModel: NSObject, ObservableObject {
         player = p
         vc?.player = p
         hasPlayer = true
+        watchPlayState(p)
+        if npState == "playing" { tellServer("progress") } // a new episode or the movie after its preroll
         loading = false // Apple's player shows its own spinner from here on
         statusObserver = playerItem.observe(\.status, options: [.new]) { [weak self] it, _ in
             Task { @MainActor in
@@ -477,6 +483,7 @@ final class PlayerModel: NSObject, ObservableObject {
         updateContextualActions(t)
         saveLocalPosition(t)
         if Date().timeIntervalSince(lastReport) > 10 { report(event: "progress") }
+        if npState == "playing", Date().timeIntervalSince(lastNowPlaying) > 30 { tellServer("progress") }
     }
 
     private func currentSegment(_ t: Double) -> Segment? {
@@ -760,7 +767,49 @@ final class PlayerModel: NSObject, ObservableObject {
 
     // MARK: cleanup
 
+    // MARK: telling the server what's playing (for smart-home webhooks and the poster frame)
+
+    private var prerollFor: MediaItem?
+    private var npState = ""            // "", playing, paused
+    private var lastNowPlaying = Date.distantPast
+    private var playStateObserver: NSKeyValueObservation?
+
+    private struct NowPlayingReport: Encodable {
+        let event: String
+        let item: MediaItem?
+        let position: Double
+        let duration: Double
+        let preroll: Bool
+    }
+
+    private func watchPlayState(_ p: AVPlayer) {
+        playStateObserver = p.observe(\.timeControlStatus, options: [.new]) { [weak self] pl, _ in
+            let status = pl.timeControlStatus
+            Task { @MainActor in
+                guard let self else { return }
+                if status == .playing {
+                    if self.npState == "" { self.tellServer("play") } else if self.npState == "paused" { self.tellServer("resume") }
+                    self.npState = "playing"
+                } else if status == .paused, self.npState == "playing" {
+                    self.npState = "paused"
+                    self.tellServer("pause")
+                }
+            }
+        }
+    }
+
+    private func tellServer(_ event: String) {
+        guard let subject = item ?? prerollFor else { return }
+        lastNowPlaying = Date()
+        let pos = player?.currentTime().seconds ?? 0
+        let dur = player?.currentItem?.duration.seconds ?? 0
+        let report = NowPlayingReport(event: event, item: subject, position: pos.isFinite ? pos : 0,
+                                      duration: inPreroll ? Double((subject.runtimeMin ?? 0) * 60) : (dur.isFinite ? dur : 0), preroll: inPreroll)
+        Task { try? await API.shared.send("/api/nowplaying", report) }
+    }
+
     private func teardownPlayer() {
+        playStateObserver = nil
         if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
         timeObserver = nil
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
@@ -773,6 +822,8 @@ final class PlayerModel: NSObject, ObservableObject {
     }
 
     func stop() {
+        if npState != "" { tellServer("stop") }
+        npState = ""
         inPreroll = false
         afterPreroll = nil
         reportStop()

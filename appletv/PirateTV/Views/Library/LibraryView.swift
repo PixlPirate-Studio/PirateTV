@@ -38,6 +38,8 @@ struct LibraryView: View {
             }
             .padding(.horizontal, 80).padding(.top, 10).padding(.bottom, 50)
         }
+        // Use the whole width of the screen (our own 80-point margins, not the TV's extra safe area too).
+        .ignoresSafeArea(edges: .horizontal)
         .background(Theme.bg.ignoresSafeArea())
         .task {
             if let presetGenre, genre.isEmpty { genre = presetGenre }
@@ -65,8 +67,9 @@ struct LibraryView: View {
                     } label: { Label(genre.isEmpty ? "Genres" : genre, systemImage: "line.3.horizontal.decrease") }
                 }
             }
-            .padding(.vertical, 12)
+            .padding(.vertical, 12).padding(.horizontal, 6)
         }
+        .scrollClipDisabled() // so a highlighted button isn't cut off at the edge
         .focusSection()
     }
 
