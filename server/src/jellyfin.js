@@ -356,6 +356,27 @@ export async function byGenre(kind, genre, limit = 30) {
   return notHidden(await items(`IncludeItemTypes=${type}&Recursive=true&Genres=${encodeURIComponent(genre)}&SortBy=Random&Limit=${limit}`));
 }
 
+// The dice: something random to watch, optionally from one genre.
+// kind: movie | series | any. For a show, it picks the next episode you haven't seen.
+export async function random({ kind = 'any', genre = '' } = {}) {
+  const type = kind === 'movie' ? 'Movie' : kind === 'series' ? 'Series' : 'Movie,Series';
+  const g = genre ? `&Genres=${encodeURIComponent(genre)}` : '';
+  let list = await inLibs(`IncludeItemTypes=${type}${g}&IsPlayed=false&SortBy=Random`, 10);
+  if (!list.length) list = await inLibs(`IncludeItemTypes=${type}${g}&SortBy=Random`, 10);
+  if (!list.length) throw new Error(genre ? `Nothing in ${genre} to pick from.` : 'Nothing to pick from.');
+  const pick = list[0];
+  let play = pick;
+  if (pick.type === 'series') {
+    const u = await userId();
+    const next = await jf(`/Shows/NextUp?UserId=${u}&SeriesId=${pick.id}&Limit=1&Fields=${FIELDS}`).catch(() => ({ Items: [] }));
+    let ep = (next.Items || []).map(normalize)[0];
+    if (!ep) ep = (await items(`ParentId=${pick.id}&IncludeItemTypes=Episode&Recursive=true&IsPlayed=false&SortBy=ParentIndexNumber,IndexNumber&Limit=1`))[0];
+    if (!ep) ep = (await items(`ParentId=${pick.id}&IncludeItemTypes=Episode&Recursive=true&SortBy=ParentIndexNumber,IndexNumber&Limit=1`))[0];
+    if (ep) play = ep;
+  }
+  return { pick, play };
+}
+
 // Where you stopped watching, straight from Jellyfin (0 if finished or never started).
 export async function resumeSeconds(id) {
   const u = await userId();

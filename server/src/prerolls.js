@@ -13,6 +13,31 @@ fs.mkdirSync(DIR, { recursive: true });
 const busy = new Map(); // file name -> what's happening ("Downloading…", "Converting…", or an error)
 let last = '';
 
+// Which genres and what time of year each preroll is for. Empty = any.
+// { "Spooky Intro.mp4": { genres: ["Horror"], from: "10-01", to: "10-31" } }
+const RULES_FILE = path.join(DIR, 'rules.json');
+let rules = {};
+try { rules = JSON.parse(fs.readFileSync(RULES_FILE, 'utf8')); } catch {}
+const saveRules = () => fs.writeFileSync(RULES_FILE, JSON.stringify(rules, null, 2));
+const MMDD = /^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+
+export function setRules(name, { genres = [], from = '', to = '' } = {}) {
+  if (!filePath(name)) throw new Error('Preroll not found');
+  const g = (Array.isArray(genres) ? genres : String(genres).split(',')).map((x) => String(x).trim()).filter(Boolean);
+  if ((from || to) && !(MMDD.test(from) && MMDD.test(to))) throw new Error('Dates need to look like 12-01 (month-day)');
+  if (!g.length && !from) delete rules[name];
+  else rules[name] = { genres: g, from: from || '', to: to || '' };
+  saveRules();
+  return rules[name] || {};
+}
+
+// Is today inside a month-day window? Windows can wrap the new year (12-20 to 01-05).
+function inWindow(from, to, now = new Date()) {
+  if (!from || !to) return true;
+  const today = `${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  return from <= to ? today >= from && today <= to : today >= from || today <= to;
+}
+
 const PLAYABLE = /\.(mp4|m4v|mov)$/i;
 const cleanName = (s) => String(s || 'preroll').replace(/\.[^.]+$/, '').replace(/[^\w .-]+/g, '').trim().slice(0, 80) || 'preroll';
 function freeName(base, ext) {
@@ -25,7 +50,7 @@ export function list() {
   const files = fs.readdirSync(DIR).filter((f) => PLAYABLE.test(f) && !f.includes('.part'));
   const out = files.map((f) => {
     const st = fs.statSync(path.join(DIR, f));
-    return { name: f, size: st.size, added: st.mtimeMs, status: busy.get(f) || 'ready' };
+    return { name: f, size: st.size, added: st.mtimeMs, status: busy.get(f) || 'ready', rules: rules[f] || null };
   });
   for (const [name, status] of busy) if (!files.includes(name)) out.push({ name, size: 0, added: Date.now(), status });
   return out.sort((a, b) => b.added - a.added);
@@ -119,6 +144,7 @@ export function rename(name, to) {
   if (!from) throw new Error('Preroll not found');
   const next = freeName(cleanName(to), path.extname(name));
   fs.renameSync(from, path.join(DIR, next));
+  if (rules[name]) { rules[next] = rules[name]; delete rules[name]; saveRules(); }
   return { name: next };
 }
 
@@ -126,6 +152,7 @@ export function remove(name) {
   const p = filePath(name);
   if (p) fs.rmSync(p, { force: true });
   busy.delete(name);
+  if (rules[name]) { delete rules[name]; saveRules(); }
 }
 
 export function filePath(name) {
@@ -137,15 +164,26 @@ export function filePath(name) {
 
 // Picks a preroll for something about to play, or nothing.
 // mode: off | movies (Jellyfin and add-on movies) | everything (movies and episodes; never live TV or music)
-export function pick(type) {
+export function pick(type, genres = []) {
   const mode = getSettings().prerolls?.mode || 'off';
   if (mode === 'off') return null;
   if (mode === 'movies' && type !== 'movie') return null;
   if (mode === 'everything' && !['movie', 'episode'].includes(type)) return null;
   const ready = list().filter((p) => p.status === 'ready');
   if (!ready.length) return null;
+  // Prerolls made for this genre or this time of year win; otherwise any preroll without rules.
+  const want = new Set(genres.map((g) => g.toLowerCase()));
+  const fits = (p) => {
+    const r = p.rules;
+    if (!r) return false;
+    const genreOk = !r.genres?.length || r.genres.some((g) => want.has(g.toLowerCase()));
+    return genreOk && inWindow(r.from, r.to);
+  };
+  const special = ready.filter(fits);
+  const pool = special.length ? special : ready.filter((p) => !p.rules);
+  if (!pool.length) return null;
   // Shuffle without playing the same one twice in a row.
-  const choices = ready.length > 1 ? ready.filter((p) => p.name !== last) : ready;
+  const choices = pool.length > 1 ? pool.filter((p) => p.name !== last) : pool;
   const p = choices[Math.floor(Math.random() * choices.length)];
   last = p.name;
   return { url: `/api/prerolls/file/${encodeURIComponent(p.name)}`, name: p.name.replace(/\.[^.]+$/, '') };

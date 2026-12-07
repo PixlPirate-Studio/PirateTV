@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Now Showing · PirateTV</title>
+<!--
+  A movie-poster display for a spare screen or digital frame (like Posterr).
+  Open http://YOUR-SERVER:8790/nowshowing in the frame's browser (add ?key=YOUR-ACCESS-KEY if you set one).
+  Shows what's playing on the Apple TV; when nothing is, it slowly cycles posters from your library.
+-->
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; background: #000; color: #f2f2f2; overflow: hidden; font-family: "Bebas Neue", Oswald, Impact, "Arial Narrow", system-ui, sans-serif; cursor: none; }
+  #bg { position: fixed; inset: -60px; background: center/cover no-repeat; filter: blur(40px) brightness(.35); transition: background-image 1.2s; }
+  .stage { position: relative; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 3vh 4vw; gap: 2vh; }
+  .marquee { font-size: 7vh; letter-spacing: .35em; padding: 1.2vh 4vw .8vh; border: .5vh solid currentColor; border-radius: 1.5vh;
+    text-shadow: 0 0 2vh currentColor; box-shadow: 0 0 3vh -0.5vh currentColor, inset 0 0 3vh -1vh currentColor; white-space: nowrap; }
+  .marquee.playing { color: #ff3b47; } .marquee.paused { color: #ffc53d; } .marquee.idle { color: #7dd3fc; }
+  .poster { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; width: 100%; }
+  .poster img { max-height: 100%; max-width: 100%; border-radius: 1.2vh; box-shadow: 0 3vh 8vh rgba(0,0,0,.7); opacity: 0; transition: opacity 1s; }
+  .poster img.on { opacity: 1; }
+  .info { text-align: center; width: 100%; font-family: system-ui, -apple-system, sans-serif; }
+  .title { font-family: "Bebas Neue", Oswald, Impact, "Arial Narrow", sans-serif; font-size: 5.5vh; letter-spacing: .06em; line-height: 1.05; }
+  .meta { color: #bdbdbd; font-size: 2.3vh; margin-top: .8vh; }
+  .bar { height: .8vh; background: rgba(255,255,255,.18); border-radius: 1vh; overflow: hidden; margin: 1.6vh auto 0; width: min(70vw, 70vh); }
+  .bar div { height: 100%; background: #e50914; width: 0; transition: width 1s linear; }
+  .times { color: #9a9a9a; font-size: 1.8vh; margin-top: .6vh; }
+  @media (orientation: landscape) {
+    .stage { flex-direction: row; justify-content: center; gap: 5vw; }
+    .side { display: flex; flex-direction: column; align-items: flex-start; gap: 3vh; max-width: 45vw; }
+    .info { text-align: left; } .bar { margin-left: 0; }
+    .poster { flex: 0 1 auto; height: 92vh; width: auto; }
+  }
+</style>
+</head>
+<body>
+<div id="bg"></div>
+<div class="stage">
+  <div class="marquee idle" id="marquee">ON DEMAND</div>
+  <div class="poster"><img id="poster" alt=""></div>
+  <div class="info">
+    <div class="title" id="title"></div>
+    <div class="meta" id="meta"></div>
+    <div class="bar" id="barWrap" style="display:none"><div id="bar"></div></div>
+    <div class="times" id="times"></div>
+  </div>
+</div>
+<script>
+const KEY = new URLSearchParams(location.search).get('key') || '';
+const withKey = (u) => (!u ? '' : /^https?:/.test(u) ? u : u + (KEY ? (u.includes('?') ? '&' : '?') + 'key=' + encodeURIComponent(KEY) : ''));
+const api = (p) => fetch(withKey(p)).then((r) => (r.ok ? r.json() : Promise.reject(r.status)));
+const $ = (id) => document.getElementById(id);
+const clock = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? `${h}:${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : `${m}:${String(s % 60).padStart(2, '0')}`; };
+
+// Landscape screens put the marquee and details beside the poster.
+if (matchMedia('(orientation: landscape)').matches) {
+  const side = document.createElement('div'); side.className = 'side';
+  side.append($('marquee'), document.querySelector('.info'));
+  document.querySelector('.stage').append(side);
+}
+
+let shown = '', idle = [], idleAt = 0, idleIndex = 0, mode = '', lastIdle = 0;
+function show(src, bg) {
+  if (src === shown) return;
+  shown = src;
+  const img = $('poster');
+  img.classList.remove('on');
+  const next = new Image();
+  next.onload = () => { img.src = src; img.classList.add('on'); };
+  next.src = src;
+  $('bg').style.backgroundImage = bg ? `url("${bg}")` : `url("${src}")`;
+}
+
+async function tick() {
+  let np = null;
+  try { np = await api('/api/nowplaying'); } catch {}
+  const m = $('marquee');
+  if (np && np.state !== 'stopped' && np.title) {
+    mode = 'playing';
+    m.className = 'marquee ' + np.state;
+    m.textContent = np.state === 'paused' ? 'INTERMISSION' : np.type === 'live' ? 'LIVE NOW' : 'NOW SHOWING';
+    show(np.poster || np.backdrop || '', np.backdrop);
+    $('title').textContent = np.type === 'episode' && np.seriesTitle ? np.seriesTitle : np.title;
+    const bits = [];
+    if (np.type === 'episode') bits.push(`S${np.season}·E${np.episode}  ${np.title}`);
+    if (np.channel) bits.push(np.channel);
+    if (np.year) bits.push(np.year);
+    if (np.rating) bits.push(np.rating);
+    if (np.genres?.length) bits.push(np.genres.slice(0, 2).join(' / '));
+    $('meta').textContent = bits.join('  •  ');
+    if (np.duration > 0) {
+      $('barWrap').style.display = '';
+      $('bar').style.width = `${Math.round((np.progress || 0) * 100)}%`;
+      $('times').textContent = `${clock(np.position)} / ${clock(np.duration)}  ·  ends ${new Date(Date.now() + (np.duration - np.position) * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+    } else { $('barWrap').style.display = 'none'; $('times').textContent = ''; }
+    return;
+  }
+  // Nothing playing: a new poster from your library every 30 seconds.
+  m.className = 'marquee idle'; m.textContent = 'ON DEMAND';
+  $('barWrap').style.display = 'none'; $('times').textContent = '';
+  if (!idle.length || Date.now() - idleAt > 10 * 60e3) { try { idle = await api('/api/nowshowing/idle'); idleIndex = 0; } catch { idle = []; } idleAt = Date.now(); }
+  if (!idle.length) { $('title').textContent = 'PirateTV'; $('meta').textContent = ''; return; }
+  if (mode !== 'idle' || Date.now() - lastIdle > 30e3) {
+    mode = 'idle';
+    const p = idle[idleIndex++ % idle.length];
+    lastIdle = Date.now();
+    show(withKey(p.poster), withKey(p.backdrop));
+    $('title').textContent = p.title;
+    $('meta').textContent = [p.year, p.rating, p.type === 'series' ? 'Series' : 'Movie'].filter(Boolean).join('  •  ');
+  }
+}
+tick();
+setInterval(tick, 3000);
+</script>
+</body>
+</html>

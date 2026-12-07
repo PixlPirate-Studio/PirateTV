@@ -14,6 +14,7 @@ import * as sessions from './sessions.js';
 import * as downloads from './downloads.js';
 import * as trailers from './trailers.js';
 import * as prerolls from './prerolls.js';
+import * as nowplaying from './nowplaying.js';
 import * as music from './music.js';
 import * as subs from './subtitles.js';
 import * as intros from './intros.js';
@@ -354,6 +355,24 @@ app.post('/api/play', wrap(async (req, res) => {
   res.status(400).json({ error: 'Unknown thing to play' });
 }));
 
+// ---- home automation & poster frames ----------------------------------------
+app.post('/api/nowplaying', wrap(async (req, res) => res.json(nowplaying.report(req.body, req.get('host')))));
+app.get('/api/nowplaying', (req, res) => res.json(nowplaying.snapshot()));
+app.get('/api/automation/webhooks', (req, res) => res.json(nowplaying.listWebhooks()));
+app.post('/api/automation/webhooks', wrap(async (req, res) => res.json(nowplaying.saveWebhook(req.body || {}))));
+app.delete('/api/automation/webhooks/:id', (req, res) => { nowplaying.removeWebhook(req.params.id); res.json({ ok: true }); });
+app.post('/api/automation/webhooks/:id/test', wrap(async (req, res) => res.json(await nowplaying.testWebhook(req.params.id, req.body?.event))));
+// Posters for the Now Showing page while nothing is playing.
+app.get('/api/nowshowing/idle', wrap(async (req, res) => {
+  if (!jelly.configured()) return res.json([]);
+  const list = await jelly.library('all', { sort: 'Random', limit: 30 });
+  res.json(list.filter((i) => i.poster).map((i) => ({ title: i.title, year: i.year, type: i.type, poster: i.poster, backdrop: i.backdrop, rating: i.rating })));
+}));
+app.get('/nowshowing', (req, res) => res.sendFile(path.join(here, '..', 'public', 'nowshowing.html')));
+
+// The dice button.
+app.get('/api/random', wrap(async (req, res) => res.json(await jelly.random({ kind: String(req.query.kind || 'any'), genre: String(req.query.genre || '') }))));
+
 // ---- prerolls -------------------------------------------------------------
 app.get('/api/prerolls', (req, res) => res.json({ mode: getSettings().prerolls?.mode || 'off', items: prerolls.list() }));
 app.put('/api/prerolls/upload', wrap(async (req, res) => res.json(await prerolls.upload(req, req.query.name))));
@@ -366,7 +385,8 @@ app.get('/api/prerolls/file/:name', (req, res) => {
   res.sendFile(p);
 });
 // The app asks this right before starting a movie. type: movie | episode
-app.get('/api/preroll', (req, res) => res.json(prerolls.pick(String(req.query.type || '')) || {}));
+app.get('/api/preroll', (req, res) => res.json(prerolls.pick(String(req.query.type || ''), String(req.query.genres || '').split(',').filter(Boolean)) || {}));
+app.post('/api/prerolls/:name/rules', wrap(async (req, res) => res.json(prerolls.setRules(req.params.name, req.body || {}))));
 
 app.get('/api/session/:id/:piece', (req, res) => {
   const s = sessions.get(req.params.id);
