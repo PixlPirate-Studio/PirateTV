@@ -178,6 +178,16 @@ app.get('/api/recordings/active', (req, res) => res.json(getState().recordings
   .map((r) => ({ id: r.id, title: r.title, channelName: r.channelName, start: r.start }))));
 app.delete('/api/recordings/:id', (req, res) => { dvr.deleteRecording(req.params.id); res.json({ ok: true }); });
 app.post('/api/recordings/:id/stop', (req, res) => { dvr.stopNow(req.params.id); res.json({ ok: true }); });
+// Stop whatever is recording on a channel right now (the Record/Stop button while watching it).
+app.post('/api/dvr/stop', (req, res) => {
+  const ch = String(req.body?.channelId || '');
+  const st = getState();
+  const live = st.recordings.filter((r) => r.status === 'recording' && r.channelId === ch);
+  live.forEach((r) => dvr.stopNow(r.id));
+  // A "record now" that hasn't quite started yet is dropped too.
+  st.schedules.filter((x) => x.channelId === ch && x.start <= Date.now() + 60e3).forEach((x) => dvr.removeSchedule(x.id));
+  res.json({ ok: true, stopped: live.length });
+});
 app.post('/api/recordings/:id/watched', (req, res) => { dvr.markWatched(req.params.id, req.body?.watched ?? true); res.json({ ok: true }); });
 app.get('/api/recordings/:id/file', (req, res) => {
   const rec = getState().recordings.find((r) => r.id === req.params.id);
