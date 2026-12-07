@@ -170,6 +170,10 @@ app.post('/api/dvr/schedule', wrap(async (req, res) => res.json(dvr.addSchedule(
 app.delete('/api/dvr/schedule/:id', (req, res) => { dvr.removeSchedule(req.params.id); res.json({ ok: true }); });
 app.post('/api/dvr/rules', wrap(async (req, res) => res.json(dvr.addRule(req.body || {}))));
 app.delete('/api/dvr/rules/:id', (req, res) => { dvr.removeRule(req.params.id); res.json({ ok: true }); });
+// Recordings happening right now (the app pops up a note when a scheduled one starts).
+app.get('/api/recordings/active', (req, res) => res.json(getState().recordings
+  .filter((r) => r.status === 'recording')
+  .map((r) => ({ id: r.id, title: r.title, channelName: r.channelName, start: r.start }))));
 app.delete('/api/recordings/:id', (req, res) => { dvr.deleteRecording(req.params.id); res.json({ ok: true }); });
 app.post('/api/recordings/:id/stop', (req, res) => { dvr.stopNow(req.params.id); res.json({ ok: true }); });
 app.post('/api/recordings/:id/watched', (req, res) => { dvr.markWatched(req.params.id, req.body?.watched ?? true); res.json({ ok: true }); });
@@ -183,7 +187,12 @@ app.get('/api/recordings/:id/live/:piece', (req, res) => {
   if (req.params.piece === 'index.m3u8') {
     const f = path.join(dir, 'index.m3u8');
     if (!fs.existsSync(f)) return res.status(404).end();
-    return sendPlaylist(res, f, keyOf(req));
+    // "Watch from the Start": tell the Apple TV to begin at the first piece, not at the live edge.
+    res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+    res.setHeader('Cache-Control', 'no-cache');
+    let text = rewritePlaylist(fs.readFileSync(f, 'utf8'), keyOf(req));
+    if (!text.includes('#EXT-X-START')) text = text.replace('#EXTM3U', '#EXTM3U\n#EXT-X-START:TIME-OFFSET=0,PRECISE=YES');
+    return res.send(text);
   }
   sendPiece(res, dir, req.params.piece);
 });

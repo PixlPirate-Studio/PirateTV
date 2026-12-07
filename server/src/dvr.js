@@ -124,8 +124,9 @@ async function startRecording(s) {
   const args = [
     '-hide_banner', '-loglevel', 'error', '-live_start_index', '-1',
     '-i', path.join(t.dir, 'index.m3u8'),
-    '-map', '0', '-c', 'copy',
-    '-f', 'hls', '-hls_time', '6', '-hls_playlist_type', 'event',
+    // Just the picture and sound (extra data tracks from some providers upset the Apple TV player).
+    '-map', '0:v:0?', '-map', '0:a?', '-c', 'copy',
+    '-f', 'hls', '-hls_time', '6', '-hls_playlist_type', 'event', '-hls_flags', 'independent_segments',
     '-hls_segment_filename', path.join(work, 'seg%06d.ts'),
     path.join(work, 'index.m3u8'),
   ];
