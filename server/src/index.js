@@ -19,6 +19,7 @@ import * as trick from './trick.js';
 import * as lyrics from './lyrics.js';
 import * as ratings from './ratings.js';
 import * as trakt from './trakt.js';
+import * as tmdb from './tmdb.js';
 import * as music from './music.js';
 import * as subs from './subtitles.js';
 import * as intros from './intros.js';
@@ -310,7 +311,27 @@ app.get('/api/item/jellyfin/:id', wrap(async (req, res) => {
   res.json(d);
 }));
 app.get('/api/resume/jellyfin/:id', wrap(async (req, res) => res.json({ seconds: await jelly.resumeSeconds(req.params.id) })));
-app.get('/api/person/:id', wrap(async (req, res) => res.json(await jelly.person(req.params.id))));
+// A person's page: their whole career from TMDB when a key is set (your copies of titles swapped in
+// so they play), otherwise just what's in your library.
+app.get('/api/person/:id', wrap(async (req, res) => {
+  const id = req.params.id;
+  const inLibrary = (list) => (jelly.configured() ? jelly.libraryByTmdb(list).catch(() => new Map()) : new Map());
+  if (id.startsWith('tmdb:')) return res.json(await tmdb.person(id.slice(5), inLibrary));
+  if (tmdb.configured()) {
+    const tid = await jelly.personTmdbId(id).catch(() => null);
+    if (tid) { try { return res.json(await tmdb.person(tid, inLibrary)); } catch (e) { console.warn('TMDB person:', e.message); } }
+  }
+  res.json(await jelly.person(id));
+}));
+// Details for a title from TMDB (one you may not have yet). id: movie:123 or tv:456
+app.get('/api/item/tmdb/:id', wrap(async (req, res) => {
+  const [kind, id] = req.params.id.split(':');
+  const d = await tmdb.detail(kind, id);
+  const own = jelly.configured() ? (await jelly.libraryByTmdb([{ type: d.item.type, tmdb: d.item.providerIds.tmdb }]).catch(() => new Map())).get(`${d.item.type}:${d.item.providerIds.tmdb}`) : null;
+  d.inLibrary = own || null;
+  d.ratings = await ratings.forItem(d.item).catch(() => null);
+  res.json(d);
+}));
 
 // ---- add-ons -------------------------------------------------------------
 

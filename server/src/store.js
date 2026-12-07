@@ -32,6 +32,7 @@ const DEFAULT_SETTINGS = {
   dvr: { paddingBeforeMin: 1, paddingAfterMin: 5 },
   opensubtitles: { apiKey: '', username: '', password: '' },
   omdb: { apiKey: '' },
+  tmdb: { apiKey: '' },
   trakt: { clientId: '', clientSecret: '', accessToken: '', refreshToken: '', expiresAt: 0, user: '' },
   torrent: { cacheGB: 20, idleMinutes: 10 },
   prerolls: { mode: 'off' }, // off | movies | everything

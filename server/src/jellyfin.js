@@ -234,6 +234,20 @@ async function showsNotEpisodes(list) {
 }
 
 // An actor's page: photo, bio, and everything they're in that's in your library.
+// Your library's copies of titles, keyed "movie:<tmdb id>" / "series:<tmdb id>".
+export async function libraryByTmdb(list) {
+  const found = await findByIds(list);
+  const out = new Map();
+  for (const i of found) if (i.providerIds?.tmdb) out.set(`${i.type}:${i.providerIds.tmdb}`, i);
+  return out;
+}
+
+export async function personTmdbId(id) {
+  const u = await userId();
+  const p = await jf(`/Users/${u}/Items/${id}?Fields=ProviderIds`);
+  return p.ProviderIds?.Tmdb || null;
+}
+
 export async function person(id) {
   const u = await userId();
   const p = await jf(`/Users/${u}/Items/${id}?Fields=Overview,ProductionLocations`);
