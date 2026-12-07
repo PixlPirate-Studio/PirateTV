@@ -14,6 +14,11 @@ struct KodiView: View {
     @State private var typed = ""
     @State private var askText = false
     @State private var next: KodiRoute?
+    // Hiding things you never use (sites, categories…)
+    @State private var showHidden = false
+    @State private var hiddenCount = 0
+    @State private var picking = false
+    @State private var picked: Set<String> = []
 
     struct Pending { var item: KodiItem?; var url: String; var answers: [AnyCodable]; var ask: KodiAsk }
 
@@ -27,14 +32,34 @@ struct KodiView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 30) {
                     Text(route.title).font(.system(size: 52, weight: .bold)).lineLimit(1).padding(.horizontal, 80).padding(.top, 50)
+                    if let items, !items.isEmpty || hiddenCount > 0 { toolbar(items) }
                     if let items {
                         if items.isEmpty {
                             MessageView(icon: "tray", title: "Nothing here", message: error ?? "This page is empty. The website may be down, or the add-on may need an update (Update on the server's Add-ons page).") { Task { await load() } }
                         } else {
                             LazyVGrid(columns: columns, alignment: .leading, spacing: 50) {
                                 ForEach(items) { it in
-                                    Button { open(it) } label: { KodiTile(item: it, busy: busy == it) }
-                                        .buttonStyle(.card)
+                                    Button { picking ? togglePick(it) : open(it) } label: {
+                                        KodiTile(item: it, busy: busy == it)
+                                            .opacity(it.hidden == true ? 0.45 : 1)
+                                            .overlay(alignment: .topTrailing) {
+                                                if picking {
+                                                    Image(systemName: picked.contains(it.url) ? "checkmark.circle.fill" : "circle")
+                                                        .font(.system(size: 40)).foregroundStyle(picked.contains(it.url) ? Theme.accent : .white)
+                                                        .shadow(radius: 6).padding(12)
+                                                } else if it.hidden == true {
+                                                    Image(systemName: "eye.slash.fill").font(.system(size: 30)).padding(12).shadow(radius: 6)
+                                                }
+                                            }
+                                    }
+                                    .buttonStyle(.card)
+                                    .contextMenu {
+                                        if it.hidden == true {
+                                            Button { hide([it.url], on: false) } label: { Label("Show Again", systemImage: "eye") }
+                                        } else {
+                                            Button { hide([it.url], on: true) } label: { Label("Hide", systemImage: "eye.slash") }
+                                        }
+                                    }
                                 }
                             }
                             .padding(.horizontal, 80)
@@ -82,6 +107,52 @@ struct KodiView: View {
         }
     }
 
+    // MARK: hiding
+
+    @ViewBuilder private func toolbar(_ items: [KodiItem]) -> some View {
+        HStack(spacing: 16) {
+            if picking {
+                Text(picked.isEmpty ? "Press tiles to pick them" : "\(picked.count) picked").font(.system(size: 21, weight: .semibold)).foregroundStyle(Theme.dim)
+                if showHidden {
+                    Button("Show \(picked.count) Again") { hide(Array(picked), on: false) }.buttonStyle(GuidePillStyle(selected: true)).disabled(picked.isEmpty)
+                } else {
+                    Button("Hide \(picked.count)") { hide(Array(picked), on: true) }.buttonStyle(GuidePillStyle(selected: true)).disabled(picked.isEmpty)
+                    // Pick the few you watch, then hide everything else in one go.
+                    Button("Keep Only These") { hide(items.map(\.url).filter { !picked.contains($0) }, on: true) }
+                        .buttonStyle(GuidePillStyle(selected: false)).disabled(picked.isEmpty)
+                }
+                Button("Done") { picking = false; picked = [] }.buttonStyle(GuidePillStyle(selected: false))
+            } else {
+                Button { picking = true; picked = [] } label: { Label("Pick to Hide", systemImage: "checklist") }
+                    .buttonStyle(GuidePillStyle(selected: false))
+                if hiddenCount > 0 || showHidden {
+                    Button { showHidden.toggle(); Task { await load() } } label: {
+                        Label(showHidden ? "Done Showing Hidden" : "Show Hidden (\(hiddenCount))", systemImage: showHidden ? "eye.slash" : "eye")
+                    }
+                    .buttonStyle(GuidePillStyle(selected: showHidden))
+                }
+            }
+        }
+        .padding(.horizontal, 80)
+        .focusSection()
+    }
+
+    private func togglePick(_ it: KodiItem) {
+        if picked.contains(it.url) { picked.remove(it.url) } else { picked.insert(it.url) }
+    }
+
+    private func hide(_ urls: [String], on: Bool) {
+        guard !urls.isEmpty else { return }
+        Task {
+            do {
+                try await API.shared.send("/api/kodi/hide", ["addon": AnyCodable(route.addon), "urls": AnyCodable(urls), "on": AnyCodable(on)])
+                app.show(on ? "\(urls.count) hidden — Show Hidden brings them back" : "\(urls.count) showing again")
+                picking = false; picked = []
+                await load()
+            } catch { app.show(error.localizedDescription) }
+        }
+    }
+
     // MARK: loading and running
 
     private func load() async {
@@ -90,6 +161,7 @@ struct KodiView: View {
             if let ask = r.ask { pending = Pending(item: nil, url: route.url, answers: [], ask: ask); items = items ?? []; return }
             if let redirect = r.redirect, r.items.isEmpty { next = KodiRoute(addon: route.addon, url: redirect, title: route.title, fanart: route.fanart); items = []; return }
             items = r.items
+            hiddenCount = r.hiddenCount ?? 0
             error = r.error
             r.notes?.first.map { app.show($0) }
         } catch { self.error = error.localizedDescription; items = nil }
@@ -100,7 +172,7 @@ struct KodiView: View {
         if let item {
             context = ["label": AnyCodable(item.label), "thumb": AnyCodable(item.thumb ?? ""), "plot": AnyCodable(item.plot ?? "")]
         }
-        return try await API.shared.post("/api/kodi/run", ["addon": AnyCodable(route.addon), "url": AnyCodable(url), "answers": AnyCodable(answers), "context": AnyCodable(context)])
+        return try await API.shared.post("/api/kodi/run", ["addon": AnyCodable(route.addon), "url": AnyCodable(url), "answers": AnyCodable(answers), "context": AnyCodable(context), "showHidden": AnyCodable(showHidden)])
     }
 
     private func open(_ it: KodiItem) {

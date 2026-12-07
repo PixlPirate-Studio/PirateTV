@@ -449,6 +449,7 @@ struct KodiItem: Codable, Identifiable, Hashable {
     var fanart: String?
     var plot: String?
     var duration: String?
+    var hidden: Bool?
     var id: String { url }
 }
 
@@ -474,6 +475,7 @@ struct KodiResult: Codable {
     var notes: [String]?
     var error: String?
     var title: String?
+    var hiddenCount: Int?
 }
 
 /// A page inside a Kodi add-on (its address, like plugin://plugin.video.cumination/?mode=…).
