@@ -2,7 +2,7 @@
 // The Apple TV only talks to PirateTV; the Jellyfin key stays on the server.
 import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
-import { getSettings, saveSettings, getState, base } from './store.js';
+import { getSettings, saveSettings, getState, saveState, base } from './store.js';
 import * as subs from './subtitles.js';
 import * as intros from './intros.js';
 import * as ratings from './ratings.js';
@@ -47,7 +47,9 @@ const FIELDS = 'Overview,ProviderIds,Genres,OfficialRating,CommunityRating,Produ
 
 export function normalize(i) {
   const backdropId = i.BackdropImageTags?.length ? i.Id : (i.ParentBackdropItemId || i.SeriesId || null);
-  const pct = i.UserData?.PlayedPercentage;
+  // Jellyfin forgets where you stopped if it's in the first few minutes, so PirateTV keeps its own note too.
+  const mine = !i.UserData?.Played && !i.UserData?.PlaybackPositionTicks ? localPosition(i.Id) : 0;
+  const pct = i.UserData?.PlayedPercentage || (mine && i.RunTimeTicks ? (mine * 1e7 / i.RunTimeTicks) * 100 : 0);
   return {
     id: i.Id,
     source: 'jellyfin',
@@ -66,7 +68,7 @@ export function normalize(i) {
     runtimeMin: i.RunTimeTicks ? Math.round(i.RunTimeTicks / 600000000) : null,
     childCount: i.ChildCount ?? null, // seasons, for shows
     progress: pct ? Math.round(pct) / 100 : 0,
-    positionTicks: i.UserData?.PlaybackPositionTicks || 0,
+    positionTicks: i.UserData?.PlaybackPositionTicks || Math.round(mine * 1e7),
     played: !!i.UserData?.Played,
     favorite: !!i.UserData?.IsFavorite,
     hasTrailer: !!(i.LocalTrailerCount || (i.RemoteTrailers || []).length),
@@ -461,8 +463,8 @@ export async function resumeSeconds(id) {
   const u = await userId();
   const i = await jf(`/Users/${u}/Items/${id}`);
   const ticks = i.UserData?.PlaybackPositionTicks || 0;
-  if (i.UserData?.Played || !ticks) return 0;
-  return ticks / 1e7;
+  if (i.UserData?.Played) return 0;
+  return ticks ? ticks / 1e7 : localPosition(id);
 }
 
 export async function detail(id) {
@@ -791,7 +793,32 @@ export async function trailerSource(id) {
 
 // ---- watch progress, watched, My List ------------------------------------
 
+// PirateTV's own note of where you stopped (seconds). Jellyfin ignores stops in the first 5% of a
+// movie (about 6 minutes), so anything past 30 seconds is remembered here as well.
+function localPosition(id) {
+  const p = getState().positions?.[id];
+  return p && p.s >= 30 ? p.s : 0;
+}
+let saveTimer = null;
+function rememberPosition(id, seconds, runtimeTicks) {
+  const st = getState();
+  st.positions ||= {};
+  const nearEnd = runtimeTicks && seconds * 1e7 > runtimeTicks * 0.92;
+  if (seconds < 30 || nearEnd) delete st.positions[id];
+  else st.positions[id] = { s: Math.round(seconds), at: Date.now() };
+  // Keep the newest 500.
+  const keys = Object.keys(st.positions);
+  if (keys.length > 500) keys.sort((a, b) => st.positions[a].at - st.positions[b].at).slice(0, keys.length - 500).forEach((k) => delete st.positions[k]);
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveState, 3000);
+}
+
 export async function reportProgress({ id, positionTicks, paused, playSession, mediaSourceId, event }) {
+  if (id && event !== 'start' && positionTicks > 0) {
+    // On stop, check the runtime so a movie stopped during the credits isn't offered to resume.
+    if (event === 'stop') jf(`/Users/${await userId()}/Items/${id}`).then((i) => rememberPosition(id, positionTicks / 1e7, i.RunTimeTicks)).catch(() => rememberPosition(id, positionTicks / 1e7, 0));
+    else rememberPosition(id, positionTicks / 1e7, 0);
+  }
   const body = JSON.stringify({ ItemId: id, PositionTicks: Math.round(positionTicks || 0), IsPaused: !!paused, PlaySessionId: playSession, MediaSourceId: mediaSourceId, CanSeek: true });
   const path = event === 'start' ? '/Sessions/Playing' : event === 'stop' ? '/Sessions/Playing/Stopped' : '/Sessions/Playing/Progress';
   await jf(path, { method: 'POST', body });
@@ -799,6 +826,7 @@ export async function reportProgress({ id, positionTicks, paused, playSession, m
 
 export async function setPlayed(id, played) {
   const u = await userId();
+  if (getState().positions?.[id]) { delete getState().positions[id]; saveState(); }
   await jf(`/Users/${u}/PlayedItems/${id}`, { method: played ? 'POST' : 'DELETE' });
 }
 
