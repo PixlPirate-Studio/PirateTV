@@ -9,7 +9,9 @@ struct GuideView: View {
     @State private var error: String?
     @State private var filter = "All"
     @State private var list = "all"           // which channel list ("all" = every list)
-    @State private var inGrid: String?        // the guide cell you're on (nil = you're up on the tabs/buttons)
+    @State private var inGrid: String?
+    @FocusState private var channelFocus: String?
+    @State private var stayOn: String?        // the guide cell you're on (nil = you're up on the tabs/buttons)
     @State private var windowStart = GuideView.roundedNow()
     @State private var selected: (channel: Channel, programme: Programme?)?
     @State private var previewChannel: String?
@@ -40,14 +42,22 @@ struct GuideView: View {
                 if list.isEmpty {
                     MessageView(icon: "tv", title: filter == "Favorites" ? "No favorites yet" : "No channels", message: filter == "Favorites" ? "Hold the clickpad on any show in the guide and choose Add to Favorites." : "Add your IPTV provider on the server's settings page.")
                 } else {
-                    ScrollView(.vertical) {
-                        LazyVStack(alignment: .leading, spacing: 4) {
-                            ForEach(list) { ch in guideRow(ch) }
+                    ScrollViewReader { proxy in
+                        ScrollView(.vertical) {
+                            LazyVStack(alignment: .leading, spacing: 4) {
+                                ForEach(list) { ch in guideRow(ch).id(ch.id) }
+                            }
+                            .padding(.horizontal, 80)
+                            .padding(.vertical, 12)
                         }
-                        .padding(.horizontal, 80)
-                        .padding(.vertical, 12)
+                        .focusSection()
+                        // After hiding a channel, stay where you were (on the next one), not back at the top.
+                        .onChange(of: stayOn) { _, id in
+                            guard let id else { return }
+                            proxy.scrollTo(id, anchor: .center)
+                            DispatchQueue.main.async { channelFocus = id; stayOn = nil }
+                        }
                     }
-                    .focusSection()
                 }
             } else if let error {
                 MessageView(icon: "wifi.exclamationmark", title: "Can't load the guide", message: error) { Task { await load() } }
@@ -238,6 +248,7 @@ struct GuideView: View {
                 .frame(width: GuideView.channelWidth - 12, height: 58, alignment: .leading)
             }
             .buttonStyle(GuideCellStyle(onNow: false, progress: 0))
+            .focused($channelFocus, equals: ch.id)
             .onFocusChange { focused in cellFocus(focused, "c" + ch.id) { select(ch, ch.programmes?.first(where: { $0.isOnNow }), fromGrid: true) } }
             .contextMenu { channelMenu(ch, nil) }
             .frame(width: GuideView.channelWidth, alignment: .leading)
@@ -420,9 +431,14 @@ struct GuideView: View {
     }
 
     private func toggleHidden(_ ch: Channel) {
+        // The channel that'll take this one's place in the list (the next one, or the one before at the end).
+        let shown = visibleChannels(guide?.channels ?? [])
+        let i = shown.firstIndex { $0.id == ch.id }
+        let neighbor = i.flatMap { i in i + 1 < shown.count ? shown[i + 1].id : (i > 0 ? shown[i - 1].id : nil) }
         Task {
             try? await API.shared.setHiddenChannel(ch.id, !ch.hidden)
             update(ch.id) { $0.hidden.toggle() }
+            stayOn = neighbor
             app.show(ch.hidden ? "\(ch.name) is back" : "\(ch.name) hidden — find it under Hidden Channels")
         }
     }
