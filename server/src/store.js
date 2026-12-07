@@ -37,6 +37,7 @@ const DEFAULT_SETTINGS = {
     autoSkipIntro: false, autoSkipCredits: false, autoPlayNext: true, autoPlayTrailers: true, subtitleLanguage: 'eng',
     bannerSource: 'mix', // mix | movies | shows | mylist | new | genre
     bannerGenre: '', bannerAddons: false, bannerSeconds: 9,
+    resumeMode: 'ask', // ask | resume | startOver
   },
 };
 

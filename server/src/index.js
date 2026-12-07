@@ -292,6 +292,7 @@ app.post('/api/music/rescan', (req, res) => { music.scan(); res.json({ ok: true 
 app.get('/api/genres/:kind', wrap(async (req, res) => res.json(req.params.kind === 'music' ? music.genres() : jelly.configured() ? await jelly.allGenres(req.params.kind === 'all' ? 'home' : req.params.kind) : [])));
 app.get('/api/genre/:kind/:genre', wrap(async (req, res) => res.json(await jelly.byGenre(req.params.kind, req.params.genre))));
 app.get('/api/item/jellyfin/:id', wrap(async (req, res) => res.json(await jelly.detail(req.params.id))));
+app.get('/api/resume/jellyfin/:id', wrap(async (req, res) => res.json({ seconds: await jelly.resumeSeconds(req.params.id) })));
 app.get('/api/person/:id', wrap(async (req, res) => res.json(await jelly.person(req.params.id))));
 
 // ---- add-ons -------------------------------------------------------------

@@ -356,6 +356,15 @@ export async function byGenre(kind, genre, limit = 30) {
   return notHidden(await items(`IncludeItemTypes=${type}&Recursive=true&Genres=${encodeURIComponent(genre)}&SortBy=Random&Limit=${limit}`));
 }
 
+// Where you stopped watching, straight from Jellyfin (0 if finished or never started).
+export async function resumeSeconds(id) {
+  const u = await userId();
+  const i = await jf(`/Users/${u}/Items/${id}`);
+  const ticks = i.UserData?.PlaybackPositionTicks || 0;
+  if (i.UserData?.Played || !ticks) return 0;
+  return ticks / 1e7;
+}
+
 export async function detail(id) {
   const u = await userId();
   const raw = await jf(`/Users/${u}/Items/${id}?Fields=${FIELDS},People,Studios`);
