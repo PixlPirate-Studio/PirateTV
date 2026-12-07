@@ -20,7 +20,7 @@ struct PlayerScreen: View {
                 // Apple's player only appears once there's a video, so there's just one spinner while loading.
                 if model.hasPlayer {
                     PlayerControllerView(model: model).ignoresSafeArea()
-                        .disabled(model.showSubtitleSearch)
+                        .disabled(model.showSubtitleSearch || model.usesLiveControls)
                 }
                 if model.loading {
                     VStack(spacing: 20) {
@@ -168,6 +168,8 @@ final class PlayerModel: NSObject, ObservableObject {
         overlay = host
         if let p = player { vc.player = p }
         vc.showsPlaybackControls = !usesLiveControls
+        // On live TV the hidden Apple player must not take focus, or pressing Up from the channels lands on it.
+        vc.view.isUserInteractionEnabled = !usesLiveControls
         if inPreroll { showPrerollSkip() }
         if !infoPanels.isEmpty { vc.customInfoViewControllers = infoPanels }
         buildMenus()
@@ -375,6 +377,7 @@ final class PlayerModel: NSObject, ObservableObject {
         vc?.player = p
         hasPlayer = true
         vc?.showsPlaybackControls = !usesLiveControls
+        vc?.view.isUserInteractionEnabled = !usesLiveControls
         watchPlayState(p)
         if npState == "playing" { tellServer("progress") } // a new episode or the movie after its preroll
         loading = false // Apple's player shows its own spinner from here on
@@ -1411,7 +1414,9 @@ struct LiveControls: View {
     @State private var hideTask: Task<Void, Never>?
     @State private var lastMove: (dir: MoveCommandDirection, at: Date)?
     @FocusState private var catcherFocused: Bool
+    @FocusState private var focusedRow: Row?
     @State private var clock = Date()
+    private enum Row: Hashable { case buttons, channels }
 
     var body: some View {
         ZStack {
@@ -1528,6 +1533,7 @@ struct LiveControls: View {
                     }
                 } label: { Label("Audio & Subtitles", systemImage: "captions.bubble") }
                     .buttonStyle(LivePillStyle())
+                    .focused($focusedRow, equals: .buttons)
                 Button { model.recordCurrent(); scheduleHide() } label: {
                     Label(model.isRecordingThis ? "Recording" : "Record", systemImage: model.isRecordingThis ? "record.circle.fill" : "record.circle")
                 }
@@ -1562,6 +1568,10 @@ struct LiveControls: View {
                 }
                 .scrollClipDisabled()
                 .frame(height: 130) // a sideways list would otherwise stretch to fill the screen and push everything up
+                .onMoveCommand { dir in
+                    // Up from the channels always goes to the buttons row.
+                    if dir == .up { focusedRow = .buttons; scheduleHide() }
+                }
                 .onAppear { if let id = model.currentChannelId { proxy.scrollTo(id, anchor: .leading) } }
             }
             .focusSection()
