@@ -6,7 +6,10 @@ struct PirateTVApp: App {
     @StateObject private var app = AppState()
 
     init() {
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .moviePlayback)
+        // Lets 5.1/7.1 and Dolby Atmos reach your soundbar or receiver instead of being mixed down to stereo.
+        try? session.setSupportsMultichannelContent(true)
     }
 
     var body: some Scene {

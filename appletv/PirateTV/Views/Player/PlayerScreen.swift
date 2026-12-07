@@ -147,6 +147,9 @@ final class PlayerModel: NSObject, ObservableObject {
         }
         // Turns off Apple's own subtitle button; everything is in PirateTV's Subtitles menu.
         vc.allowedSubtitleOptionLanguages = ["zxx"]
+        // Switches the TV into Dolby Vision / HDR and the movie's frame rate (needs the Apple TV's
+        // Settings › Video and Audio › Match Content turned on).
+        vc.appliesPreferredDisplayCriteriaAutomatically = true
         vc.speeds = [AVPlaybackSpeed(rate: 0.75, localizedName: "0.75×"), AVPlaybackSpeed(rate: 1, localizedName: "1×"), AVPlaybackSpeed(rate: 1.25, localizedName: "1.25×"), AVPlaybackSpeed(rate: 1.5, localizedName: "1.5×"), AVPlaybackSpeed(rate: 2, localizedName: "2×")]
         let host = UIHostingController(rootView: SubtitleOverlay(model: subtitles))
         host.view.backgroundColor = .clear
@@ -573,9 +576,9 @@ final class PlayerModel: NSObject, ObservableObject {
         let want = app?.prefs.subtitleLanguage ?? "eng"
         if let keep = selectedSubtitle, let match = subs.first(where: { $0.index == keep && $0.isText == true }) {
             loadSubtitle(match)
-        } else if let forced = subs.first(where: { $0.isForced == true && $0.isText == true && ($0.language ?? want) == want }) {
+        } else if let forced = subs.first(where: { $0.isForced == true && $0.isText == true && $0.matches(want) }) {
             loadSubtitle(forced)
-        } else if let def = subs.first(where: { $0.isDefault == true && $0.isText == true }) {
+        } else if let def = subs.first(where: { $0.isDefault == true && $0.isText == true && $0.matches(want) }) {
             loadSubtitle(def)
         } else {
             selectedSubtitle = nil
@@ -592,7 +595,7 @@ final class PlayerModel: NSObject, ObservableObject {
         builtInGroup = nil; builtInOptions = []; selectedBuiltIn = nil
         guard let group = try? await asset.loadMediaSelectionGroup(for: .legible) else { return }
         builtInGroup = group
-        builtInOptions = group.options.filter { !$0.hasMediaCharacteristic(.containsOnlyForcedSubtitles) }
+        builtInOptions = group.options
         if selectedSubtitle != nil || group.allowsEmptySelection { item.select(nil, in: group) }
         buildMenus()
     }
@@ -603,6 +606,24 @@ final class PlayerModel: NSObject, ObservableObject {
         pi.select(option, in: group)
         selectedBuiltIn = option
         buildMenus()
+    }
+
+    private var wantedLanguage: String { app?.prefs.subtitleLanguage ?? "eng" }
+
+    /// The subtitle tracks in your language (everything else is left out of the menu).
+    var wantedSubtitles: [SubtitleTrack] {
+        let all = info?.subtitles ?? []
+        // Forced first-run order: regular, then forced, then SDH, then downloaded.
+        return all.filter { $0.matches(wantedLanguage) }
+    }
+
+    private var wantedBuiltIn: [AVMediaSelectionOption] {
+        let codes = SubtitleTrack.codes(for: wantedLanguage)
+        return builtInOptions.filter { o in
+            let tag = (o.extendedLanguageTag ?? o.locale?.identifier ?? "").lowercased()
+            let base = String(tag.split(separator: "-").first ?? "")
+            return codes.contains(base) || codes.contains(tag)
+        }
     }
 
     func selectSubtitle(_ s: SubtitleTrack?) {
@@ -690,13 +711,15 @@ final class PlayerModel: NSObject, ObservableObject {
             // Everything about subtitles lives under one Subtitles button:
             // which track (or Off), find more online, timing, and size.
             var tracks: [UIMenuElement] = [UIAction(title: "Off", state: selectedSubtitle == nil && selectedBuiltIn == nil ? .on : .off) { [weak self] _ in self?.selectSubtitle(nil) }]
-            for s in info?.subtitles ?? [] {
-                let name = (s.title ?? s.language ?? "Track \(s.index)") + (s.isText == true ? "" : " (burned in)")
-                tracks.append(UIAction(title: name, state: selectedSubtitle == s.index ? .on : .off) { [weak self] _ in self?.selectSubtitle(s) })
+            // Only your language (set in Settings): regular, forced (foreign-language parts only) and SDH.
+            for s in wantedSubtitles {
+                tracks.append(UIAction(title: s.friendlyName, state: selectedSubtitle == s.index ? .on : .off) { [weak self] _ in self?.selectSubtitle(s) })
             }
-            for o in builtInOptions {
+            for o in wantedBuiltIn {
                 let cc = o.hasMediaCharacteristic(.transcribesSpokenDialogForAccessibility)
-                tracks.append(UIAction(title: o.displayName + (cc ? " (CC)" : ""), state: selectedBuiltIn == o ? .on : .off) { [weak self] _ in self?.selectBuiltIn(o) })
+                let forced = o.hasMediaCharacteristic(.containsOnlyForcedSubtitles)
+                let name = (SubtitleTrack.languageName(o.extendedLanguageTag ?? o.locale?.identifier) ?? o.displayName) + (forced ? " (Forced)" : cc ? " (CC)" : "")
+                tracks.append(UIAction(title: name, state: selectedBuiltIn == o ? .on : .off) { [weak self] _ in self?.selectBuiltIn(o) })
             }
             var children: [UIMenuElement] = [UIMenu(title: "", options: .displayInline, children: tracks)]
             if canFindSubtitles {

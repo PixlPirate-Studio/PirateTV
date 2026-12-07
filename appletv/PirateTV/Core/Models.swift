@@ -164,6 +164,46 @@ struct SubtitleTrack: Codable, Hashable, Identifiable {
     var external: Bool?
     var url: String?
     var id: Int { index }
+
+    /// "English", "English (Forced)", "English (SDH)" — the forced kind only shows during foreign-language parts.
+    var friendlyName: String {
+        let lang = SubtitleTrack.languageName(language) ?? title ?? "Subtitles"
+        let t = (title ?? "").lowercased()
+        var tags: [String] = []
+        if isForced == true || t.contains("forced") || t.contains("foreign") { tags.append("Forced") }
+        if t.contains("sdh") || t.contains("hearing") || t.contains("cc") { tags.append("SDH") }
+        if isText == false { tags.append("burned in") }
+        if url?.contains("/api/subs/") == true || external == true { tags.append("downloaded") }
+        return tags.isEmpty ? lang : "\(lang) (\(tags.joined(separator: ", ")))"
+    }
+
+    /// Is this track in the language you picked in Settings (English unless you changed it)?
+    func matches(_ wanted: String) -> Bool {
+        let codes = SubtitleTrack.codes(for: wanted)
+        let l = (language ?? "").lowercased()
+        if codes.contains(l) { return true }
+        if l.isEmpty || l == "und" {
+            // No language set: go by the track's name.
+            let name = (SubtitleTrack.languageName(wanted) ?? wanted).lowercased()
+            return (title ?? "").lowercased().contains(name)
+        }
+        return false
+    }
+
+    private static let table: [[String]] = [
+        ["eng", "en", "English"], ["spa", "es", "Spanish"], ["fre", "fra", "fr", "French"], ["ger", "deu", "de", "German"],
+        ["ita", "it", "Italian"], ["por", "pt", "Portuguese"], ["jpn", "ja", "Japanese"], ["kor", "ko", "Korean"],
+        ["chi", "zho", "zh", "Chinese"], ["dut", "nld", "nl", "Dutch"], ["rus", "ru", "Russian"], ["ara", "ar", "Arabic"], ["hin", "hi", "Hindi"],
+    ]
+    static func codes(for lang: String) -> Set<String> {
+        let l = lang.lowercased()
+        let row = table.first { $0.dropLast().contains(l) || $0.last?.lowercased() == l }
+        return Set((row?.dropLast() ?? [l]).map { $0.lowercased() })
+    }
+    static func languageName(_ code: String?) -> String? {
+        guard let c = code?.lowercased(), !c.isEmpty else { return nil }
+        return table.first { $0.dropLast().contains(c) }?.last ?? Locale.current.localizedString(forLanguageCode: c)
+    }
 }
 
 struct AudioTrack: Codable, Hashable, Identifiable {
