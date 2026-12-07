@@ -28,7 +28,10 @@ final class AppState: ObservableObject {
     @Published var pendingPerson: PersonRoute?   // an actor picked in the player; opened once it closes
     @Published var homeVersion = 0   // bump to make Home reload (after hiding something, etc.)
     @Published var detailDepth = 0   // details pages open; the top bar hides while one is showing
-    @Published var pageDepth = 0     // any page opened on top of a tab; Back goes back a page first
+    @Published var pageDepth = 0     // Settings pages opened on top of the Settings tab
+    @Published var navDepth = 0      // pages opened on top of a browse tab (counted from the navigation itself)
+    @Published var barHidden = false // the tabs tuck away while you browse the rows
+    @Published var popToRoot = 0     // bump to go back to a tab's main page
 
     func play(_ item: MediaItem, stream: StreamOption? = nil, queue: [MediaItem] = []) {
         playing = PlayRequest(item: item, stream: stream, queue: queue)

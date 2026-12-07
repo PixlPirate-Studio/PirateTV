@@ -18,13 +18,19 @@ struct RootView: View {
                         .id(tab)
                         // Back on a tab's main page goes up to the top bar. Pressing Back again
                         // from the top bar closes the app, like Netflix.
-                        .onExitCommand(perform: app.pageDepth == 0 ? { focusedTab = tab } : nil)
-                    if app.detailDepth == 0 {
+                        // (When a page is open, the system's Back pops it instead.)
+                        .onExitCommand(perform: app.navDepth + app.pageDepth == 0 ? { showTabs() } : nil)
+                    if app.detailDepth == 0 && (!app.barHidden || focusedTab != nil) {
                         TopBar(tab: $tab, focus: $focusedTab)
                             .transition(.opacity)
                     }
                 }
                 .animation(.easeInOut(duration: 0.2), value: app.detailDepth)
+                .animation(.easeInOut(duration: 0.25), value: app.barHidden)
+                .onChange(of: tab) { _, _ in
+                    // A new tab starts at its main page.
+                    app.navDepth = 0; app.pageDepth = 0; app.detailDepth = 0; app.barHidden = false
+                }
             }
         }
         .foregroundStyle(Theme.text)
@@ -49,6 +55,12 @@ struct RootView: View {
 }
 
 extension RootView {
+    /// Back on a tab's main page: bring the tabs back and go up to them.
+    func showTabs() {
+        app.barHidden = false
+        DispatchQueue.main.async { focusedTab = tab }
+    }
+
     @ViewBuilder var content: some View {
         switch tab {
         case "search": BrowseStack { SearchView() }
@@ -82,7 +94,15 @@ struct TopBar: View {
                     .focused(focus, equals: "search")
                     .accessibilityLabel("Search")
                 ForEach(tabs, id: \.id) { t in
-                    Button(t.title) { tab = t.id }
+                    Button(t.title) {
+                        if tab == t.id {
+                            // Clicking the tab you're on goes back to its main page and into it.
+                            app.popToRoot += 1
+                            focus.wrappedValue = nil
+                        } else {
+                            tab = t.id
+                        }
+                    }
                         .buttonStyle(TopTabStyle(selected: tab == t.id))
                         .focused(focus, equals: t.id)
                 }
@@ -192,12 +212,15 @@ struct BrowseStack<Content: View>: View {
                 .navigationDestination(for: MediaItem.self) { DetailView(item: $0) }
                 .navigationDestination(for: GenreRoute.self) { r in
                     LibraryView(kind: r.kind, title: r.genre ?? (r.kind == "movies" ? "All Movies" : "All TV Shows"), presetGenre: r.genre)
-                        .countsAsPage()
                 }
                 .navigationDestination(for: PersonRoute.self) { r in
-                    PersonView(route: r).countsAsPage()
+                    PersonView(route: r)
                 }
         }
+        // Back is decided from the real list of open pages, so it can't get out of step.
+        .onChange(of: path.count) { _, n in app.navDepth = n; if n > 0 { app.barHidden = false } }
+        .onAppear { app.navDepth = path.count }
+        .onChange(of: app.popToRoot) { _, _ in if !path.isEmpty { path = NavigationPath() } }
         .environment(\.openItem, OpenItemAction { item in
             if !app.playDirectly(item) { path.append(item) }
         })

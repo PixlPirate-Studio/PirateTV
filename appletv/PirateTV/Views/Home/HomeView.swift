@@ -33,7 +33,10 @@ struct BrowseView: View {
                         if !page.billboard.isEmpty {
                             BillboardView(slides: page.billboard, pageTitle: pageTitle, genreMenu: genreMenu,
                                           onSlide: { ambient = $0.backdrop ?? $0.thumb },
-                                          onFocus: { withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo("top", anchor: .top) } })
+                                          onFocus: {
+                                              app.barHidden = false
+                                              withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo("top", anchor: .top) }
+                                          })
                         } else {
                             Spacer().frame(height: 140)
                             if pageTitle != nil { genreHeader.padding(.leading, 80) }
@@ -43,12 +46,12 @@ struct BrowseView: View {
                                 CategoryRow(genres: categories, onFocus: { slide(proxy, to: "categories") }) { g in
                                     openGenre(GenreRoute(kind: kind == "home" ? "all" : kind, genre: g))
                                 }
-                                .background(alignment: .top) { anchor("categories") }
+                                .id("categories")
                             }
                             ItemRow(title: row.title, subtitle: row.subtitle, items: row.items,
                                     style: CardStyle(rawValue: row.style ?? "wide") ?? .wide,
                                     onRowFocus: { slide(proxy, to: row.id) }) { open($0) }
-                                .background(alignment: .top) { anchor(row.id) }
+                                .id(row.id)
                         }
                         Spacer().frame(height: 500)
                     } else if let error {
@@ -86,15 +89,10 @@ struct BrowseView: View {
         .ignoresSafeArea()
     }
 
-    /// An invisible marker just above a row; scrolling to it puts the row right under the tabs.
-    private func anchor(_ id: String) -> some View {
-        Color.clear.frame(height: 1)
-            .alignmentGuide(.top) { _ in BillboardView.top - 8 }
-            .id(id)
-    }
-
+    /// Keeps the row you're on in the middle of the screen, and tucks the tabs away while you browse.
     private func slide(_ proxy: ScrollViewProxy, to id: String) {
-        withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(id, anchor: .top) }
+        if page?.billboard.isEmpty == false { app.barHidden = true }
+        withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(id, anchor: UnitPoint(x: 0, y: 0.45)) }
     }
 
     func load() async {
