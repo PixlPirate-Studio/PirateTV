@@ -122,3 +122,24 @@ export async function detail(kind, id) {
     seasons: [],
   };
 }
+
+/**
+ * What people who watched this also watched (TMDB's recommendations, then its "similar"),
+ * best first, as [{ type: "movie" | "series", tmdb: "123" }].
+ */
+export async function recommendations(type, id) {
+  const kind = type === 'series' ? 'tv' : 'movie';
+  const pages = await Promise.all([
+    get(`/${kind}/${id}/recommendations`, { page: 1 }).catch(() => ({ results: [] })),
+    get(`/${kind}/${id}/recommendations`, { page: 2 }).catch(() => ({ results: [] })),
+    get(`/${kind}/${id}/similar`, { page: 1 }).catch(() => ({ results: [] })),
+  ]);
+  const seen = new Set();
+  const out = [];
+  for (const x of pages.flatMap((p) => p.results || [])) {
+    if (seen.has(x.id)) continue;
+    seen.add(x.id);
+    out.push({ type, tmdb: String(x.id) });
+  }
+  return out;
+}

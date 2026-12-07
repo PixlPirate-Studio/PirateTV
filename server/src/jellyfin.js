@@ -7,6 +7,7 @@ import * as subs from './subtitles.js';
 import * as intros from './intros.js';
 import * as ratings from './ratings.js';
 import * as trakt from './trakt.js';
+import * as tmdb from './tmdb.js';
 
 const DEVICE_ID = 'piratetv-' + crypto.createHash('sha1').update('piratetv').digest('hex').slice(0, 8);
 
@@ -213,6 +214,19 @@ async function inLibs(query, limit) {
 
 // Turns any episodes in a list into their show, and drops repeats (same item, or the same
 // title and year sitting in two libraries).
+// "FROM", "From (2022)" and "FROM " are the same show: Jellyfin can list one show more than once
+// (two libraries, or split folders). These compare names so a title only ever appears once.
+const sameName = (t) => String(t || '').toLowerCase().replace(/\(\d{4}\)/g, '').replace(/[^a-z0-9]/g, '');
+function oncePerTitle(list) {
+  const seen = new Set();
+  return list.filter((i) => {
+    const k = `${i.type}|${sameName(i.title)}` + (i.type === 'movie' ? `|${i.year || ''}` : '');
+    if (seen.has(k) || seen.has(i.id)) return false;
+    seen.add(k); seen.add(i.id);
+    return true;
+  });
+}
+
 async function showsNotEpisodes(list) {
   const seriesIds = [...new Set(list.filter((i) => i.type === 'episode' && i.seriesId).map((i) => i.seriesId))];
   const shows = new Map();
@@ -225,7 +239,7 @@ async function showsNotEpisodes(list) {
     const it = i.type === 'episode' ? shows.get(i.seriesId) : i;
     if (!it) continue;
     const key = it.id;
-    const twin = `${(it.title || '').toLowerCase()}|${it.year || ''}|${it.type}`;
+    const twin = `${sameName(it.title)}|${it.type === 'movie' ? it.year || '' : ''}|${it.type}`;
     if (seen.has(key) || seen.has(twin)) continue;
     seen.add(key); seen.add(twin);
     out.push(it);
@@ -512,7 +526,7 @@ const NOT_FEATURES = /^(music|concert|documentary|short|special interest|stand-u
 async function topTen(type) {
   const trend = await trakt.trending(type === 'movie' ? 'movies' : 'shows').catch(() => []);
   if (trend.length) {
-    const have = (await findByIds(trend)).filter((i) => i.type === type);
+    const have = oncePerTitle((await findByIds(trend)).filter((i) => i.type === type));
     if (have.length >= 5) return have.slice(0, 10);
   }
   const pool = await inLibs(`IncludeItemTypes=${type === 'movie' ? 'Movie' : 'Series'}&SortBy=CommunityRating&SortOrder=Descending&MinCommunityRating=6`, 200);
@@ -536,7 +550,7 @@ async function topTen(type) {
       }
       return [s, i];
     });
-  return scored.sort((a, b) => b[0] - a[0]).slice(0, 10).map((x) => x[1]);
+  return oncePerTitle(scored.sort((a, b) => b[0] - a[0]).map((x) => x[1])).slice(0, 10);
 }
 
 // ---- "Because You Watched": PirateTV's own matching ------------------------------
@@ -571,9 +585,27 @@ async function similarityIndex() {
 }
 
 const KIDS = /^(G|PG|TV-Y|TV-Y7|TV-G|TV-PG)$/i;
+// "Because You Watched": TMDB's recommendations first (what people who watched it actually watched
+// next), limited to what you have; then PirateTV's own strict matching to fill the row. Never the
+// show itself (or another copy of it), and never things you've already finished.
 async function similarTo(id, kind = 'home', limit = 20) {
-  const strict = await similarScored(id, kind, limit, 2.5);
-  return strict.length >= 6 ? strict : similarScored(id, kind, limit, 1);
+  const { entries } = await similarityIndex();
+  const anchor = entries.find((e) => e.item.id === id);
+  if (!anchor) return [];
+  const name = sameName(anchor.item.title);
+  const wantType = kind === 'movies' ? 'movie' : kind === 'shows' ? 'series' : null;
+  const ok = (i) => i && !i.played && sameName(i.title) !== name && (!wantType || i.type === wantType);
+  let picks = [];
+  const tid = anchor.item.providerIds?.tmdb;
+  if (tmdb.configured() && tid) {
+    try {
+      const recs = await tmdb.recommendations(anchor.item.type, tid);
+      const mine = await libraryByTmdb(recs);
+      picks = recs.map((r) => mine.get(`${r.type}:${r.tmdb}`)).filter(ok);
+    } catch (e) { console.warn('TMDB recommendations:', e.message); }
+  }
+  if (picks.length < limit) picks.push(...(await similarScored(id, kind, limit * 2, 3.2)).filter(ok));
+  return oncePerTitle(picks).slice(0, limit);
 }
 async function similarScored(id, kind, limit, minMatch) {
   const { entries, df } = await similarityIndex();
@@ -593,7 +625,11 @@ async function similarScored(id, kind, limit, minMatch) {
       else studio += 1.2;
     }
     if (genre + tags < minMatch) continue; // not really alike
-    let score = genre + Math.min(tags, 8) + Math.min(studio, 2.4);
+    // Genres this title has that the one you watched doesn't (Comedy next to a horror show) count against it.
+    let extra = 0;
+    for (const f of e.feats) if (f.startsWith('g:') && !anchor.feats.has(f)) extra += idf(f);
+    let score = genre + Math.min(tags, 8) + Math.min(studio, 2.4) - Math.min(extra * 0.9, 6);
+    if (score < minMatch) continue;
     if (e.item.type === anchor.item.type) score += 1.5;
     if (anchor.rating && e.rating) score += KIDS.test(anchor.rating) === KIDS.test(e.rating) ? 0.8 : -3;
     if (anchor.year && e.year) score += 0.8 * Math.max(0, 1 - Math.abs(anchor.year - e.year) / 25);
