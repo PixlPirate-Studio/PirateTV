@@ -23,6 +23,7 @@ struct DetailView: View {
                     ItemRow(title: c.name.localizedCaseInsensitiveContains("collection") ? c.name : "\(c.name) Collection", items: c.items, style: .poster) { open($0) }
                 }
                 if let cast = detail?.cast, !cast.isEmpty { castRow(cast) }
+                if let crew = detail?.crew, !crew.isEmpty { PeopleRow(title: "Directors & Writers", icon: "movieclapper.fill", people: crew) }
                 if let similar = detail?.similar, !similar.isEmpty {
                     ItemRow(title: "More Like This", items: similar, style: .poster) { open($0) }
                 }
@@ -231,28 +232,7 @@ struct DetailView: View {
     }
 
     private func castRow(_ cast: [Person]) -> some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text("Cast").font(Theme.rowTitle).padding(.leading, 80)
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 36) {
-                    ForEach(cast, id: \.self) { p in
-                        NavigationLink(value: PersonRoute(id: p.id ?? "", name: p.name)) {
-                            VStack(spacing: 10) {
-                                RemoteImage(path: p.photo, width: 300, placeholder: String(p.name.prefix(1)))
-                                    .frame(width: 180, height: 180).clipShape(Circle())
-                                Text(p.name).font(.caption).lineLimit(1)
-                                Text(p.role ?? "").font(.caption2).foregroundStyle(Theme.dim).lineLimit(1)
-                            }
-                            .frame(width: 200)
-                        }
-                        .buttonStyle(.borderless)
-                        .disabled(p.id == nil)
-                    }
-                }
-                .padding(.horizontal, 80).padding(.vertical, 20)
-            }
-        }
-        .focusSection()
+        PeopleRow(title: "Cast", icon: "person.2.fill", people: cast)
     }
 }
 
@@ -351,6 +331,79 @@ struct RatingsLine: View {
             if ratings?.imdb == nil, let s = ratings?.audience ?? fallback {
                 Text(String(format: "★ %.1f", s)).foregroundStyle(Theme.score)
             }
+        }
+    }
+}
+
+/// A row of round photos (cast, or directors and writers). The one you're on glows and its
+/// part turns blue; clicking opens that person's page.
+struct PeopleRow: View {
+    let title: String
+    let icon: String
+    let people: [Person]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(title, systemImage: icon).font(Theme.rowTitle).labelStyle(TintedIconLabel()).padding(.leading, 80)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 40) {
+                    ForEach(people, id: \.self) { p in
+                        NavigationLink(value: PersonRoute(id: p.id ?? "", name: p.name, role: p.role)) { Color.clear }
+                            .buttonStyle(PersonCircleStyle(person: p))
+                            .disabled(p.id == nil)
+                    }
+                }
+                .padding(.horizontal, 80).padding(.vertical, 30)
+            }
+            .scrollClipDisabled()
+        }
+        .focusSection()
+    }
+}
+
+struct TintedIconLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 14) { configuration.icon.foregroundStyle(Theme.highlight); configuration.title }
+    }
+}
+
+struct PersonCircleStyle: ButtonStyle {
+    let person: Person
+    func makeBody(configuration: Configuration) -> some View { Face(person: person, pressed: configuration.isPressed) }
+
+    private struct Face: View {
+        let person: Person
+        let pressed: Bool
+        @Environment(\.isFocused) private var focused
+
+        var body: some View {
+            VStack(spacing: 14) {
+                ZStack {
+                    Circle().fill(Color(white: 0.32))
+                    Text(initials).font(.system(size: 56, weight: .semibold)).foregroundStyle(.white.opacity(0.85))
+                    if person.photo != nil {
+                        RemoteImage(path: person.photo, width: 300, transparentWhileMissing: true)
+                    }
+                }
+                .frame(width: 190, height: 190)
+                .clipShape(Circle())
+                .overlay(Circle().strokeBorder(Theme.highlight, lineWidth: focused ? 5 : 0))
+                .shadow(color: Theme.highlight.opacity(focused ? 0.8 : 0), radius: focused ? 26 : 0)
+                .shadow(color: .black.opacity(0.4), radius: 12, y: 8)
+                .scaleEffect(focused ? 1.1 : (pressed ? 0.97 : 1))
+                VStack(spacing: 4) {
+                    Text(person.name).font(.system(size: 24, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+                    Text(person.role ?? "").font(.system(size: 21, weight: focused ? .semibold : .regular))
+                        .foregroundStyle(focused ? Theme.highlight : Theme.soft).lineLimit(1)
+                }
+                .frame(width: 230)
+                .offset(y: focused ? 10 : 0)
+            }
+            .animation(.easeOut(duration: 0.18), value: focused)
+        }
+
+        private var initials: String {
+            person.name.split(separator: " ").prefix(2).compactMap { $0.first.map(String.init) }.joined()
         }
     }
 }

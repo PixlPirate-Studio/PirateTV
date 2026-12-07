@@ -1,84 +1,250 @@
 import SwiftUI
 
-/// An actor's page: their photo and bio, then everything they're in from your library.
+/// A person's page (actor, director, writer): a big photo, their details and biography on the
+/// left; what they're known for and their full filmography (from your library) on the right.
 struct PersonView: View {
     let route: PersonRoute
     @Environment(\.openItem) private var open
     @State private var person: PersonDetail?
     @State private var error: String?
+    @State private var tab = "overview"
     @State private var showBio = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 50) {
-                header
-                if let error {
-                    MessageView(icon: "exclamationmark.triangle", title: "Can't load \(route.name)", message: error) { Task { await load() } }
-                } else if let person {
-                    if person.items.isEmpty {
-                        Text("Nothing with \(person.name) is in your library yet.")
-                            .foregroundStyle(Theme.dim)
-                    } else {
-                        Text("In Your Library").font(Theme.rowTitle)
-                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(CardStyle.poster.size.width), spacing: 44), count: 6),
-                                  alignment: .leading, spacing: 50) {
-                            ForEach(person.items) { item in
-                                MediaCard(item: item, style: .poster) { open(item) }
-                                    .itemMenu(item)
-                            }
-                        }
-                        .focusSection()
-                    }
-                } else {
-                    ProgressView().frame(maxWidth: .infinity)
-                }
-            }
-            .padding(.horizontal, 80).padding(.top, 40).padding(.bottom, 60)
-        }
-        .ignoresSafeArea(edges: .horizontal)
-        .task { await load() }
-        .sheet(isPresented: $showBio) {
+        ZStack {
+            background
             ScrollView {
-                Text(person?.overview ?? "").font(.body).padding(60)
-            }
-        }
-    }
-
-    private var header: some View {
-        HStack(alignment: .top, spacing: 50) {
-            RemoteImage(path: person?.photo, width: 500, placeholder: String(route.name.prefix(1)))
-                .frame(width: 280, height: 280).clipShape(Circle())
-            VStack(alignment: .leading, spacing: 16) {
-                Text(person?.name ?? route.name).font(.largeTitle.bold())
-                if let line = bornLine { Text(line).foregroundStyle(Theme.dim) }
-                if let bio = person?.overview, !bio.isEmpty {
-                    // The bio can be long, so show a few lines and open the rest on click.
-                    Button { showBio = true } label: {
-                        Text(bio).font(Theme.body).foregroundStyle(Theme.soft).lineSpacing(3).lineLimit(5).multilineTextAlignment(.leading)
-                            .frame(maxWidth: 1100, alignment: .leading)
-                    }
-                    .buttonStyle(.plain)
+                HStack(alignment: .top, spacing: 60) {
+                    left.frame(width: 600)
+                    right.frame(maxWidth: .infinity, alignment: .topLeading)
                 }
+                .padding(.leading, 90).padding(.trailing, 80).padding(.bottom, 80)
             }
+            .scrollClipDisabled()
+            .ignoresSafeArea(edges: [.horizontal, .top])
+            .disabled(showBio)
+            if showBio, let p = person { BioDialog(person: p) { showBio = false }.transition(.opacity) }
         }
-        .focusSection()
-    }
-
-    private var bornLine: String? {
-        guard let person else { return nil }
-        var parts: [String] = []
-        if let b = person.born, let date = ISO8601DateFormatter.flexible(b) {
-            let f = DateFormatter(); f.dateStyle = .long
-            parts.append("Born \(f.string(from: date))")
-        }
-        if let place = person.birthplace, !place.isEmpty { parts.append(place) }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        .animation(.easeInOut(duration: 0.25), value: showBio)
+        .task { await load() }
     }
 
     private func load() async {
         error = nil
         do { person = try await API.shared.get("/api/person/\(API.esc(route.id))") }
         catch { self.error = error.localizedDescription }
+    }
+
+    // A soft, blurred copy of their photo behind everything.
+    private var background: some View {
+        ZStack {
+            Theme.bg
+            if let photo = person?.photo {
+                RemoteImage(path: photo, width: 300, transparentWhileMissing: true)
+                    .frame(width: 1920, height: 1080).blur(radius: 110).opacity(0.5)
+            }
+            LinearGradient(colors: [.black.opacity(0.1), .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
+        }
+        .ignoresSafeArea()
+    }
+
+    // MARK: left: photo, name, details, biography
+
+    private var left: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            ZStack(alignment: .bottomLeading) {
+                RemoteImage(path: person?.photo, width: 900, placeholder: String(route.name.prefix(1)))
+                    .frame(width: 600, height: 640).clipped()
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.6), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(person?.name ?? route.name).font(.system(size: 58, weight: .bold)).lineLimit(2).minimumScaleFactor(0.7)
+                        .shadow(color: .black.opacity(0.5), radius: 10)
+                    if let d = person?.departments, !d.isEmpty {
+                        Text(d.joined(separator: " · ")).font(.system(size: 26, weight: .medium)).foregroundStyle(Theme.text)
+                    }
+                    if let role = route.role, !role.isEmpty {
+                        Text(role.hasPrefix("as ") || ["Director", "Writer", "Creator", "Producer"].contains(role) ? role : "as \(role)")
+                            .font(.system(size: 24, weight: .semibold)).foregroundStyle(Theme.highlight)
+                    }
+                }
+            }
+
+            if let p = person {
+                VStack(spacing: 0) {
+                    if let b = p.born, let date = ISO8601DateFormatter.flexible(b) {
+                        infoRow("calendar", "Born", bornText(date, died: p.died.flatMap { ISO8601DateFormatter.flexible($0) }))
+                        Divider().overlay(Color.white.opacity(0.12))
+                    }
+                    if let place = p.birthplace, !place.isEmpty {
+                        infoRow("mappin", "Birthplace", place)
+                        Divider().overlay(Color.white.opacity(0.12))
+                    }
+                    infoRow("film.stack", "In Your Library", "\(p.credits ?? p.items.count) titles" + (p.since.map { " · since \($0)" } ?? ""))
+                }
+                .padding(.horizontal, 24).padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.ultraThinMaterial).environment(\.colorScheme, .dark))
+                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
+
+                if let bio = p.overview, !bio.isEmpty {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("Biography").font(.system(size: 28, weight: .bold))
+                        Text(bio).font(.system(size: 22)).foregroundStyle(Theme.text).lineLimit(8).lineSpacing(4)
+                        Button { showBio = true } label: {
+                            HStack(spacing: 8) { Text("Read More"); Image(systemName: "chevron.right") }
+                        }
+                        .buttonStyle(PillButtonStyle())
+                    }
+                    .padding(24)
+                    .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.ultraThinMaterial).environment(\.colorScheme, .dark))
+                    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
+                    .focusSection()
+                }
+            }
+        }
+    }
+
+    private func infoRow(_ icon: String, _ label: String, _ value: String) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: icon).frame(width: 30).foregroundStyle(Theme.soft)
+            Text(label).foregroundStyle(Theme.soft).frame(width: 190, alignment: .leading)
+            Text(value).fontWeight(.medium).lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .font(.system(size: 22))
+        .padding(.vertical, 16)
+    }
+
+    private func bornText(_ d: Date, died: Date?) -> String {
+        let f = DateFormatter(); f.dateFormat = "MMM d, yyyy"
+        let end = died ?? Date()
+        let age = Calendar.current.dateComponents([.year], from: d, to: end).year ?? 0
+        return died == nil ? "\(f.string(from: d)) (\(age) years)" : "\(f.string(from: d)) – \(f.string(from: end)) (\(age))"
+    }
+
+    // MARK: right: tabs, Known For, Filmography
+
+    private var right: some View {
+        VStack(alignment: .leading, spacing: 30) {
+            SegmentedChoice(options: [("overview", "Overview"), ("films", "Filmography")], selection: $tab)
+                .padding(.top, 50)
+            if let error {
+                MessageView(icon: "exclamationmark.triangle", title: "Can't load \(route.name)", message: error) { Task { await load() } }
+            } else if let p = person {
+                if p.items.isEmpty {
+                    Text("Nothing with \(p.name) is in your library yet.").font(Theme.body).foregroundStyle(Theme.soft)
+                } else if tab == "overview" {
+                    Text("Known For").font(.system(size: 32, weight: .bold))
+                    grid(p.knownFor ?? Array(p.items.prefix(12)), showRole: false)
+                } else {
+                    Text("Filmography").font(.system(size: 32, weight: .bold))
+                    grid(p.items, showRole: true)
+                }
+            } else {
+                ProgressView().frame(maxWidth: .infinity).padding(.top, 100)
+            }
+        }
+    }
+
+    private func grid(_ items: [MediaItem], showRole: Bool) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.fixed(230), spacing: 34), count: 4), alignment: .leading, spacing: 40) {
+            ForEach(items) { item in
+                VStack(alignment: .leading, spacing: 10) {
+                    Button { open(item) } label: { Color.clear }
+                        .buttonStyle(PosterTileStyle(item: item))
+                        .itemMenu(item)
+                    if showRole {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text([item.year.map(String.init), item.displayTitle].compactMap { $0 }.joined(separator: " · ")).font(.system(size: 19, weight: .semibold)).lineLimit(1)
+                            if let r = item.role { Text(r).font(.system(size: 18)).foregroundStyle(Theme.soft).lineLimit(1) }
+                        }
+                        .frame(width: 230, alignment: .leading)
+                    }
+                }
+            }
+        }
+        .focusSection()
+    }
+}
+
+/// A poster with "★ 7.4 · Drama" along the bottom; lifts and gets a white edge when you're on it.
+struct PosterTileStyle: ButtonStyle {
+    let item: MediaItem
+    func makeBody(configuration: Configuration) -> some View { Face(item: item, pressed: configuration.isPressed) }
+    private struct Face: View {
+        let item: MediaItem
+        let pressed: Bool
+        @Environment(\.isFocused) private var focused
+        var body: some View {
+            ZStack(alignment: .bottomLeading) {
+                RemoteImage(path: item.poster ?? item.thumb, width: 400, placeholder: item.displayTitle)
+                    .frame(width: 230, height: 345).clipped()
+                LinearGradient(colors: [.clear, .black.opacity(0.8)], startPoint: .center, endPoint: .bottom)
+                HStack(spacing: 6) {
+                    if let s = item.score { Image(systemName: "star.fill").foregroundStyle(.yellow); Text(String(format: "%.1f", s)) }
+                    if let g = item.genres?.first { Text("· \(g)").lineLimit(1) }
+                }
+                .font(.system(size: 17, weight: .semibold))
+                .padding(12)
+            }
+            .frame(width: 230, height: 345)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(focused ? 1 : 0.08), lineWidth: focused ? 4 : 1))
+            .scaleEffect(focused ? 1.08 : (pressed ? 0.97 : 1))
+            .shadow(color: .black.opacity(focused ? 0.55 : 0.3), radius: focused ? 26 : 10, y: focused ? 16 : 6)
+            .animation(.easeOut(duration: 0.18), value: focused)
+        }
+    }
+}
+
+struct PillButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration) }
+    private struct Face: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.isFocused) private var focused
+        var body: some View {
+            configuration.label
+                .font(.system(size: 22, weight: .semibold))
+                .padding(.horizontal, 26).frame(height: 54)
+                .foregroundStyle(focused ? Color.black : .white)
+                .background(Capsule().fill(focused ? Color.white : Color.white.opacity(0.16)))
+                .scaleEffect(focused ? 1.06 : 1)
+                .animation(.easeOut(duration: 0.15), value: focused)
+        }
+    }
+}
+
+/// The full biography, in a panel over the page.
+struct BioDialog: View {
+    let person: PersonDetail
+    var close: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.55).ignoresSafeArea()
+            HStack(alignment: .top, spacing: 50) {
+                RemoteImage(path: person.photo, width: 500, placeholder: String(person.name.prefix(1)))
+                    .frame(width: 280, height: 280).clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(person.name).font(.system(size: 44, weight: .bold))
+                    if let d = person.departments { Text(d.joined(separator: " · ")).font(.system(size: 24, weight: .medium)).foregroundStyle(Theme.soft) }
+                    // Focusable so the remote can scroll long biographies.
+                    ScrollView {
+                        Text(person.overview ?? "").font(.system(size: 25)).lineSpacing(6).frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 6)
+                    }
+                    .focusable()
+                    .focused($focused)
+                    .frame(maxHeight: 520)
+                }
+            }
+            .padding(50)
+            .frame(width: 1500)
+            .background(RoundedRectangle(cornerRadius: 36, style: .continuous).fill(.ultraThinMaterial).environment(\.colorScheme, .dark))
+            .overlay(RoundedRectangle(cornerRadius: 36, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+        }
+        .onAppear { focused = true }
+        .onExitCommand { close() }
     }
 }
 
@@ -90,10 +256,7 @@ extension ISO8601DateFormatter {
         if let d = f.date(from: s) { return d }
         f.formatOptions = [.withInternetDateTime]
         if let d = f.date(from: s) { return d }
-        return ISO8601DateFormatter.dateOnly(String(s.prefix(10)))
-    }
-    private static func dateOnly(_ s: String) -> Date? {
-        let f = ISO8601DateFormatter(); f.formatOptions = [.withFullDate]
-        return f.date(from: s)
+        let day = ISO8601DateFormatter(); day.formatOptions = [.withFullDate]
+        return day.date(from: String(s.prefix(10)))
     }
 }

@@ -72,6 +72,7 @@ struct MediaItem: Codable, Hashable, Identifiable {
     var recording: Bool?
     var watched: Bool?
     var badges: [String]?        // "Recently Added", "New Episodes", "#3 in Movies"
+    var role: String?            // on a person's page: "as Vance", "Director"
     var catchup: Bool?           // live channel offers Start Over
 
     var isLive: Bool { source == "live" }
@@ -170,6 +171,7 @@ struct CollectionRoute: Hashable {
 struct DetailResponse: Codable {
     var ratings: Ratings?
     var collection: CollectionInfo?
+    var crew: [Person]?
     var item: MediaItem
     var seasons: [Season]?
     var tracks: [MediaItem]?
@@ -384,7 +386,12 @@ struct PersonDetail: Codable {
     var overview: String?
     var photo: String?
     var born: String?
+    var died: String?
     var birthplace: String?
+    var departments: [String]?
+    var credits: Int?
+    var since: Int?
+    var knownFor: [MediaItem]?
     var items: [MediaItem]
 }
 
@@ -392,4 +399,5 @@ struct PersonDetail: Codable {
 struct PersonRoute: Hashable {
     let id: String
     let name: String
+    var role: String? = nil      // the part they played in the title you came from
 }

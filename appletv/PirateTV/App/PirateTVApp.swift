@@ -97,6 +97,7 @@ enum Theme {
     static let soft = Color(white: 0.74)                // info lines and descriptions
     static let dim = Color(white: 0.55)                 // the quietest text
     static let score = Color(red: 0.27, green: 0.8, blue: 0.45)
+    static let highlight = Color(red: 0.35, green: 0.7, blue: 1.0)   // focus glow on people, links
 
     static let pageTitle = Font.system(size: 40, weight: .bold)
     static let rowTitle = Font.system(size: 29, weight: .semibold)
