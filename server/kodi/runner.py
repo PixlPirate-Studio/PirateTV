@@ -118,7 +118,6 @@ if r and r.get('url', '').startswith('http'):
 result.update({k: state[k] for k in ('items', 'resolved', 'redirect', 'refresh', 'notes', 'category')})
 emit(result)
 sys.stdout.flush()
-os._exit(0)
 
 # Some add-ons play a video through a little server of their own on this computer (127.0.0.1).
 # That only works while the add-on keeps running, so stay alive; PirateTV stops it later.
@@ -127,4 +126,4 @@ if re.match(r'https?://(127\.0\.0\.1|localhost)[:/]', _r.get('url') or ''):
     import time
     while True:
         time.sleep(3600)
-
+os._exit(0)
