@@ -16,6 +16,8 @@ import * as trailers from './trailers.js';
 import * as prerolls from './prerolls.js';
 import * as nowplaying from './nowplaying.js';
 import * as trick from './trick.js';
+import * as ratings from './ratings.js';
+import * as trakt from './trakt.js';
 import * as music from './music.js';
 import * as subs from './subtitles.js';
 import * as intros from './intros.js';
@@ -300,7 +302,11 @@ app.get('/api/music/art/:id', wrap(async (req, res) => music.art(req, res, req.p
 app.post('/api/music/rescan', (req, res) => { music.scan(); res.json({ ok: true }); });
 app.get('/api/genres/:kind', wrap(async (req, res) => res.json(req.params.kind === 'music' ? music.genres() : jelly.configured() ? await jelly.allGenres(req.params.kind === 'all' ? 'home' : req.params.kind) : [])));
 app.get('/api/genre/:kind/:genre', wrap(async (req, res) => res.json(await jelly.byGenre(req.params.kind, req.params.genre))));
-app.get('/api/item/jellyfin/:id', wrap(async (req, res) => res.json(await jelly.detail(req.params.id))));
+app.get('/api/item/jellyfin/:id', wrap(async (req, res) => {
+  const d = await jelly.detail(req.params.id);
+  d.ratings = await ratings.forItem(d.item).catch(() => null);
+  res.json(d);
+}));
 app.get('/api/resume/jellyfin/:id', wrap(async (req, res) => res.json({ seconds: await jelly.resumeSeconds(req.params.id) })));
 app.get('/api/person/:id', wrap(async (req, res) => res.json(await jelly.person(req.params.id))));
 
@@ -320,6 +326,13 @@ app.post('/api/play', wrap(async (req, res) => {
   if (b.source === 'jellyfin') {
     const info = await jelly.playInfo(b.id, { audioIndex: b.audioIndex ?? null, burnSubtitleIndex: b.burnSubtitleIndex ?? null, startTicks: b.startTicks || 0 });
     if (!info.isAudio) trick.prepare(b.id, info.mediaSourceId); // scrubbing thumbnails, ready by the time the video loads
+    if (b.nightMode && !info.isAudio) {
+      // Night mode: PirateTV evens out the sound itself, starting where you are in the movie.
+      const { url, auth } = jelly.connection();
+      const from = Math.max(0, Number(b.startSeconds) || 0);
+      const sess = await sessions.start(`${url}/Videos/${b.id}/stream?static=true&MediaSourceId=${info.mediaSourceId}`, { headers: `Authorization: ${auth}\r\n`, nightMode: true, seconds: from });
+      return res.json({ ...info, url: `/api/session/${sess.id}/index.m3u8`, session: sess.id, offset: from, nightMode: true });
+    }
     return res.json(info);
   }
   if (b.source === 'music') return res.json(await music.playInfo(b.id));
@@ -337,6 +350,13 @@ app.post('/api/play', wrap(async (req, res) => {
     }
     return res.json({ url: `/api/live/${ch.id}/index.m3u8${preview ? '?preview=1' : ''}`, live: true, title: ch.name });
   }
+  if (b.source === 'catchup') {
+    // Start Over: watch a show from its beginning using the provider's catch-up.
+    const ch = iptv.getChannel(b.id);
+    if (!ch) throw new Error('Channel not found');
+    const sess = await sessions.start(iptv.catchupUrl(ch.id, Number(b.start), Number(b.stop)), { userAgent: getSettings().iptv.userAgent });
+    return res.json({ url: `/api/session/${sess.id}/index.m3u8`, session: sess.id, title: b.title || ch.name });
+  }
   if (b.source === 'recording') {
     const rec = getState().recordings.find((r) => r.id === b.id);
     if (!rec) throw new Error('Recording not found');
@@ -350,6 +370,16 @@ app.post('/api/play', wrap(async (req, res) => {
       const ids = intros.idsFromAddonId(b.key, b.type);
       return { ...info, subtitles: subs.localTracks(b.key), segments: ids ? await intros.lookup(ids) : [] };
     };
+    const from = Math.max(0, Number(b.startSeconds) || 0);
+    if (b.nightMode && (s.kind === 'url' || s.kind === 'torrent')) {
+      let src = s.url;
+      if (s.kind === 'torrent') {
+        const f = await torrent.prepare(s.infoHash, { fileIdx: s.fileIdx, sources: s.sources, filename: s.filename });
+        src = selfUrl(`/api/torrent/${f.infoHash}/${f.fileIdx}`, req);
+      }
+      const sess = await sessions.start(src, { nightMode: true, seconds: from });
+      return res.json(await extras({ url: `/api/session/${sess.id}/index.m3u8`, session: sess.id, offset: from, nightMode: true }));
+    }
     if (s.kind === 'url') {
       const direct = /\.(m3u8|mp4|m4v|mov)(\?|$)/i.test(s.url) && !s.headers;
       if (direct) return res.json(await extras({ url: s.url }));
@@ -367,6 +397,8 @@ app.post('/api/play', wrap(async (req, res) => {
   res.status(400).json({ error: 'Unknown thing to play' });
 }));
 
+app.post('/api/live/:id/keepalive', (req, res) => { tuner.keepAlive(req.params.id); res.json({ ok: true }); });
+
 // ---- scrubbing thumbnails --------------------------------------------------
 app.get('/api/trick/:id/:file', (req, res) => {
   const p = trick.file(req.params.id, req.params.file);
@@ -376,7 +408,21 @@ app.get('/api/trick/:id/:file', (req, res) => {
 });
 
 // ---- home automation & poster frames ----------------------------------------
-app.post('/api/nowplaying', wrap(async (req, res) => res.json(nowplaying.report(req.body, req.get('host')))));
+app.post('/api/nowplaying', wrap(async (req, res) => {
+  const snap = nowplaying.report(req.body, req.get('host'));
+  // Trakt keeps your watch history (not for prerolls).
+  if (snap.event && !req.body?.preroll) trakt.scrobble(snap.event, req.body?.item, snap.progress);
+  res.json(snap);
+}));
+app.post('/api/trakt/connect', wrap(async (req, res) => res.json(await trakt.connect())));
+app.get('/api/trakt/status', (req, res) => res.json(trakt.status()));
+app.post('/api/trakt/disconnect', (req, res) => { trakt.disconnect(); res.json({ ok: true }); });
+// The Apple TV home screen's top row (Top Shelf): Continue Watching and Next Up.
+app.get('/api/topshelf', wrap(async (req, res) => {
+  const b = jelly.configured() ? await jelly.browse('home').catch(() => ({ rows: [] })) : { rows: [] };
+  const pick = (id) => (b.rows.find((r) => r.id === id)?.items || []).slice(0, 12);
+  res.json({ continue: pick('continue'), nextup: pick('nextup') });
+}));
 app.get('/api/nowplaying', (req, res) => res.json(nowplaying.snapshot()));
 app.get('/api/automation/webhooks', (req, res) => res.json(nowplaying.listWebhooks()));
 app.post('/api/automation/webhooks', wrap(async (req, res) => res.json(nowplaying.saveWebhook(req.body || {}))));
@@ -471,6 +517,9 @@ app.get('/api/home', wrap(async (req, res) => {
   }));
 
   const rows = [...browse.rows];
+  // Your Trakt Watchlist, for the titles you have.
+  const wl = trakt.configured() ? await trakt.watchlist().then((l) => jelly.findByIds(l)).catch(() => []) : [];
+  if (wl.length) rows.splice(Math.min(2, rows.length), 0, { id: 'trakt-watchlist', title: 'From Your Trakt Watchlist', style: 'expand', items: wl.slice(0, 30) });
   // Your live channels and recordings sit a few rows down, after the "keep watching" rows.
   const extra = [];
   if (favs.length) extra.push({ id: 'fav-live', title: 'Live Now on Your Channels', style: 'live', items: favs.map(liveSlide) });

@@ -46,6 +46,10 @@ export function parseM3U(text) {
         logo: attrs['tvg-logo'] || '',
         group: attrs['group-title'] || 'Other',
         chno: attrs['tvg-chno'] || attrs['channel-number'] || '',
+        // Catch-up ("Start Over"): some providers let you watch shows that already started or aired.
+        catchup: attrs.catchup || attrs['catchup-type'] || (attrs['timeshift'] || attrs['tvg-rec'] ? 'default' : ''),
+        catchupSource: attrs['catchup-source'] || '',
+        catchupDays: Number(attrs['catchup-days'] || attrs['timeshift'] || attrs['tvg-rec'] || 0),
       };
     } else if (!line.startsWith('#') && pending) {
       list.push({ ...pending, url: line });
@@ -79,6 +83,9 @@ async function loadXtream(cfg) {
     group: catName[String(st.category_id)] || 'Other',
     chno: st.num ? String(st.num) : '',
     url: `${s}/live/${u}/${p}/${st.stream_id}.ts`,
+    catchup: Number(st.tv_archive) === 1 ? 'xc' : '',
+    catchupDays: Number(st.tv_archive_duration || 0),
+    streamId: st.stream_id,
   }));
   return { list, epgUrl: `${s}/xmltv.php?${q}` };
 }
@@ -169,6 +176,7 @@ export async function refresh() {
         id: hash(c.tvgId + '|' + c.name + '|' + (cfg.type === 'xtream' ? c.url.split('/').pop() : c.url)),
         num: c.chno || String(i + 1),
         name: c.name, logo: c.logo, group: c.group, tvgId: c.tvgId, url: c.url,
+        catchup: c.catchup || '', catchupSource: c.catchupSource || '', catchupDays: c.catchupDays || 0, streamId: c.streamId || null,
       }));
       writeJson(cacheFile('channels.json'), channels);
       lastRefresh = Date.now();
@@ -202,6 +210,37 @@ export function status() {
 
 export function getChannel(id) { return channels.find((c) => c.id === id); }
 
+// The address for watching a show from its start (or one that already aired), when the provider offers catch-up.
+export function catchupUrl(id, start, stop) {
+  const c = getChannel(id);
+  if (!c?.catchup) throw new Error("This channel doesn't offer Start Over");
+  if (c.catchupDays && Date.now() - start > c.catchupDays * 86400e3) throw new Error(`${c.name} only keeps the last ${c.catchupDays} days`);
+  const cfg = getSettings().iptv;
+  const minutes = Math.max(1, Math.ceil((stop - start) / 60000));
+  const d = new Date(start);
+  const pad = (n) => String(n).padStart(2, '0');
+  if (c.catchup === 'xc' && cfg.type === 'xtream') {
+    // Xtream: /timeshift/user/pass/minutes/YYYY-MM-DD:HH-MM/streamId.ts (the provider's time zone is usually UTC)
+    const s = base(cfg.xtream.server);
+    const when = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}:${pad(d.getUTCHours())}-${pad(d.getUTCMinutes())}`;
+    const id2 = c.streamId || c.url.split('/').pop().replace(/\.\w+$/, '');
+    return `${s}/timeshift/${encodeURIComponent(cfg.xtream.username)}/${encodeURIComponent(cfg.xtream.password)}/${minutes}/${when}/${id2}.ts`;
+  }
+  const utc = Math.floor(start / 1000), end = Math.floor(stop / 1000), now = Math.floor(Date.now() / 1000);
+  const fill = (tpl) => tpl
+    .replace(/\{utc\}|\$\{start\}|\{start\}/g, utc).replace(/\{utcend\}|\$\{end\}|\{end\}/g, end)
+    .replace(/\{lutc\}|\$\{now\}|\{now\}|\$\{timestamp\}/g, now).replace(/\{duration\}|\$\{duration\}/g, end - utc)
+    .replace(/\{offset\}|\$\{offset\}/g, now - utc)
+    .replace(/\{Y\}/g, d.getUTCFullYear()).replace(/\{m\}/g, pad(d.getUTCMonth() + 1)).replace(/\{d\}/g, pad(d.getUTCDate()))
+    .replace(/\{H\}/g, pad(d.getUTCHours())).replace(/\{M\}/g, pad(d.getUTCMinutes())).replace(/\{S\}/g, pad(d.getUTCSeconds()));
+  if (c.catchupSource) {
+    const src = fill(c.catchupSource);
+    return /^https?:/i.test(src) ? src : c.url + src; // "append" sources add to the channel address
+  }
+  // "shift" / "default" without a source: the common ?utc=…&lutc=… form.
+  return c.url + (c.url.includes('?') ? '&' : '?') + `utc=${utc}&lutc=${now}`;
+}
+
 export function programmesFor(id, from = Date.now() - 3600e3, to = Date.now() + 12 * 3600e3) {
   return (guide[id] || []).filter((p) => p.stop > from && p.start < to);
 }
@@ -222,7 +261,7 @@ export function listChannels({ includeHidden = false } = {}) {
     .filter((c) => includeHidden || !hid.has(c.id))
     .map((c) => {
       const { now, next } = nowNext(c.id);
-      return { id: c.id, num: c.num, name: c.name, logo: c.logo, group: c.group, favorite: fav.has(c.id), hidden: hid.has(c.id), now, next };
+      return { id: c.id, num: c.num, name: c.name, logo: c.logo, group: c.group, favorite: fav.has(c.id), hidden: hid.has(c.id), now, next, catchup: !!c.catchup };
     });
 }
 

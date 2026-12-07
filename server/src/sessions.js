@@ -13,19 +13,24 @@ fs.mkdirSync(ROOT, { recursive: true });
 const sessions = new Map();
 const IDLE_MS = 2 * 60_000;
 
-function probe(url) {
+// Night mode: evens out the sound (loud explosions come down, quiet talking comes up)
+// and lifts the voice range a little.
+export const NIGHT_MODE = 'acompressor=threshold=0.06:ratio=5:attack=8:release=250:makeup=3,equalizer=f=2500:t=q:w=1.2:g=4,dynaudnorm=f=250:g=13:m=8,alimiter=limit=0.95';
+
+function probe(url, headers = '') {
   return new Promise((resolve) => {
-    execFile('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', url], { timeout: 20000 }, (err, out) => {
+    execFile('ffprobe', ['-v', 'error', ...(headers ? ['-headers', headers] : []), '-select_streams', 'v:0', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', url], { timeout: 20000 }, (err, out) => {
       resolve(err ? '' : String(out).trim());
     });
   });
 }
 
-export async function start(url, { seconds = 0, audioUrl = null } = {}) {
+// headers: extra request headers (like Jellyfin's sign-in); nightMode: evened-out sound with clearer voices.
+export async function start(url, { seconds = 0, audioUrl = null, userAgent = '', headers = '', nightMode = false } = {}) {
   const id = crypto.randomBytes(6).toString('hex');
   const dir = path.join(ROOT, id);
   fs.mkdirSync(dir, { recursive: true });
-  const codec = await probe(url);
+  const codec = await probe(url, headers);
   const mode = getSettings().iptv.videoMode;
   let video = ['-c:v', 'copy'];
   if (!['h264', 'hevc'].includes(codec)) {
@@ -35,11 +40,13 @@ export async function start(url, { seconds = 0, audioUrl = null } = {}) {
   }
   const args = [
     ...(seconds ? ['-ss', String(seconds)] : []),
-    ...inputArgs(url, ''),
+    ...(headers ? ['-headers', headers] : []),
+    ...inputArgs(url, userAgent),
     // A second input when video and sound come as separate files (YouTube trailers).
     ...(audioUrl ? ['-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5', '-i', audioUrl] : []),
     '-map', '0:v:0?', '-map', audioUrl ? '1:a:0' : '0:a:0?', ...video,
     ...(codec === 'hevc' ? ['-tag:v', 'hvc1'] : []),
+    ...(nightMode ? ['-af', NIGHT_MODE] : []),
     '-c:a', 'aac', '-b:a', '256k', '-ac', '2',
     '-f', 'hls', '-hls_time', '6', '-hls_playlist_type', 'event',
     // Apple TV needs HEVC in fMP4 pieces; everything else uses plain .ts pieces.

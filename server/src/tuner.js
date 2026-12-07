@@ -94,7 +94,8 @@ function launch(ch, t, append) {
     '-map', '0:v:0?', '-map', '0:a:0?',
     ...videoArgs(how),
     '-c:a', 'aac', '-b:a', '192k', '-ac', '2',
-    '-f', 'hls', '-hls_time', '4', '-hls_list_size', '15',
+    // Keeps the last 2 hours (1800 four-second pieces), so you can pause and rewind live TV.
+    '-f', 'hls', '-hls_time', '4', '-hls_list_size', '1800',
     '-hls_flags', 'delete_segments+independent_segments+omit_endlist' + (append ? '+append_list' : ''),
     '-hls_segment_filename', path.join(dir, 'seg%06d.ts'),
     path.join(dir, 'index.m3u8'),
@@ -216,6 +217,9 @@ export async function waitForPlaylist(t, ms = 30000) {
 }
 
 export function tunerDir(channelId) { return tuners.get(channelId)?.dir; }
+
+// The app calls this while live TV is paused, so the channel (and your rewind buffer) stays on.
+export function keepAlive(channelId) { touch(channelId); }
 
 export function touch(channelId, preview = false) {
   const t = tuners.get(channelId);

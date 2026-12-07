@@ -103,6 +103,11 @@
         <label>OpenSubtitles username — optional<input id="opensubtitles.username"></label>
         <label>OpenSubtitles password — optional<input id="opensubtitles.password" type="password"></label>
       </div></div>
+    <div class="card"><h2>Ratings (optional)</h2><p class="hint">For IMDb, Rotten Tomatoes and Metacritic scores on the details pages. Get a free key at omdbapi.com › API Key (they email it to you).</p>
+      <div class="grid"><label>OMDb API key<input id="omdb.apiKey" type="password"></label></div></div>
+    <div class="card"><h2>Trakt (optional)</h2><p class="hint">Keeps a history of what you watch on trakt.tv, and shows your Trakt Watchlist on Home. At trakt.tv › Settings › Your API Apps, make a new app (any name; for the redirect address type <code>urn:ietf:wg:oauth:2.0:oob</code>), paste its Client ID and Secret here, press Save settings, then Connect.</p>
+      <div class="grid"><label>Trakt Client ID<input id="trakt.clientId"></label><label>Trakt Client Secret<input id="trakt.clientSecret" type="password"></label></div>
+      <div class="row" style="margin-top:12px"><button class="ghost" type="button" onclick="traktConnect()">Connect</button><button class="ghost" type="button" onclick="traktDisconnect()">Disconnect</button><span id="traktStatus" class="sub"></span></div></div>
     <div class="card"><h2>DVR &amp; instant streaming</h2>
       <div class="grid">
         <label>Start recordings early (minutes)<input id="dvr.paddingBeforeMin" type="number"></label>
@@ -217,7 +222,7 @@ async function load(tab) {
     }
     if (tab === 'watch') renderChannels(await api('/api/channels'));
     if (tab === 'dvr') renderDvr(await api('/api/dvr'));
-    if (tab === 'settings') fillSettings(await api('/api/settings'));
+    if (tab === 'settings') { fillSettings(await api('/api/settings')); traktShow(await api('/api/trakt/status')); }
     if (tab === 'addons') renderAddons(await api('/api/addons'));
     if (tab === 'prerolls') renderPrerolls(await api('/api/prerolls'));
     if (tab === 'automation') renderAutomation(await api('/api/nowplaying'), await api('/api/automation/webhooks'));
@@ -432,6 +437,17 @@ async function toggleHook(id) {
 }
 async function removeHook(id) { if (confirm('Delete this webhook?')) { await api(`/api/automation/webhooks/${id}`, { method: 'DELETE' }); load('automation'); } }
 function copyText(id) { const el = $(id); el.select(); navigator.clipboard?.writeText(el.value).catch(() => document.execCommand('copy')); toast('Copied'); }
+
+// ---- Trakt ----
+function traktShow(t) {
+  $('traktStatus').innerHTML = t.connected ? `<span class="ok">Connected${t.user ? ' as ' + esc(t.user) : ''}</span>`
+    : t.waitingFor ? `Go to <a href="${esc(t.waitingFor.url)}" target="_blank" style="color:var(--accent)">${esc(t.waitingFor.url)}</a> and type <b style="font-size:18px;letter-spacing:2px">${esc(t.waitingFor.code)}</b>`
+    : t.error ? `<span class="bad">${esc(t.error)}</span>` : 'Not connected';
+  clearTimeout(window.traktTimer);
+  if (t.waitingFor) window.traktTimer = setTimeout(async () => traktShow(await api('/api/trakt/status')), 4000);
+}
+async function traktConnect() { try { await saveAll(); await api('/api/trakt/connect', { method: 'POST' }); traktShow(await api('/api/trakt/status')); } catch (e) { toast(e.message); } }
+async function traktDisconnect() { await api('/api/trakt/disconnect', { method: 'POST' }); traktShow(await api('/api/trakt/status')); }
 
 load('status');
 setInterval(() => { if ($('automation').classList.contains('on')) api('/api/nowplaying').then((np) => renderAutomation(np, window.HOOKS || [])).catch(() => {}); }, 5000);

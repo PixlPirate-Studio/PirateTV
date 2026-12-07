@@ -58,6 +58,7 @@ export function normalize(i) {
     year: i.ProductionYear || null,
     rating: i.OfficialRating || null,
     score: i.CommunityRating || null,
+    critic: i.CriticRating ?? null,
     genres: i.Genres || [],
     runtimeMin: i.RunTimeTicks ? Math.round(i.RunTimeTicks / 600000000) : null,
     childCount: i.ChildCount ?? null, // seasons, for shows
@@ -321,6 +322,7 @@ export async function browse(kind = 'home') {
       gRow(genreRowsS[3]), gRow(genreRowsS[4]),
       { id: 'acclaimed', title: 'Critically Acclaimed', style: 'wide', items: acclaimedS },
       gRow(genreRowsS[5]), gRow(genreRowsS[6]), gRow(genreRowsS[7]),
+      kind === 'movies' ? { id: 'collections', title: 'Collections', style: 'poster', items: shuffle(await collectionList().catch(() => [])).slice(0, 20) } : null,
     ].filter((r) => r && r.items.length);
     // Netflix-style rows: posters that open up into a wide picture when you land on them.
     for (const r of rows) if (!['continue', 'nextup'].includes(r.id) && r.style === 'wide') r.style = 'expand';
@@ -414,7 +416,57 @@ export async function detail(id) {
       out.similar = (sim.Items || []).map(normalize);
     } catch {}
   }
+  if (item.type === 'movie') out.collection = await collectionOf(id).catch(() => null);
   return out;
+}
+
+// Finds your library's copies of titles from elsewhere (like your Trakt Watchlist), by IMDb/TMDB id.
+let idCache = { at: 0, map: new Map() };
+export async function findByIds(list) {
+  if (Date.now() - idCache.at > 30 * 60e3) {
+    const all = notHidden(await items('IncludeItemTypes=Movie,Series&Recursive=true&Limit=20000'));
+    const map = new Map();
+    for (const i of all) {
+      if (i.providerIds?.imdb) map.set('imdb:' + i.providerIds.imdb, i);
+      if (i.providerIds?.tmdb) map.set(`tmdb:${i.type}:${i.providerIds.tmdb}`, i);
+    }
+    idCache = { at: Date.now(), map };
+  }
+  const out = [];
+  for (const x of list) {
+    const hit = (x.imdb && idCache.map.get('imdb:' + x.imdb)) || (x.tmdb && idCache.map.get(`tmdb:${x.type}:${x.tmdb}`));
+    if (hit && !out.includes(hit)) out.push(hit);
+  }
+  return out;
+}
+
+// ---- collections (Jellyfin "box sets", like all the Marvel movies) ----------------
+let boxCache = { at: 0, sets: [], byItem: new Map(), building: null };
+async function collections() {
+  if (boxCache.building) return boxCache.building;
+  if (boxCache.sets.length && Date.now() - boxCache.at < 60 * 60e3) return boxCache;
+  boxCache.building = (async () => {
+    const sets = notHidden(await items('IncludeItemTypes=BoxSet&Recursive=true&SortBy=SortName&Limit=300'));
+    const byItem = new Map();
+    await Promise.all(sets.map(async (b) => {
+      const members = await items(`ParentId=${b.id}&SortBy=PremiereDate,ProductionYear,SortName&Limit=100`).catch(() => []);
+      b.members = notHidden(members);
+      for (const m of b.members) byItem.set(m.id, b);
+    }));
+    boxCache = { at: Date.now(), sets: sets.filter((b) => b.members?.length > 1), byItem, building: null };
+    return boxCache;
+  })().catch((e) => { boxCache.building = null; throw e; });
+  return boxCache.building;
+}
+
+async function collectionOf(id) {
+  const c = await collections();
+  const b = c.byItem.get(id);
+  return b ? { id: b.id, name: b.title, items: b.members } : null;
+}
+
+export async function collectionList() {
+  return (await collections()).sets.map(({ members, ...b }) => ({ ...b, childCount: members.length }));
 }
 
 export async function search(q) {
