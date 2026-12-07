@@ -147,6 +147,15 @@
     <div class="card"><h2>Add-ons</h2><p class="hint">Paste a Stremio add-on link (it ends in manifest.json). Its catalogs show up as rows in the app.</p>
       <div class="row"><input id="addonUrl" placeholder="https://…/manifest.json" style="flex:1"><button class="main" onclick="addAddon()">Install</button></div>
       <div id="addonList" class="list" style="margin-top:14px"></div></div>
+    <div class="card"><h2>Kodi add-ons</h2>
+      <p class="hint">Kodi video add-ons (like Cumination) run right here on the server — you don't need Kodi. Install one below and it shows up in the app's <b>Add-ons</b> tab, with the same menus as in Kodi. Press <b>Update</b> now and then: add-ons get fixes when websites change.</p>
+      <div id="kodiInstalled" class="list"></div>
+      <div class="row" style="margin-top:12px"><button class="ghost" onclick="kodiUpdate()">Update add-ons</button><span class="sub" id="kodiStatus"></span></div>
+      <h3 style="margin-top:18px;font-size:15px">Available</h3>
+      <div id="kodiCatalog" class="list"><div class="sub">Loading…</div></div>
+      <details style="margin-top:14px"><summary class="sub" style="cursor:pointer">Add another Kodi repository</summary>
+        <div class="row" style="margin-top:10px"><input id="kodiRepo" placeholder="https://…/addons.xml" style="flex:1"><button class="ghost" onclick="kodiAddRepo()">Add</button></div></details>
+    </div>
   </section>
 
   <section id="prerolls">
@@ -360,7 +369,7 @@ async function load(tab) {
     if (tab === 'watch') renderChannels(await api('/api/channels'));
     if (tab === 'dvr') renderDvr(await api('/api/dvr'));
     if (tab === 'settings') { fillSettings(await api('/api/settings')); traktShow(await api('/api/trakt/status')); }
-    if (tab === 'addons') renderAddons(await api('/api/addons'));
+    if (tab === 'addons') { renderAddons(await api('/api/addons')); loadKodi(); }
     if (tab === 'prerolls') renderPrerolls(await api('/api/prerolls'));
     if (tab === 'frame') await loadFrame();
     if (tab === 'automation') renderAutomation(await api('/api/nowplaying'), await api('/api/automation/webhooks'));
@@ -433,6 +442,42 @@ async function saveAll() {
     o[keys.at(-1)] = val;
   }
   try { await api('/api/settings', { method: 'PUT', body: JSON.stringify(out) }); if (out.accessKey !== undefined) { KEY = out.accessKey; localStorage.setItem('ptvKey', KEY); } toast('Saved'); }
+  catch (e) { toast(e.message); }
+}
+
+// ---- Kodi add-ons ----
+async function loadKodi() {
+  const r = await api('/api/kodi/addons');
+  $('kodiInstalled').innerHTML = r.installed.length ? r.installed.map((a) => `<div class="item">
+      ${a.icon ? `<img src="${esc(a.icon + keyParam())}" style="width:44px;height:44px;border-radius:8px;object-fit:cover">` : ''}
+      <div style="flex:1"><b>${esc(a.name)}</b> <span class="sub">${esc(a.version || '')}</span><div class="sub">${esc(a.summary || '')}</div></div>
+      <button class="ghost" onclick="kodiRemove('${esc(a.id)}')">Remove</button></div>`).join('') : '<div class="sub">No Kodi add-ons installed yet.</div>';
+  try {
+    const cat = await api('/api/kodi/catalog');
+    $('kodiCatalog').innerHTML = cat.filter((a) => a.id).map((a) => `<div class="item">
+        <div style="flex:1"><b>${esc(a.name)}</b> <span class="sub">${esc(a.version)} · ${esc(a.repo)}</span><div class="sub">${esc(a.summary || '')}</div></div>
+        ${a.installed ? `<span class="sub">${a.installed === a.version ? 'Installed' : 'Update available'}</span>` : `<button class="main" onclick="kodiInstall('${esc(a.id)}', this)">Install</button>`}</div>`).join('')
+      + cat.filter((a) => a.error).map((a) => `<div class="sub">${esc(a.error)}</div>`).join('');
+  } catch (e) { $('kodiCatalog').innerHTML = `<div class="sub">${esc(e.message)}</div>`; }
+}
+async function kodiInstall(id, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = 'Installing…'; }
+  try { await api('/api/kodi/install', { method: 'POST', body: JSON.stringify({ id }) }); toast('Installed — find it in the app\'s Add-ons tab'); }
+  catch (e) { toast(e.message); }
+  loadKodi();
+}
+async function kodiUpdate() {
+  $('kodiStatus').textContent = 'Checking for updates…';
+  try {
+    const r = await api('/api/kodi/update', { method: 'POST' });
+    const changed = r.filter((x) => x.before !== x.after);
+    $('kodiStatus').textContent = changed.length ? `Updated: ${changed.map((x) => x.id.replace('plugin.video.', '') + ' ' + x.after).join(', ')}` : 'Everything is up to date.';
+  } catch (e) { $('kodiStatus').textContent = e.message; }
+  loadKodi();
+}
+async function kodiRemove(id) { if (confirm('Remove this add-on?')) { await api('/api/kodi/addons/' + encodeURIComponent(id), { method: 'DELETE' }); loadKodi(); } }
+async function kodiAddRepo() {
+  try { await api('/api/kodi/repos', { method: 'POST', body: JSON.stringify({ link: $('kodiRepo').value }) }); $('kodiRepo').value = ''; toast('Repository added'); loadKodi(); }
   catch (e) { toast(e.message); }
 }
 

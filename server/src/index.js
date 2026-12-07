@@ -24,6 +24,7 @@ import * as music from './music.js';
 import * as subs from './subtitles.js';
 import * as intros from './intros.js';
 import * as frame from './frame.js';
+import * as kodi from './kodi.js';
 import { Readable } from 'node:stream';
 
 // One bad stream or torrent should never take the whole server down: log it and keep going.
@@ -550,6 +551,24 @@ app.get('/api/automation/webhooks', (req, res) => res.json(nowplaying.listWebhoo
 app.post('/api/automation/webhooks', wrap(async (req, res) => res.json(nowplaying.saveWebhook(req.body || {}))));
 app.delete('/api/automation/webhooks/:id', (req, res) => { nowplaying.removeWebhook(req.params.id); res.json({ ok: true }); });
 app.post('/api/automation/webhooks/:id/test', wrap(async (req, res) => res.json(await nowplaying.testWebhook(req.params.id, req.body?.event))));
+// ---- Kodi video add-ons (Cumination etc.) ----
+app.get('/api/kodi/addons', (req, res) => res.json({ installed: kodi.installed(), installing: kodi.installing() }));
+app.get('/api/kodi/catalog', wrap(async (req, res) => res.json(await kodi.catalog())));
+app.post('/api/kodi/install', wrap(async (req, res) => { await kodi.install(String(req.body?.id || '')); res.json({ ok: true, installed: kodi.installed() }); }));
+app.post('/api/kodi/update', wrap(async (req, res) => res.json(await kodi.update())));
+app.delete('/api/kodi/addons/:id', (req, res) => { kodi.remove(req.params.id); res.json({ ok: true }); });
+app.post('/api/kodi/repos', (req, res) => { kodi.addRepo(req.body?.link); res.json({ ok: true }); });
+app.post('/api/kodi/run', wrap(async (req, res) => {
+  const b = req.body || {};
+  res.json(await kodi.run(String(b.addon || ''), String(b.url || `plugin://${b.addon}/`), Array.isArray(b.answers) ? b.answers : [], b.context || {}));
+}));
+app.get('/api/kodi/file', (req, res) => {
+  const f = kodi.filePath(req.query.p);
+  if (!f) return res.status(404).end();
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.sendFile(f);
+});
+
 // ---- poster frame ("Now Showing") ----
 app.get('/api/frame/state', wrap(async (req, res) => res.json(await frame.state(req.query.profile))));
 app.get('/api/frame/idle', wrap(async (req, res) => res.json(await frame.idle(req.query.profile))));
@@ -663,7 +682,8 @@ app.get('/api/home', wrap(async (req, res) => {
   if (newMusic.length) rows.push({ id: 'music', title: 'Recently Added Music', style: 'square', items: newMusic });
   rows.push(...addonRows.map((r) => ({ ...r, style: 'expand' })));
   if (queue.length) rows.push({ id: 'downloads', title: 'Coming to Your Server', style: 'download', items: queue.map((q, i) => ({ id: 'dl' + i, source: 'download', type: 'download', title: q.title, overview: `${q.source} · ${Math.round((q.progress || 0) * 100)}%`, progress: q.progress || 0 })) });
-  res.json({ billboard, rows });
+  if (req.query.options === '1') return res.json(rowOptions('home', rows));
+  res.json({ billboard, rows: visibleRows('home', rows) });
 }));
 
 // The Add-ons tab: every catalog from every add-on you've added, with a banner of their titles.
@@ -679,14 +699,54 @@ app.get('/api/browse/addons', wrap(async (req, res) => {
     if (i) { seen.add(i.id); picks.push(i); }
     if (picks.length >= 6) break;
   }
-  res.json({ page: 'addons', billboard: picks, rows });
+  if (req.query.options === '1') return res.json(rowOptions('addons', rows));
+  res.json({ page: 'addons', billboard: picks, rows: visibleRows('addons', rows) });
 }));
+
+// ---- Which rows show on each page (Settings › Rows in the app) ----
+// "Because You Watched" rows count as one, whatever the title.
+const rowKey = (id) => (/^because\d*$/.test(id) ? 'because' : id);
+const hiddenRowSet = (page) => new Set(getSettings().hiddenRows?.[page] || []);
+function visibleRows(page, rows) {
+  const hidden = hiddenRowSet(page);
+  return hidden.size ? rows.filter((r) => !hidden.has(rowKey(r.id))) : rows;
+}
+// Rows that can appear on a page (including ones that happen to be empty right now), and whether they're hidden.
+const USUAL_ROWS = {
+  home: [['continue', 'Continue Watching'], ['nextup', 'Next Up'], ['mylist', 'My List'], ['trakt-watchlist', 'From Your Trakt Watchlist'], ['fav-live', 'Live Now on Your Channels'], ['recordings', 'Your Recordings'], ['new', 'New on PirateTV'], ['top-shows', 'Top 10 TV Shows'], ['top-movies', 'Top 10 Movies'], ['because', 'Because You Watched…'], ['again', 'Watch It Again'], ['acclaimed', 'Critically Acclaimed'], ['music', 'Recently Added Music'], ['downloads', 'Coming to Your Server']],
+  movies: [['continue', 'Continue Watching'], ['mylist', 'My List'], ['new', 'New Movies'], ['top', 'Top 10 Movies'], ['because', 'Because You Watched…'], ['again', 'Watch It Again'], ['acclaimed', 'Critically Acclaimed'], ['collections', 'Collections']],
+  shows: [['continue', 'Continue Watching'], ['nextup', 'Next Up'], ['mylist', 'My List'], ['new', 'New TV Shows'], ['top', 'Top 10 TV Shows'], ['because', 'Because You Watched…'], ['again', 'Watch It Again'], ['acclaimed', 'Critically Acclaimed']],
+  addons: [],
+};
+function rowOptions(page, rows) {
+  const hidden = hiddenRowSet(page);
+  const out = new Map(USUAL_ROWS[page]?.map(([id, title]) => [id, { id, title, kind: 'row' }]) || []);
+  for (const r of rows) {
+    const id = rowKey(r.id);
+    if (out.has(id)) continue;
+    const kind = id.startsWith('genre:') ? 'genre' : id.startsWith('addon:') ? 'addon' : id.startsWith('lib:') ? 'library' : 'row';
+    out.set(id, { id, title: id === 'because' ? 'Because You Watched…' : r.title, subtitle: r.subtitle || null, kind });
+  }
+  // Hidden rows aren't built into the page, but should still be listed so they can be turned back on.
+  for (const id of hidden) if (!out.has(id)) out.set(id, { id, title: id.replace(/^(genre|addon|lib):/, '').replace(/:.*$/, ''), kind: id.split(':')[0] === id ? 'row' : id.split(':')[0] });
+  return [...out.values()].map((o) => ({ ...o, hidden: hidden.has(o.id) }));
+}
+app.put('/api/rows/:page', (req, res) => {
+  const page = ['home', 'movies', 'shows', 'addons'].includes(req.params.page) ? req.params.page : null;
+  if (!page) return res.status(400).json({ error: 'Unknown page' });
+  const ids = Array.isArray(req.body?.hidden) ? req.body.hidden.map(String) : [];
+  const s = getSettings();
+  s.hiddenRows = { ...(s.hiddenRows || {}), [page]: ids };
+  saveSettings({});
+  res.json({ ok: true });
+});
 
 // Movies and Shows pages: their own banner and rows, like Netflix's tabs.
 app.get('/api/browse/:kind', wrap(async (req, res) => {
   const kind = req.params.kind === 'shows' ? 'shows' : 'movies';
   const [billboard, browse] = await Promise.all([bannerFor(kind, []), jelly.browse(kind)]);
-  res.json({ billboard: jelly.addRankBadges(billboard, browse.ranks), rows: browse.rows });
+  if (req.query.options === '1') return res.json(rowOptions(kind, browse.rows));
+  res.json({ billboard: jelly.addRankBadges(billboard, browse.ranks), rows: visibleRows(kind, browse.rows) });
 }));
 
 app.get('/api/mylist', wrap(async (req, res) => res.json(jelly.configured() ? await jelly.myList(req.query.kind || 'home', 200) : [])));
