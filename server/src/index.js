@@ -343,6 +343,8 @@ app.get('/api/genre/:kind/:genre', wrap(async (req, res) => res.json(await jelly
 app.get('/api/item/jellyfin/:id', wrap(async (req, res) => {
   const d = await jelly.detail(req.params.id);
   d.ratings = await ratings.forItem(d.item).catch(() => null);
+  // Opening a movie's page starts its scrubbing thumbnails, so they're likely ready when you press Play.
+  if (d.item?.type === 'movie' || d.item?.type === 'episode') trick.prepare(req.params.id, '');
   res.json(d);
 }));
 app.get('/api/resume/jellyfin/:id', wrap(async (req, res) => res.json({ seconds: await jelly.resumeSeconds(req.params.id) })));

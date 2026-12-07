@@ -133,3 +133,27 @@ setInterval(() => {
     }
   } catch {}
 }, 12 * 3600e3).unref();
+
+// Getting ahead: thumbnails are made in the background (one title at a time) for what you're
+// likely to watch next — Continue Watching, Next Up and recently added — so scrubbing pictures are
+// already there the first time you play them.
+async function warmUp() {
+  if (!jelly.configured()) return;
+  try {
+    const u = await jelly.userId();
+    const q = 'Fields=MediaSources&EnableImages=false';
+    const lists = await Promise.all([
+      jelly.jf(`/Users/${u}/Items/Resume?Limit=20&MediaTypes=Video&${q}`).then((r) => r.Items || []).catch(() => []),
+      jelly.jf(`/Shows/NextUp?UserId=${u}&Limit=20&${q}`).then((r) => r.Items || []).catch(() => []),
+      jelly.jf(`/Users/${u}/Items?SortBy=DateCreated&SortOrder=Descending&IncludeItemTypes=Movie,Episode&Recursive=true&Limit=25&${q}`).then((r) => r.Items || []).catch(() => []),
+    ]);
+    const seen = new Set();
+    for (const it of lists.flat()) {
+      if (!it?.Id || seen.has(it.Id) || ready(it.Id)) continue;
+      seen.add(it.Id);
+      await prepare(it.Id, it.MediaSources?.[0]?.Id || '');
+    }
+  } catch (e) { console.warn('Scrubbing thumbnails (getting ahead):', e.message); }
+}
+setTimeout(warmUp, 2 * 60e3).unref();
+setInterval(warmUp, 3 * 3600e3).unref();
