@@ -398,7 +398,7 @@ struct MyListView: View {
                     } else {
                         LazyVGrid(columns: Array(repeating: GridItem(.fixed(CardStyle.wide.size.width), spacing: 40), count: 4), alignment: .leading, spacing: 50) {
                             ForEach(items) { item in
-                                MediaCard(item: item, style: .wide) { open(item) }.itemMenu(item)
+                                MediaCard(item: item, style: .wide) { open(item) }
                             }
                         }
                     }

@@ -90,6 +90,9 @@ struct MediaCard: View {
                     .overlay(alignment: .topLeading) { badge.padding(12) }
                 }
                 .buttonStyle(LiftCardStyle())
+                // The hold menu goes right on the button: on the Apple TV a hold only reaches the
+                // thing you're on, not the box around it (why holding Continue Watching did nothing).
+                .itemMenu(item)
                 .onFocusChange { onFocus?($0) }
                 if style == .poster || style == .square {
                     Text(item.displayTitle).font(.caption).lineLimit(1).foregroundStyle(Theme.dim).frame(width: style.size.width, alignment: .leading)
@@ -191,7 +194,6 @@ struct ItemRow: View {
                     LazyHStack(alignment: .center, spacing: style == .top10 ? 26 : 22) {
                         ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
                             tile(item, rank: i + 1)
-                                .itemMenu(item)
                                 .id(item.id)
                         }
                     }
@@ -264,6 +266,7 @@ struct ExpandingCard: View {
     var body: some View {
         Button(action: action) { Color.clear }
             .buttonStyle(ExpandingCardStyle(item: item, height: height))
+            .itemMenu(item)
             .onFocusChange { onFocus?($0) }
     }
 }

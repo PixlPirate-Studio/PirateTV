@@ -58,7 +58,6 @@ struct LibraryView: View {
                             ForEach(items) { item in
                                 MediaCard(item: item, style: style) { open(item) }
                                     .focused($focusId, equals: item.id)
-                                    .itemMenu(item)
                                     .id(item.id)
                                     .onAppear { if item.id == items.last?.id { Task { await more() } } }
                             }

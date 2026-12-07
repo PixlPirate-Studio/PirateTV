@@ -271,7 +271,6 @@ struct DetailView: View {
                     ForEach(eps) { e in
                         VStack(alignment: .leading, spacing: 10) {
                             MediaCard(item: e, style: .wide) { playEpisode(e) }
-                                .itemMenu(e)
                             Text("\(e.episode.map { "\($0). " } ?? "")\(e.displayTitle)").font(.callout.weight(.semibold)).lineLimit(1).frame(width: 400, alignment: .leading)
                             Text(e.overview ?? "").font(.caption).foregroundStyle(Theme.dim).lineLimit(3).frame(width: 400, alignment: .topLeading)
                         }
