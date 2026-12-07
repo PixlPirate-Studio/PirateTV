@@ -562,7 +562,24 @@ app.get('/api/hlsfix/list.m3u8', wrap(async (req, res) => {
   const base = r.url || u;
   const key = req.query.key ? `&key=${encodeURIComponent(String(req.query.key))}` : '';
   const abs = (x) => { try { return new URL(x, base).href; } catch { return x; } };
-  const text = await r.text();
+  let text = await r.text();
+  // A list of qualities: keep only the best one. (Video converters take the first in the list,
+  // which is usually the lowest — why videos looked like 480p instead of 1080p or 4K.)
+  if (/#EXT-X-STREAM-INF/.test(text)) {
+    const lines = text.split(/\r?\n/);
+    let best = null;
+    for (let i = 0; i < lines.length; i++) {
+      if (!lines[i].startsWith('#EXT-X-STREAM-INF')) continue;
+      const uri = lines.slice(i + 1).find((l) => l.trim() && !l.startsWith('#'));
+      const res = (lines[i].match(/RESOLUTION=(\d+)x(\d+)/) || []).slice(1).map(Number);
+      const score = (res[0] || 0) * (res[1] || 0) * 1e6 + Number((lines[i].match(/[^-]BANDWIDTH=(\d+)/) || [])[1] || 0);
+      if (uri && (!best || score > best.score)) best = { score, inf: lines[i], uri };
+    }
+    if (best) {
+      const keep = lines.filter((l) => l.startsWith('#EXTM3U') || l.startsWith('#EXT-X-VERSION') || l.startsWith('#EXT-X-MEDIA') || l.startsWith('#EXT-X-INDEPENDENT') || l.startsWith('#EXT-X-SESSION'));
+      text = [...keep, best.inf, best.uri.trim()].join('\n') + '\n';
+    }
+  }
   let nextIsVariant = false;
   const out = text.split(/\r?\n/).map((line) => {
     const t = line.trim();
