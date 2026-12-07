@@ -14,7 +14,7 @@ async function omdb(imdb) {
   const key = getSettings().omdb?.apiKey;
   if (!key || !imdb) return null;
   const hit = cache[imdb];
-  if (hit && Date.now() - hit.at < 7 * 86400e3) return hit.value;
+  if (hit && Date.now() - hit.at < 30 * 86400e3) return hit.value;
   try {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 6000);
@@ -43,4 +43,27 @@ export async function forItem(item) {
   if (!out.imdb && item.score) out.audience = Math.round(item.score * 10) / 10;
   if (!out.rottenTomatoes && item.critic) out.rottenTomatoes = `${item.critic}%`;
   return Object.keys(out).length ? out : null;
+}
+
+/** IMDb rating and vote count from the cache (filled in slowly in the background). */
+export function imdbScore(imdb) {
+  const v = imdb && cache[imdb]?.value;
+  if (!v?.imdb) return null;
+  return { rating: Number(v.imdb), votes: Number(String(v.imdbVotes || '0').replace(/,/g, '')) };
+}
+
+// Looks up IMDb scores for your library a little at a time (OMDb's free plan allows 1,000 a day).
+let budget = { day: '', used: 0 };
+export async function fillInBackground(imdbIds) {
+  if (!getSettings().omdb?.apiKey) return;
+  const today = new Date().toISOString().slice(0, 10);
+  if (budget.day !== today) budget = { day: today, used: 0 };
+  for (const id of imdbIds) {
+    if (budget.used >= 800) return;
+    const hit = cache[id];
+    if (hit && Date.now() - hit.at < 30 * 86400e3) continue;
+    budget.used++;
+    await omdb(id);
+    await new Promise((r) => setTimeout(r, 250));
+  }
 }

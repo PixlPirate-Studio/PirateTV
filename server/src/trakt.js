@@ -96,3 +96,18 @@ export async function watchlist() {
   }) };
   return watchCache.list;
 }
+
+// What's trending on Trakt right now (needs only the Client ID, not signing in).
+const trendCache = new Map();
+export async function trending(type = 'movies') {
+  if (!cfg().clientId) return [];
+  const hit = trendCache.get(type);
+  if (hit && Date.now() - hit.at < 6 * 3600e3) return hit.list;
+  try {
+    const r = await fetch(`${API}/${type}/trending?limit=100`, { headers: headers(false) });
+    if (!r.ok) return hit?.list || [];
+    const list = (await r.json()).map((x) => { const m = x.movie || x.show; return { type: type === 'movies' ? 'movie' : 'series', title: m.title, year: m.year, imdb: m.ids?.imdb || null, tmdb: m.ids?.tmdb ? String(m.ids.tmdb) : null }; });
+    trendCache.set(type, { at: Date.now(), list });
+    return list;
+  } catch { return hit?.list || []; }
+}

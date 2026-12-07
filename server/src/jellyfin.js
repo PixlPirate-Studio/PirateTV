@@ -5,6 +5,8 @@ import { Readable } from 'node:stream';
 import { getSettings, saveSettings, getState, base } from './store.js';
 import * as subs from './subtitles.js';
 import * as intros from './intros.js';
+import * as ratings from './ratings.js';
+import * as trakt from './trakt.js';
 
 const DEVICE_ID = 'piratetv-' + crypto.createHash('sha1').update('piratetv').digest('hex').slice(0, 8);
 
@@ -283,20 +285,26 @@ export async function browse(kind = 'home') {
     const type = TYPES[kind] || TYPES.home;
     const q = `Fields=${FIELDS}&EnableImageTypes=Primary,Backdrop,Thumb,Logo`;
     const word = kind === 'movies' ? 'Movies' : kind === 'shows' ? 'TV Shows' : '';
-    const [genreList, lastPlayed] = await Promise.all([safe(allGenres(kind)), safe(inLibs(`IncludeItemTypes=${kind === 'shows' ? 'Episode' : kind === 'movies' ? 'Movie' : 'Movie,Episode'}&Filters=IsPlayed&SortBy=DatePlayed&SortOrder=Descending`, 3))]);
+    const [genreList, lastPlayed] = await Promise.all([safe(allGenres(kind)), safe(inLibs(`IncludeItemTypes=${kind === 'shows' ? 'Episode' : kind === 'movies' ? 'Movie' : 'Movie,Episode'}&Filters=IsPlayed&SortBy=DatePlayed&SortOrder=Descending`, 15))]);
     const genres = shuffle(genreList);
-    const anchor = lastPlayed[0];
-    const anchorId = anchor ? (anchor.type === 'episode' ? anchor.seriesId : anchor.id) : null;
-    const anchorTitle = anchor ? (anchor.type === 'episode' ? anchor.seriesTitle : anchor.title) : null;
+    // The last two different things you watched each get a "Because You Watched" row.
+    const anchors = [];
+    for (const a of lastPlayed) {
+      const id = a.type === 'episode' ? a.seriesId : a.id;
+      if (id && !anchors.some((x) => x.id === id)) anchors.push({ id, title: a.type === 'episode' ? a.seriesTitle : a.title });
+      if (anchors.length === 2) break;
+    }
+    const anchorId = anchors[0]?.id || null;
+    const anchorTitle = anchors[0]?.title || null;
 
     const [resume, nextUp, mine, fresh, top, topShows, because, again, acclaimed, ...genreRows] = await Promise.all([
       kind === 'shows' ? [] : safe(jf(`/Users/${u}/Items/Resume?Limit=20&MediaTypes=Video&${q}`).then((r) => notHidden(r.Items.map(normalize)).filter((i) => kind !== 'movies' || i.type === 'movie'))),
       kind === 'movies' ? [] : safe(jf(`/Shows/NextUp?UserId=${u}&Limit=20&${q}`).then((r) => notHidden(r.Items.map(normalize)))),
       safe(myList(kind, 30)),
       safe(inLibs(`IncludeItemTypes=${type}&SortBy=DateCreated&SortOrder=Descending`, 24)),
-      safe(inLibs(`IncludeItemTypes=${kind === 'home' ? 'Movie' : type}&SortBy=CommunityRating,PlayCount&SortOrder=Descending&MinCommunityRating=6`, 10)),
-      kind === 'home' ? safe(inLibs('IncludeItemTypes=Series&SortBy=CommunityRating,PlayCount&SortOrder=Descending&MinCommunityRating=6', 10)) : [],
-      anchorId ? safe(jf(`/Items/${anchorId}/Similar?UserId=${u}&Limit=20&${q}`).then((r) => notHidden(r.Items.map(normalize)).filter((i) => kind === 'home' || i.type === (kind === 'movies' ? 'movie' : 'series')))) : [],
+      safe(topTen(kind === 'shows' ? 'series' : 'movie')),
+      kind === 'home' ? safe(topTen('series')) : [],
+      anchorId ? safe(similarTo(anchorId, kind)) : [],
       safe(inLibs(`IncludeItemTypes=${type}&Filters=IsPlayed&SortBy=DatePlayed&SortOrder=Descending`, 20)),
       safe(inLibs(`IncludeItemTypes=${type}&SortBy=CriticRating&SortOrder=Descending&MinCriticRating=80`, 20)),
       ...genres.slice(0, 8).map((g) => safe(inLibs(`IncludeItemTypes=${type}&Genres=${encodeURIComponent(g)}&SortBy=Random`, 20)).then((list) => ({ g, list }))),
@@ -315,6 +323,7 @@ export async function browse(kind = 'home') {
       { id: 'new', title: kind === 'home' ? 'New on PirateTV' : `New ${word}`, style: 'wide', items: freshS },
       kind === 'home' ? { id: 'top-shows', title: 'Top 10 TV Shows in Your Library', style: 'top10', items: topShows.slice(0, 10) } : { id: 'top', title: `Top 10 ${word} in Your Library`, style: 'top10', items: topS.slice(0, 10) },
       anchorTitle ? { id: 'because', title: `Because You Watched ${anchorTitle}`, style: 'wide', items: becauseS } : null,
+      anchors[1] ? { id: 'because2', title: `Because You Watched ${anchors[1].title}`, style: 'wide', items: await safe(similarTo(anchors[1].id, kind)) } : null,
       gRow(genreRowsS[0]), gRow(genreRowsS[1]),
       kind === 'home' ? { id: 'top-movies', title: 'Top 10 Movies in Your Library', style: 'top10', items: topS.slice(0, 10) } : null,
       gRow(genreRowsS[2]),
@@ -458,6 +467,105 @@ export async function findByIds(list) {
     if (hit && !out.includes(hit)) out.push(hit);
   }
   return out;
+}
+
+// ---- Top 10 -------------------------------------------------------------------
+// With a Trakt Client ID: what's trending right now (that you have), like Netflix's Top 10.
+// Otherwise: the best-rated, weighing how many people rated it (IMDb votes, with an OMDb key), so a
+// new release with a handful of 9s or a concert film doesn't outrank The Shawshank Redemption.
+const NOT_FEATURES = /^(music|concert|documentary|short|special interest|stand-up|stand up comedy)$/i;
+async function topTen(type) {
+  const trend = await trakt.trending(type === 'movie' ? 'movies' : 'shows').catch(() => []);
+  if (trend.length) {
+    const have = (await findByIds(trend)).filter((i) => i.type === type);
+    if (have.length >= 5) return have.slice(0, 10);
+  }
+  const pool = await inLibs(`IncludeItemTypes=${type === 'movie' ? 'Movie' : 'Series'}&SortBy=CommunityRating&SortOrder=Descending&MinCommunityRating=6`, 200);
+  ratings.fillInBackground(pool.map((i) => i.providerIds?.imdb).filter(Boolean)).catch(() => {});
+  const year = new Date().getFullYear();
+  const scored = pool
+    .filter((i) => !(i.genres || []).some((g) => NOT_FEATURES.test(g)))
+    .filter((i) => type !== 'movie' || !i.runtimeMin || i.runtimeMin >= 60)
+    .map((i) => {
+      const imdb = ratings.imdbScore(i.providerIds?.imdb);
+      let s;
+      if (imdb && imdb.votes) {
+        // IMDb's own Top 250 formula: few votes pull a score toward the average.
+        const m = 25000, C = 6.8;
+        s = (imdb.votes / (imdb.votes + m)) * imdb.rating + (m / (imdb.votes + m)) * C;
+      } else {
+        s = i.score || 6;
+        if (i.critic) s = s * 0.6 + (i.critic / 10) * 0.4;
+        // Brand-new titles have only early ratings; trust them less.
+        if (i.year && year - i.year <= 1) s = 6.6 + (s - 6.6) * 0.4;
+      }
+      return [s, i];
+    });
+  return scored.sort((a, b) => b[0] - a[0]).slice(0, 10).map((x) => x[1]);
+}
+
+// ---- "Because You Watched": PirateTV's own matching ------------------------------
+// Jellyfin's built-in "similar" is loose (it mostly matches one shared genre). This scores every
+// title in your libraries against the one you watched: shared genres (rare ones like Horror or
+// Western count far more than everyday ones like Drama), shared keywords, the same studio or
+// network, a similar age rating, era and audience score. Things you've already seen are skipped.
+let simIndex = { at: 0, entries: [], df: new Map(), building: null };
+async function similarityIndex() {
+  if (simIndex.entries.length && Date.now() - simIndex.at < 30 * 60e3) return simIndex;
+  if (simIndex.building) return simIndex.building;
+  simIndex.building = (async () => {
+    const u = await userId();
+    const libs = (await libraries()).filter((l) => !l.hidden && ['movies', 'tvshows', 'mixed', 'homevideos'].includes(l.type));
+    const raws = (await Promise.all(libs.map((l) => jf(`/Users/${u}/Items?ParentId=${l.id}&IncludeItemTypes=Movie,Series&Recursive=true&Fields=${FIELDS},Tags,Studios&EnableImageTypes=Primary,Backdrop,Thumb,Logo&Limit=20000`)
+      .then((r) => r.Items || []).catch(() => [])))).flat();
+    const hidden = hiddenSet();
+    const seen = new Set();
+    const entries = [];
+    const df = new Map();
+    for (const raw of raws) {
+      if (seen.has(raw.Id) || hidden.has(raw.Id)) continue;
+      seen.add(raw.Id);
+      const feats = new Set([...(raw.Genres || []).map((g) => 'g:' + g.toLowerCase()), ...(raw.Tags || []).map((t) => 't:' + t.toLowerCase()), ...(raw.Studios || []).map((x) => 's:' + x.Name.toLowerCase())]);
+      for (const f of feats) df.set(f, (df.get(f) || 0) + 1);
+      entries.push({ item: normalize(raw), feats, rating: raw.OfficialRating || '', year: raw.ProductionYear || 0, score: raw.CommunityRating || 0 });
+    }
+    simIndex = { at: Date.now(), entries, df, building: null };
+    return simIndex;
+  })().catch((e) => { simIndex.building = null; throw e; });
+  return simIndex.building;
+}
+
+const KIDS = /^(G|PG|TV-Y|TV-Y7|TV-G|TV-PG)$/i;
+async function similarTo(id, kind = 'home', limit = 20) {
+  const strict = await similarScored(id, kind, limit, 2.5);
+  return strict.length >= 6 ? strict : similarScored(id, kind, limit, 1);
+}
+async function similarScored(id, kind, limit, minMatch) {
+  const { entries, df } = await similarityIndex();
+  const anchor = entries.find((e) => e.item.id === id);
+  if (!anchor) return [];
+  const N = entries.length || 1;
+  const idf = (f) => Math.log(N / (1 + (df.get(f) || 0)));
+  const wantType = kind === 'movies' ? 'movie' : kind === 'shows' ? 'series' : null;
+  const scored = [];
+  for (const e of entries) {
+    if (e === anchor || e.item.played || (wantType && e.item.type !== wantType)) continue;
+    let genre = 0, tags = 0, studio = 0;
+    for (const f of e.feats) {
+      if (!anchor.feats.has(f)) continue;
+      if (f.startsWith('g:')) genre += idf(f) * 2;
+      else if (f.startsWith('t:')) tags += Math.min(idf(f), 3);
+      else studio += 1.2;
+    }
+    if (genre + tags < minMatch) continue; // not really alike
+    let score = genre + Math.min(tags, 8) + Math.min(studio, 2.4);
+    if (e.item.type === anchor.item.type) score += 1.5;
+    if (anchor.rating && e.rating) score += KIDS.test(anchor.rating) === KIDS.test(e.rating) ? 0.8 : -3;
+    if (anchor.year && e.year) score += 0.8 * Math.max(0, 1 - Math.abs(anchor.year - e.year) / 25);
+    score += (e.score || 6) * 0.1;
+    scored.push([score, e.item]);
+  }
+  return scored.sort((a, b) => b[0] - a[0]).slice(0, limit).map((x) => x[1]);
 }
 
 // ---- collections (Jellyfin "box sets", like all the Marvel movies) ----------------
