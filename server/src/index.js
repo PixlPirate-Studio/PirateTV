@@ -464,10 +464,10 @@ app.post('/api/play', wrap(async (req, res) => {
       const peek = await peekStream(s.url, hdrs);
       if (peek.refused) return res.status(502).json({ error: peek.refused });
       if (peek.kind === 'mp4') {
-        return res.json(await extras({ url: `/api/addonproxy?u=${encodeURIComponent(peek.url)}&h=${encodeURIComponent(JSON.stringify(s.headers || {}))}` }));
+        return res.json(await extras({ url: `/api/addonproxy?u=${encodeURIComponent(peek.url)}&raw=1&h=${encodeURIComponent(JSON.stringify(peek.headers || hdrs))}` }));
       }
       s.url = peek.url || s.url;
-      const sess = await sessions.start(s.url, { headers: Object.entries(hdrs).map(([k, v]) => `${k}: ${v}\r\n`).join('') });
+      const sess = await sessions.start(s.url, { headers: Object.entries(peek.headers || hdrs).map(([k, v]) => `${k}: ${v}\r\n`).join('') });
       return res.json(await extras({ url: `/api/session/${sess.id}/index.m3u8`, session: sess.id }));
     }
     if (s.kind === 'torrent') {
@@ -483,7 +483,15 @@ app.post('/api/play', wrap(async (req, res) => {
 
 // Headers for fetching an add-on's video link: a normal browser, coming from the site's own page.
 const BROWSER_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15';
+// Kodi add-ons: send exactly what the add-on asked for, like Kodi does (Kodi's own browser name,
+// and no made-up Referer — some sites refuse a video when the Referer is wrong, which gave "403").
+const KODI_UA = 'Kodi/21.1 (X11; Linux x86_64) App_Bitness/64 Version/21.1-Git:20240831-c3d5a1a6f0';
 function streamHeaders(s) {
+  if (/^plugin\./.test(s.addon || '')) {
+    const h = { ...(s.headers || {}) };
+    if (!Object.keys(h).some((k) => k.toLowerCase() === 'user-agent')) h['User-Agent'] = KODI_UA;
+    return h;
+  }
   let origin = '';
   try { origin = new URL(s.url).origin + '/'; } catch {}
   return { 'User-Agent': BROWSER_UA, ...(origin ? { Referer: origin } : {}), ...(s.headers || {}) };
@@ -492,14 +500,28 @@ function streamHeaders(s) {
 // Looks at the first few KB of an add-on's link. Sites often answer a link they won't serve with a
 // web page instead of the video, which the Apple TV reports as "Cannot Decode".
 async function peekStream(url, headers) {
+  // If the site refuses, try again the other ways a player might ask (no Referer, a browser's name,
+  // the site itself as the Referer) and remember whichever worked.
+  let origin = '';
+  try { origin = new URL(url).origin + '/'; } catch {}
+  const noRef = Object.fromEntries(Object.entries(headers).filter(([k]) => k.toLowerCase() !== 'referer'));
+  const tries = [headers, noRef, { ...noRef, 'User-Agent': BROWSER_UA }, { ...noRef, 'User-Agent': BROWSER_UA, ...(origin ? { Referer: origin } : {}) }];
+  let last = null;
+  for (const [i, h] of tries.entries()) {
+    const r = await peekOnce(url, h, i > 0);
+    if (!r.status) return { ...r, headers: h };
+    last = r;
+    if (![401, 403, 404, 410, 451].includes(r.status)) break;
+  }
+  return { refused: `The site wouldn't send this video (it answered ${last.status}). The link may have expired — go back and pick the video again.` };
+}
+async function peekOnce(url, headers, noRange) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 15000);
   try {
-    const r = await fetch(url, { headers: { ...headers, Range: 'bytes=0-4095' }, redirect: 'follow', signal: ctrl.signal });
+    const r = await fetch(url, { headers: noRange ? headers : { ...headers, Range: 'bytes=0-4095' }, redirect: 'follow', signal: ctrl.signal });
     const finalUrl = r.url || url;
-    if (r.status >= 400) {
-      return { refused: `The site wouldn't send this video (it answered ${r.status}). Links from this add-on often only work for a short time or from the add-on's own connection — try another stream or search again.` };
-    }
+    if (r.status >= 400) { try { r.body?.cancel(); } catch {} return { status: r.status }; }
     const reader = r.body?.getReader();
     const { value } = reader ? await reader.read() : { value: null };
     try { reader?.cancel(); } catch {}
@@ -523,7 +545,7 @@ app.get('/api/addonproxy', wrap(async (req, res) => {
   if (!/^https?:\/\//i.test(u)) return res.status(400).end();
   let extra = {};
   try { extra = JSON.parse(String(req.query.h || '{}')) || {}; } catch {}
-  const headers = streamHeaders({ url: u, headers: extra });
+  const headers = req.query.raw ? { ...extra } : streamHeaders({ url: u, headers: extra });
   if (req.headers.range) headers.Range = req.headers.range;
   const ctrl = new AbortController();
   res.on('close', () => ctrl.abort());
