@@ -13,7 +13,7 @@ let current = { state: 'stopped', at: Date.now(), item: null, position: 0, durat
 let baseUrl = ''; // http://192.168.0.185:8790, learned from the app's requests
 const lastResults = new Map(); // webhook id -> "200 OK at 9:41 PM"
 
-const typeGroup = (t) => (t === 'movie' ? 'movie' : t === 'episode' ? 'episode' : t === 'live' ? 'live' : 'other');
+const typeGroup = (t, source) => (t === 'movie' ? 'movie' : t === 'episode' ? 'episode' : t === 'live' || source === 'live' ? 'live' : 'other');
 
 function absolute(p) {
   if (!p) return null;
@@ -30,12 +30,13 @@ export function snapshot() {
   return {
     state: current.state, // playing | paused | stopped
     since: new Date(current.at).toISOString(),
-    type: i ? typeGroup(i.type) : null,
-    title: i?.title || null,
+    type: i ? typeGroup(i.type, i.source) : null,
+    // For live TV, the show on now (the channel goes in "channel").
+    title: (i?.type === 'live' || i?.source === 'live' ? i?.now?.title || i?.title : i?.title) || null,
     seriesTitle: i?.seriesTitle || null,
     season: i?.season ?? null,
     episode: i?.episode ?? null,
-    channel: i?.channelName || null,
+    channel: i?.channelName || i?.channel?.name || null,
     year: i?.year || null,
     rating: i?.rating || null,
     genres: i?.genres || [],
@@ -44,7 +45,7 @@ export function snapshot() {
     position: Math.round(Math.min(live, current.duration || live)),
     duration: Math.round(current.duration || 0),
     progress: current.duration ? Math.min(1, live / current.duration) : null,
-    poster: absolute(i?.poster),
+    poster: absolute(i?.poster || i?.channel?.logo || i?.thumb),
     backdrop: absolute(i?.backdrop),
     logo: absolute(i?.logo),
     preroll: !!current.preroll,
