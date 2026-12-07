@@ -393,12 +393,25 @@ final class PlayerModel: NSObject, ObservableObject {
         return ticks / 10_000_000
     }
 
+    /// A live preview that grew into full screen: the player keeps going with the same video and sound.
+    static var handoff: (id: String, player: AVPlayer)?
+
     private func begin(url: URL, seekTo: Double?) {
         teardownPlayer()
-        let asset = AVURLAsset(url: url)
-        let playerItem = AVPlayerItem(asset: asset)
+        let asset: AVURLAsset
+        let playerItem: AVPlayerItem
+        let p: AVPlayer
+        if let h = PlayerModel.handoff, h.id == item?.id, let it = h.player.currentItem, let a = it.asset as? AVURLAsset {
+            PlayerModel.handoff = nil
+            asset = a; playerItem = it; p = h.player
+            p.isMuted = false
+        } else {
+            PlayerModel.handoff = nil
+            asset = AVURLAsset(url: url)
+            playerItem = AVPlayerItem(asset: asset)
+            p = AVPlayer(playerItem: playerItem)
+        }
         playerItem.externalMetadata = metadata()
-        let p = AVPlayer(playerItem: playerItem)
         // Music may keep going when you leave the app (if Settings allows); videos pause.
         let keepMusic = UserDefaults.standard.object(forKey: "backgroundMusic") as? Bool ?? true
         p.audiovisualBackgroundPlaybackPolicy = (info?.isAudio == true && keepMusic) ? .continuesIfPossible : .pauses
@@ -411,7 +424,7 @@ final class PlayerModel: NSObject, ObservableObject {
         watchPlayState(p)
         if npState == "playing" { tellServer("progress") } // a new episode or the movie after its preroll
         loading = false // Apple's player shows its own spinner from here on
-        statusObserver = playerItem.observe(\.status, options: [.new]) { [weak self] it, _ in
+        statusObserver = playerItem.observe(\.status, options: [.initial, .new]) { [weak self] it, _ in
             Task { @MainActor in
                 guard let self else { return }
                 if it.status == .readyToPlay {

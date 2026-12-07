@@ -73,6 +73,10 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// A live preview growing into full screen: the player and where on screen it starts.
+    @Published var zoom: (player: AVPlayer, from: CGRect)?
+    @Published var zoomFull = false
+
     @Published var pendingItem: MediaItem?
     @Published var confirmClose = false          // "Close PirateTV?" after Back on the tabs       // opened from the home screen's top row
 

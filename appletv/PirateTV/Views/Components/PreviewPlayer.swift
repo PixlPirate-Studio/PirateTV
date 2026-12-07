@@ -84,6 +84,17 @@ final class PreviewController: ObservableObject {
         withAnimation(.easeIn(duration: 0.8)) { isPlaying = true }
     }
 
+    /// Hands the playing preview over (still playing, sound and all) so it can grow into full screen.
+    func release() -> AVPlayer? {
+        task?.cancel(); soundTask?.cancel()
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = nil
+        let p = player
+        player = nil
+        isPlaying = false
+        return p
+    }
+
     func stop() {
         task?.cancel()
         soundTask?.cancel()

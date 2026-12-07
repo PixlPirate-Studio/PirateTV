@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 
 /// Live TV: a preview of the channel you're on at the top, the TV guide grid underneath.
 struct GuideView: View {
@@ -11,6 +12,12 @@ struct GuideView: View {
     @State private var selected: (channel: Channel, programme: Programme?)?
     @State private var previewChannel: String?
     @State private var askRecord: (channel: Channel, programme: Programme)?
+    // Picking several channels at once (to hide or show them).
+    @State private var selecting = false
+    @State private var chosen: Set<String> = []
+    // Staying on a channel for 10 seconds grows its preview into full screen.
+    @State private var zoomTask: Task<Void, Never>?
+    @State private var previewRect: CGRect = .zero
 
     static let hours: Double = 3
     static let channelWidth: CGFloat = 470 // wide enough for whole channel names
@@ -47,10 +54,11 @@ struct GuideView: View {
         }
         .background(Theme.bg.ignoresSafeArea())
         .task { await load() }
-        .onDisappear { preview.stop(); previewChannel = nil }
+        .onDisappear { zoomTask?.cancel(); preview.stop(); previewChannel = nil }
         // The little preview stops while a channel plays full screen, and comes back afterwards.
         .onChange(of: app.playing?.id) { _, now in
             if now != nil {
+                zoomTask?.cancel()
                 preview.stop()
                 previewChannel = nil
             } else if let s = selected {
@@ -105,10 +113,13 @@ struct GuideView: View {
                     RemoteImage(path: ch.logo, width: 600, contentMode: .fit, placeholder: ch.name).padding(60)
                 }
                 if let p = preview.player, preview.isPlaying { PreviewPlayer(player: p) }
-                Text("● LIVE PREVIEW").font(.caption2.weight(.heavy)).padding(.horizontal, 10).padding(.vertical, 4)
-                    .background(Theme.live, in: RoundedRectangle(cornerRadius: 6)).padding(16)
             }
             .frame(width: 544, height: 306)
+            .background(GeometryReader { g in
+                Color.clear
+                    .onAppear { previewRect = g.frame(in: .global) }
+                    .onChange(of: g.frame(in: .global)) { _, r in previewRect = r }
+            })
             .clipShape(RoundedRectangle(cornerRadius: 16))
 
             VStack(alignment: .leading, spacing: 14) {
@@ -138,9 +149,22 @@ struct GuideView: View {
     private var filters: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 16) {
-                ForEach(["All", "Favorites"] + Array(groups.prefix(12)) + ["Hidden"], id: \.self) { f in
-                    Button(f == "Hidden" ? "Hidden Channels" : f) { filter = f }
-                        .buttonStyle(GuidePillStyle(selected: filter == f))
+                if selecting {
+                    let list = visibleChannels(guide?.channels ?? [])
+                    Text(chosen.isEmpty ? "Press channels to pick them" : "\(chosen.count) picked").font(.system(size: 21, weight: .semibold)).foregroundStyle(Theme.dim)
+                    Button(filter == "Hidden" ? "Show \(chosen.count) Again" : "Hide \(chosen.count)") { hideChosen(show: filter == "Hidden") }
+                        .buttonStyle(GuidePillStyle(selected: true)).disabled(chosen.isEmpty)
+                    Button(chosen.count == list.count ? "Pick None" : "Pick All \(list.count)") {
+                        chosen = chosen.count == list.count ? [] : Set(list.map(\.id))
+                    }.buttonStyle(GuidePillStyle(selected: false))
+                    Button("Done") { selecting = false; chosen = [] }.buttonStyle(GuidePillStyle(selected: false))
+                } else {
+                    ForEach(["All", "Favorites"] + Array(groups.prefix(12)) + ["Hidden"], id: \.self) { f in
+                        Button(f == "Hidden" ? "Hidden Channels" : f) { filter = f }
+                            .buttonStyle(GuidePillStyle(selected: filter == f))
+                    }
+                    Button { selecting = true; chosen = []; zoomTask?.cancel() } label: { Label("Pick Channels", systemImage: "checklist") }
+                        .buttonStyle(GuidePillStyle(selected: false))
                 }
             }
             .padding(.horizontal, 80).padding(.vertical, 10)
@@ -174,8 +198,12 @@ struct GuideView: View {
 
     private func guideRow(_ ch: Channel) -> some View {
         HStack(spacing: 0) {
-            Button { app.play(ch.asItem) } label: {
+            Button { selecting ? toggleChosen(ch) : app.play(ch.asItem) } label: {
                 HStack(spacing: 14) {
+                    if selecting {
+                        Image(systemName: chosen.contains(ch.id) ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 26)).foregroundStyle(chosen.contains(ch.id) ? Theme.accent : Theme.dim)
+                    }
                     Text(ch.num).font(.system(size: 20, weight: .medium)).frame(width: 50, alignment: .trailing)
                     RemoteImage(path: ch.logo, width: 200, contentMode: .fit, placeholder: String(ch.name.prefix(3)))
                         .frame(width: 68, height: 42).background(Theme.card).clipShape(RoundedRectangle(cornerRadius: 6))
@@ -230,6 +258,7 @@ struct GuideView: View {
 
     private func programmeButton(_ ch: Channel, _ p: Programme?, width: CGFloat) -> some View {
         Button {
+            if selecting { toggleChosen(ch); return }
             if let p, !p.isOnNow, p.start > Date().timeIntervalSince1970 * 1000 {
                 askRecord = (ch, p)
             } else {
@@ -266,6 +295,51 @@ struct GuideView: View {
             previewChannel = ch.id
             // The picture starts after a moment; the sound comes on if you stay on the channel for 3 seconds.
             preview.load(for: ch.asItem, allowTrailers: false, delay: 1.2, soundAfter: 3)
+            zoomTask?.cancel()
+            zoomTask = Task {
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                guard !Task.isCancelled, previewChannel == ch.id, !selecting, app.playing == nil else { return }
+                zoomIn(ch)
+            }
+        }
+    }
+
+    /// Grows the little preview into full screen, then the full player carries on with the very same
+    /// video and sound (no restart, no audio gap).
+    private func zoomIn(_ ch: Channel) {
+        guard previewRect.width > 0, preview.isPlaying, let p = preview.release() else { return }
+        p.isMuted = false
+        app.zoomFull = false
+        app.zoom = (p, previewRect)
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            withAnimation(.spring(response: 0.7, dampingFraction: 0.88)) { app.zoomFull = true }
+            try? await Task.sleep(nanoseconds: 750_000_000)
+            PlayerModel.handoff = (ch.asItem.id, p)
+            var t = Transaction()
+            t.disablesAnimations = true
+            withTransaction(t) { app.play(ch.asItem) }
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            app.zoom = nil
+            app.zoomFull = false
+        }
+    }
+
+    private func toggleChosen(_ ch: Channel) {
+        if chosen.contains(ch.id) { chosen.remove(ch.id) } else { chosen.insert(ch.id) }
+    }
+
+    /// Hides (or brings back) every picked channel at once.
+    private func hideChosen(show: Bool) {
+        let ids = chosen
+        Task {
+            await withTaskGroup(of: Void.self) { g in
+                for id in ids { g.addTask { try? await API.shared.setHiddenChannel(id, !show) } }
+            }
+            for id in ids { update(id) { $0.hidden = !show } }
+            app.show(show ? "\(ids.count) channels are back" : "\(ids.count) channels hidden — find them under Hidden Channels")
+            chosen = []
+            selecting = false
         }
     }
 

@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 
 struct RootView: View {
     @EnvironmentObject var app: AppState
@@ -41,6 +42,22 @@ struct RootView: View {
         .animation(.easeInOut(duration: 0.2), value: app.confirmClose)
         .foregroundStyle(Theme.text)
         .background(Theme.bg.ignoresSafeArea())
+        // The live preview stretching into full screen (then the full player takes over the same video).
+        .overlay {
+            if let z = app.zoom {
+                GeometryReader { g in
+                    let full = g.frame(in: .global)
+                    let r = app.zoomFull ? full : z.from
+                    PreviewPlayer(player: z.player)
+                        .clipShape(RoundedRectangle(cornerRadius: app.zoomFull ? 0 : 16, style: .continuous))
+                        .shadow(color: .black.opacity(0.6), radius: 40)
+                        .frame(width: r.width, height: r.height)
+                        .position(x: r.midX - full.minX, y: r.midY - full.minY)
+                }
+                .background(Color.black.opacity(app.zoomFull ? 1 : 0))
+                .ignoresSafeArea()
+            }
+        }
         .fullScreenCover(item: $app.playing) { req in
             PlayerScreen(request: req)
                 .environmentObject(app)
