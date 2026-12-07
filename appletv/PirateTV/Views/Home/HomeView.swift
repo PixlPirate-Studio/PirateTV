@@ -18,7 +18,7 @@ struct BrowseView: View {
         _page = State(initialValue: PageCache.get(kind))
     }
 
-    private var pageTitle: String? { kind == "movies" ? "Movies" : kind == "shows" ? "TV Shows" : nil }
+    private var pageTitle: String? { kind == "movies" ? "Movies" : kind == "shows" ? "TV Shows" : kind == "addons" ? "Add-ons" : nil }
 
     @State private var ambient: String?
     @State private var categories: [GenreArt] = []
@@ -53,6 +53,10 @@ struct BrowseView: View {
                                     onRowFocus: { slide(proxy, to: row.id) }) { open($0) }
                                 .id(row.id)
                         }
+                        if kind == "addons" && page.rows.isEmpty {
+                            MessageView(icon: "puzzlepiece.extension", title: "Nothing from your add-ons yet",
+                                        message: "Add-ons you add on the PirateTV server show their movies and shows here. If you just added some, give them a minute to load.")
+                        }
                         Spacer().frame(height: 500)
                     } else if let error {
                         MessageView(icon: "wifi.exclamationmark", title: "Can't load this page", message: error) { Task { await load() } }
@@ -66,6 +70,7 @@ struct BrowseView: View {
         .background(ambientBackground)
         .task(id: app.homeVersion) { await load() }
         .task {
+            guard kind != "addons" else { return } // add-on titles aren't sorted into your genres
             genres = (try? await API.shared.get("/api/genres/\(kind == "home" ? "all" : kind)")) ?? []
             let art: [GenreArt] = (try? await API.shared.get("/api/genreart/\(kind == "home" ? "all" : kind)")) ?? []
             categories = art.isEmpty ? genres.prefix(14).map { GenreArt(genre: $0) } : Array(art.prefix(16))
@@ -124,7 +129,7 @@ struct BrowseView: View {
     }
 
     private var genreMenu: AnyView? {
-        guard kind != "home" else { return nil }
+        guard kind != "home" && kind != "addons" else { return nil }
         return AnyView(
             Menu {
                 Button("All \(pageTitle ?? "")") { openGenre(GenreRoute(kind: kind, genre: nil)) }
