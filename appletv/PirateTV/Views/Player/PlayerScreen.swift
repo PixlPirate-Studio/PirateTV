@@ -1473,9 +1473,10 @@ struct LiveControls: View {
     private var overlay: some View {
         VStack(spacing: 0) {
             topCard
-            Spacer()
+            Spacer(minLength: 0)
             bottom
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
             VStack(spacing: 0) {
                 LinearGradient(colors: [.black.opacity(0.75), .clear], startPoint: .top, endPoint: .bottom).frame(height: 300)
@@ -1557,15 +1558,16 @@ struct LiveControls: View {
                                 .onFocusChange { if $0 { scheduleHide() } }
                         }
                     }
-                    .padding(.horizontal, 60).padding(.vertical, 14)
+                    .padding(.trailing, 60).padding(.vertical, 14)
                 }
                 .scrollClipDisabled()
+                .frame(height: 130) // a sideways list would otherwise stretch to fill the screen and push everything up
                 .onAppear { if let id = model.currentChannelId { proxy.scrollTo(id, anchor: .leading) } }
             }
             .focusSection()
         }
-        .padding(.bottom, 40)
-        .padding(.horizontal, 0)
+        .padding(.bottom, 50)
+        .padding(.leading, 60)
     }
 
     private var progress: some View {
@@ -1622,10 +1624,10 @@ struct LiveControls: View {
     private func logoTile(_ logo: String?, name: String?, size: CGSize) -> some View {
         ZStack {
             RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.1))
+            // The channel's initials show until (or instead of, if it won't load) its logo.
+            Text(String((name ?? "TV").prefix(2)).uppercased()).font(.system(size: size.height * 0.36, weight: .bold)).foregroundStyle(.white.opacity(0.8))
             if let logo {
                 RemoteImage(path: logo, width: 300, contentMode: .fit, transparentWhileMissing: true).padding(10)
-            } else {
-                Text(String((name ?? "TV").prefix(2)).uppercased()).font(.system(size: size.height * 0.36, weight: .bold))
             }
         }
         .frame(width: size.width, height: size.height)
