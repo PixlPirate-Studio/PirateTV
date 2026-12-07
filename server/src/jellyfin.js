@@ -237,12 +237,30 @@ async function showsNotEpisodes(list) {
 export async function person(id) {
   const u = await userId();
   const p = await jf(`/Users/${u}/Items/${id}?Fields=Overview,ProductionLocations`);
-  const credits = await showsNotEpisodes(await items(`PersonIds=${id}&IncludeItemTypes=Movie,Series,Episode&Recursive=true&SortBy=PremiereDate,ProductionYear&SortOrder=Descending&Limit=200`));
+  // Everything they're in from your library, with the part they played or their job.
+  const raw = (await jf(`/Users/${u}/Items?PersonIds=${id}&IncludeItemTypes=Movie,Series,Episode&Recursive=true&SortBy=PremiereDate,ProductionYear&SortOrder=Descending&Limit=300&Fields=${FIELDS},People&EnableImageTypes=Primary,Backdrop,Thumb,Logo`)).Items || [];
+  const roles = new Map(); // item (or its show) -> "as Vance" / "Director"
+  const jobs = new Set();
+  for (const it of raw) {
+    for (const x of (it.People || []).filter((x) => x.Id === id)) {
+      jobs.add(x.Type);
+      const key = it.Type === 'Episode' ? it.SeriesId : it.Id;
+      if (!roles.has(key)) roles.set(key, x.Type === 'Actor' || x.Type === 'GuestStar' ? (x.Role ? `as ${x.Role}` : 'Actor') : x.Type);
+    }
+  }
+  const credits = (await showsNotEpisodes(notHidden(raw.map(normalize)))).map((i) => ({ ...i, role: roles.get(i.id) || null }));
+  const order = ['Actor', 'Director', 'Writer', 'Producer', 'Composer', 'GuestStar'];
+  const departments = order.filter((t) => jobs.has(t)).map((t) => (t === 'GuestStar' ? 'Actor' : t)).filter((v, k, a) => a.indexOf(v) === k);
+  const years = credits.map((i) => i.year).filter(Boolean);
+  // "Known For": their best-rated titles you have.
+  const knownFor = [...credits].sort((a, b) => (b.score || 0) - (a.score || 0)).slice(0, 12);
   return {
     id, name: p.Name, overview: p.Overview || '',
     photo: p.ImageTags?.Primary ? `/api/jf/image/${id}/Primary` : null,
-    born: p.PremiereDate || null, birthplace: (p.ProductionLocations || [])[0] || null,
-    items: credits,
+    born: p.PremiereDate || null, died: p.EndDate || null, birthplace: (p.ProductionLocations || [])[0] || null,
+    departments: departments.length ? departments : ['Actor'],
+    credits: credits.length, since: years.length ? Math.min(...years) : null,
+    knownFor, items: credits,
   };
 }
 
@@ -427,6 +445,9 @@ export async function detail(id) {
     item, seasons: [], tracks: [], similar: [],
     cast: (raw.People || []).filter((p) => p.Type === 'Actor').slice(0, 20).map((p) => ({ id: p.Id, name: p.Name, role: p.Role || '', photo: p.PrimaryImageTag ? `/api/jf/image/${p.Id}/Primary` : null })),
     directors: (raw.People || []).filter((p) => p.Type === 'Director').map((p) => p.Name),
+    // Directors and writers, with photos, for their own row (and pages).
+    crew: (raw.People || []).filter((p) => ['Director', 'Writer', 'Creator'].includes(p.Type)).slice(0, 12)
+      .map((p) => ({ id: p.Id, name: p.Name, role: p.Type, photo: p.PrimaryImageTag ? `/api/jf/image/${p.Id}/Primary` : null })),
     studios: (raw.Studios || []).map((s2) => s2.Name),
   };
   if (item.type === 'series') {
