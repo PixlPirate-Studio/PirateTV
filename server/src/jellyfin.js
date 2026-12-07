@@ -362,6 +362,22 @@ export async function byGenre(kind, genre, limit = 30) {
 
 let recentPicks = [];
 
+// A picture for each genre (a backdrop from a random title in it), for the genre tiles.
+export async function genreArt(kind = 'home') {
+  return cached(`genreart:${kind}`, 60 * 60e3, async () => {
+    const list = (await allGenres(kind)).slice(0, 40);
+    const type = TYPES[kind] || TYPES.home;
+    const out = [];
+    for (let i = 0; i < list.length; i += 8) {
+      out.push(...await Promise.all(list.slice(i, i + 8).map(async (g) => {
+        const [x] = await safe(inLibs(`IncludeItemTypes=${type}&Genres=${encodeURIComponent(g)}&ImageTypes=Backdrop&SortBy=Random`, 1));
+        return { genre: g, backdrop: x?.backdrop || null, title: x?.title || null };
+      })));
+    }
+    return out;
+  });
+}
+
 // The dice: something random to watch, optionally from one genre.
 // kind: movie | series | any. For a show, it picks the next episode you haven't seen.
 export async function random({ kind = 'any', genre = '' } = {}) {

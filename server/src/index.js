@@ -300,6 +300,7 @@ app.get('/api/item/music/:id', wrap(async (req, res) => res.json(music.album(req
 app.get('/api/music/track/:id/stream', wrap(async (req, res) => music.stream(req, res, req.params.id)));
 app.get('/api/music/art/:id', wrap(async (req, res) => music.art(req, res, req.params.id)));
 app.post('/api/music/rescan', (req, res) => { music.scan(); res.json({ ok: true }); });
+app.get('/api/genreart/:kind', wrap(async (req, res) => res.json(jelly.configured() ? await jelly.genreArt(req.params.kind === 'all' ? 'home' : req.params.kind) : [])));
 app.get('/api/genres/:kind', wrap(async (req, res) => res.json(req.params.kind === 'music' ? music.genres() : jelly.configured() ? await jelly.allGenres(req.params.kind === 'all' ? 'home' : req.params.kind) : [])));
 app.get('/api/genre/:kind/:genre', wrap(async (req, res) => res.json(await jelly.byGenre(req.params.kind, req.params.genre))));
 app.get('/api/item/jellyfin/:id', wrap(async (req, res) => {
