@@ -51,7 +51,12 @@ struct RootView: View {
             }
         }
         .animation(.easeInOut, value: app.toast)
-        .task { await app.loadPrefs() }
+        .task { await app.loadPrefs(); AppState.shareConfig() }
+        .onChange(of: serverURL) { _, _ in AppState.shareConfig() }
+        .onOpenURL { url in
+            tab = "home"
+            app.handle(url)
+        }
     }
 }
 
@@ -236,6 +241,11 @@ struct BrowseStack<Content: View>: View {
             if !app.playDirectly(item) { path.append(item) }
         })
         .environment(\.openGenre, OpenGenreAction { route in path.append(route) })
+        .onChange(of: app.pendingItem) { _, item in
+            guard let item else { return }
+            app.pendingItem = nil
+            Task { try? await Task.sleep(nanoseconds: 400_000_000); path.append(item) }
+        }
         .onChange(of: app.pendingPerson) { _, route in
             guard let route else { return }
             app.pendingPerson = nil

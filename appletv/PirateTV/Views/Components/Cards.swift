@@ -345,54 +345,128 @@ struct BadgeStrip: View {
     }
 }
 
-/// The row of category tiles on Home (Action, Comedy, Drama…), like Netflix's.
-struct CategoryRow: View {
-    let genres: [String]
+/// A genre with a picture from one of its titles.
+struct GenreArt: Codable, Hashable {
+    var genre: String
+    var backdrop: String?
+    var title: String?
+}
+
+/// A genre tile: real artwork, a soft dark fade, and the genre name — like Apple TV and Netflix.
+struct GenreTile: View {
+    let art: GenreArt
+    var width: CGFloat = 330
     var onFocus: (() -> Void)? = nil
-    var open: (String) -> Void
+    var action: () -> Void
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(spacing: 26) {
-                ForEach(genres, id: \.self) { g in
-                    Button { open(g) } label: { Text(g) }
-                        .buttonStyle(CategoryTileStyle())
-                        .onFocusChange { if $0 { onFocus?() } }
+        Button(action: action) { Color.clear }
+            .buttonStyle(GenreTileStyle(art: art, width: width))
+            .onFocusChange { if $0 { onFocus?() } }
+    }
+}
+
+struct GenreTileStyle: ButtonStyle {
+    let art: GenreArt
+    let width: CGFloat
+    func makeBody(configuration: Configuration) -> some View { Face(art: art, width: width, pressed: configuration.isPressed) }
+
+    private struct Face: View {
+        let art: GenreArt
+        let width: CGFloat
+        let pressed: Bool
+        @Environment(\.isFocused) private var focused
+
+        var body: some View {
+            ZStack(alignment: .bottomLeading) {
+                GenreTileStyle.fallback(art.genre)
+                if let b = art.backdrop {
+                    RemoteImage(path: b, width: 500, transparentWhileMissing: true)
+                        .frame(width: width, height: width * 9 / 16).clipped()
                 }
+                LinearGradient(stops: [.init(color: .black.opacity(0.05), location: 0), .init(color: .black.opacity(0.78), location: 1)], startPoint: .top, endPoint: .bottom)
+                Text(art.genre)
+                    .font(.system(size: 28, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.7)
+                    .shadow(color: .black.opacity(0.6), radius: 6)
+                    .padding(.horizontal, 22).padding(.bottom, 18)
             }
-            .padding(.horizontal, 80).padding(.vertical, 24)
+            .frame(width: width, height: width * 9 / 16)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(focused ? 1 : 0.1), lineWidth: focused ? 4 : 1))
+            .scaleEffect(focused ? 1.07 : (pressed ? 0.97 : 1))
+            .shadow(color: .black.opacity(focused ? 0.5 : 0.25), radius: focused ? 24 : 10, y: focused ? 14 : 6)
+            .animation(.easeOut(duration: 0.18), value: focused)
         }
-        .scrollClipDisabled()
+    }
+
+    /// A muted color (picked from the name) for genres without a picture yet.
+    static func fallback(_ name: String) -> some View {
+        let palette: [(Double, Double, Double)] = [(0.36, 0.2, 0.24), (0.18, 0.27, 0.36), (0.22, 0.32, 0.26), (0.34, 0.28, 0.18), (0.27, 0.22, 0.36), (0.2, 0.3, 0.33)]
+        let c = palette[abs(name.hashValue) % palette.count]
+        return LinearGradient(colors: [Color(red: c.0, green: c.1, blue: c.2), Color(red: c.0 * 0.45, green: c.1 * 0.45, blue: c.2 * 0.45)], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+}
+
+/// A row of choices that looks like Apple's own segmented control (Movies & Shows | Movies | Shows).
+struct SegmentedChoice: View {
+    let options: [(id: String, label: String)]
+    @Binding var selection: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(options, id: \.id) { o in
+                Button { selection = o.id } label: { Text(o.label) }
+                    .buttonStyle(SegmentStyle(selected: selection == o.id))
+            }
+        }
+        .padding(6)
+        .background(Capsule().fill(Color.white.opacity(0.08)))
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
         .focusSection()
     }
 }
 
-struct CategoryTileStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration) }
+struct SegmentStyle: ButtonStyle {
+    let selected: Bool
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, selected: selected) }
     private struct Face: View {
         let configuration: ButtonStyleConfiguration
+        let selected: Bool
         @Environment(\.isFocused) private var focused
         var body: some View {
             configuration.label
-                .font(.system(size: 34, weight: .heavy))
-                .textCase(.uppercase)
-                .tracking(1)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-                .padding(.horizontal, 24)
-                .frame(width: 300, height: 150)
-                .foregroundStyle(Theme.text)
-                .background(
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .fill(LinearGradient(colors: [Color(red: 0.24, green: 0.27, blue: 0.36), Color(red: 0.12, green: 0.13, blue: 0.19)], startPoint: .top, endPoint: .bottom))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .strokeBorder(focused ? Color(red: 0.55, green: 0.85, blue: 0.95) : Color.white.opacity(0.14), lineWidth: focused ? 4 : 1.5)
-                )
-                .scaleEffect(focused ? 1.06 : 1)
-                .shadow(color: .black.opacity(focused ? 0.4 : 0.15), radius: 14, y: 8)
+                .font(.system(size: 24, weight: .semibold))
+                .padding(.horizontal, 34).frame(height: 58)
+                .foregroundStyle(focused ? Color.black : selected ? Theme.text : Theme.dim)
+                .background(Capsule().fill(focused ? Color.white : selected ? Color.white.opacity(0.18) : Color.clear))
+                .scaleEffect(focused ? 1.05 : 1)
                 .animation(.easeOut(duration: 0.15), value: focused)
         }
+    }
+}
+
+/// The row of category tiles on Home (Action, Comedy, Drama…), like Netflix's.
+struct CategoryRow: View {
+    let genres: [GenreArt]
+    var onFocus: (() -> Void)? = nil
+    var open: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Browse by Genre").font(Theme.rowTitle).foregroundStyle(Theme.text).padding(.leading, 80)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 26) {
+                    ForEach(genres, id: \.genre) { g in
+                        GenreTile(art: g, width: 360, onFocus: onFocus) { open(g.genre) }
+                    }
+                }
+                .padding(.horizontal, 80).padding(.vertical, 24)
+            }
+            .scrollClipDisabled()
+        }
+        .focusSection()
     }
 }

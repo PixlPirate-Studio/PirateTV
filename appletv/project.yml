@@ -28,6 +28,15 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         NSLocalNetworkUsageDescription: PirateTV connects to your PirateTV server on your home network.
+        CFBundleURLTypes:
+          - CFBundleURLName: studio.pixlpirate.piratetv
+            CFBundleURLSchemes: [piratetv]
+    entitlements:
+      path: PirateTV/PirateTV.entitlements
+      properties:
+        com.apple.security.application-groups: [group.studio.pixlpirate.piratetv]
+    dependencies:
+      - target: PirateTVTopShelf
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: studio.pixlpirate.piratetv
@@ -36,3 +45,29 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         CODE_SIGN_STYLE: Automatic
         ENABLE_PREVIEWS: YES
+  # The Apple TV home screen's top row (Continue Watching / Next Up).
+  PirateTVTopShelf:
+    type: app-extension
+    platform: tvOS
+    sources:
+      - path: TopShelf
+    info:
+      path: TopShelf/Info.plist
+      properties:
+        CFBundleDisplayName: PirateTV Top Shelf
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.tv-top-shelf
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ContentProvider
+    entitlements:
+      path: TopShelf/TopShelf.entitlements
+      properties:
+        com.apple.security.application-groups: [group.studio.pixlpirate.piratetv]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: studio.pixlpirate.piratetv.topshelf
+        TARGETED_DEVICE_FAMILY: "3"
+        CODE_SIGN_STYLE: Automatic

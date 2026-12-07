@@ -21,7 +21,7 @@ struct BrowseView: View {
     private var pageTitle: String? { kind == "movies" ? "Movies" : kind == "shows" ? "TV Shows" : nil }
 
     @State private var ambient: String?
-    @State private var categories: [String] = []
+    @State private var categories: [GenreArt] = []
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -67,7 +67,8 @@ struct BrowseView: View {
         .task(id: app.homeVersion) { await load() }
         .task {
             genres = (try? await API.shared.get("/api/genres/\(kind == "home" ? "all" : kind)")) ?? []
-            categories = Array(genres.prefix(14))
+            let art: [GenreArt] = (try? await API.shared.get("/api/genreart/\(kind == "home" ? "all" : kind)")) ?? []
+            categories = art.isEmpty ? genres.prefix(14).map { GenreArt(genre: $0) } : Array(art.prefix(16))
         }
     }
 

@@ -31,6 +31,10 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-appletvos/PirateTV.app Payload/
+          # Ad-hoc sign with the app-group entitlement (so the Top Shelf extension can read the server
+          # address the app saved). atvloadly re-signs everything with your Apple ID when installing.
+          codesign -f -s - --entitlements TopShelf/TopShelf.entitlements Payload/PirateTV.app/PlugIns/PirateTVTopShelf.appex
+          codesign -f -s - --entitlements PirateTV/PirateTV.entitlements Payload/PirateTV.app
           zip -qry "PirateTV-tvOS-1.0.${{ github.run_number }}.ipa" Payload
       - uses: actions/upload-artifact@v4
         with:

@@ -49,6 +49,24 @@ final class AppState: ObservableObject {
         }
     }
 
+    @Published var pendingItem: MediaItem?       // opened from the home screen's top row
+
+    /// Shares the server address with the Top Shelf (the home screen's top row).
+    static func shareConfig() {
+        guard let shared = UserDefaults(suiteName: "group.studio.pixlpirate.piratetv") else { return }
+        shared.set(UserDefaults.standard.string(forKey: "serverURL") ?? "", forKey: "serverURL")
+        shared.set(UserDefaults.standard.string(forKey: "accessKey") ?? "", forKey: "accessKey")
+    }
+
+    /// piratetv://item/<type>/<id> opens a title; piratetv://play/<type>/<id> plays it.
+    func handle(_ url: URL) {
+        guard url.scheme == "piratetv" else { return }
+        let parts = url.pathComponents.filter { $0 != "/" }
+        guard parts.count >= 2 else { return }
+        let item = MediaItem(id: parts[1], source: "jellyfin", type: parts[0])
+        if url.host == "play" { play(item) } else { pendingItem = item }
+    }
+
     func loadPrefs() async {
         if let s: ServerSettings = try? await API.shared.get("/api/settings"), let p = s.playback {
             prefs = p
