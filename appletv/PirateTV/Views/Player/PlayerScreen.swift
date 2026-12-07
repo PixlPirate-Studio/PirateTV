@@ -217,6 +217,7 @@ final class PlayerModel: NSObject, ObservableObject {
 
     struct ResumeAsk { let item: MediaItem; let seconds: Double; let answer: (Bool) -> Void }
     @Published var resumeAsk: ResumeAsk?
+    @Published var nightMode = UserDefaults.standard.bool(forKey: "nightMode")
 
     /// Things that aren't in Jellyfin (add-on streams, recordings…) remember their spot on the Apple TV.
     private var remembersLocally: Bool {
@@ -316,10 +317,12 @@ final class PlayerModel: NSObject, ObservableObject {
         skippedSegments = []
         Task {
             do {
-                let info = try await fetchInfo(newItem, stream: stream, audioIndex: audioIndex, burnSubtitle: burnSubtitle)
+                let startAt = seekTo ?? resumePoint(newItem) ?? 0
+                let info = try await fetchInfo(newItem, stream: stream, audioIndex: audioIndex, burnSubtitle: burnSubtitle, startAt: startAt)
                 guard let url = API.shared.url(info.url) else { throw APIError.notSetUp }
                 self.info = info
-                self.begin(url: url, seekTo: seekTo ?? resumePoint(newItem))
+                // Night mode starts the video where you are, so there's nothing left to skip ahead.
+                self.begin(url: url, seekTo: startAt - (info.offset ?? 0))
             } catch {
                 self.error = error.localizedDescription
                 self.loading = false
@@ -327,7 +330,13 @@ final class PlayerModel: NSObject, ObservableObject {
         }
     }
 
-    private func fetchInfo(_ item: MediaItem, stream: StreamOption?, audioIndex: Int?, burnSubtitle: Int?) async throws -> PlayInfo {
+    private func fetchInfo(_ item: MediaItem, stream: StreamOption?, audioIndex: Int?, burnSubtitle: Int?, startAt: Double = 0) async throws -> PlayInfo {
+        if item.source == "catchup" {
+            // Start Over: the show from its beginning, from the provider's catch-up.
+            return try await API.shared.play(["source": "catchup", "id": AnyCodable(item.channel?.id ?? item.id), "start": AnyCodable(item.now?.start ?? 0),
+                                              "stop": AnyCodable(item.now?.stop ?? 0), "title": AnyCodable(item.displayTitle)])
+        }
+        let night: [String: AnyCodable] = nightMode && !item.isLive ? ["nightMode": true, "startSeconds": AnyCodable(startAt)] : [:]
         if item.type == "trailer" {
             var body: [String: AnyCodable] = ["source": AnyCodable(item.source ?? ""), "id": AnyCodable(item.id)]
             if let yt = item.trailerYt { body["trailerYt"] = AnyCodable(yt) }
@@ -335,12 +344,12 @@ final class PlayerModel: NSObject, ObservableObject {
         }
         if let stream {
             // The title's id lets the server add downloaded subtitles and skip-intro times.
-            return try await API.shared.play(["source": "stream", "stream": AnyCodable(stream), "key": AnyCodable(item.id), "type": AnyCodable(item.type ?? "movie")])
+            return try await API.shared.play(["source": "stream", "stream": AnyCodable(stream), "key": AnyCodable(item.id), "type": AnyCodable(item.type ?? "movie")].merging(night) { a, _ in a })
         }
         var body: [String: AnyCodable] = ["source": AnyCodable(item.source ?? "jellyfin"), "id": AnyCodable(item.id)]
         if let audioIndex { body["audioIndex"] = AnyCodable(audioIndex) }
         if let burnSubtitle { body["burnSubtitleIndex"] = AnyCodable(burnSubtitle) }
-        return try await API.shared.play(body)
+        return try await API.shared.play(body.merging(night) { a, _ in a })
     }
 
     private func resumePoint(_ item: MediaItem) -> Double? {
@@ -480,8 +489,17 @@ final class PlayerModel: NSObject, ObservableObject {
 
     // MARK: every quarter second
 
-    private func tick(_ t: Double) {
-        guard t.isFinite else { return }
+    /// Where you are in the title (the video may start partway in, for night mode).
+    private var offset: Double { info?.offset ?? 0 }
+    private var position: Double? {
+        guard let s = player?.currentTime().seconds, s.isFinite else { return nil }
+        return s + offset
+    }
+
+    private func tick(_ raw: Double) {
+        guard raw.isFinite else { return }
+        let t = raw + offset
+        checkSleepTimer()
         subtitles.update(time: t)
         updateContextualActions(t)
         saveLocalPosition(t)
@@ -524,7 +542,7 @@ final class PlayerModel: NSObject, ObservableObject {
     }
 
     private func seek(to seconds: Double) {
-        player?.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 1, preferredTimescale: 600))
+        player?.seek(to: CMTime(seconds: seconds - offset, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 1, preferredTimescale: 600))
     }
 
     private var nextItem: MediaItem? { queue.first ?? info?.nextUp }
@@ -536,6 +554,7 @@ final class PlayerModel: NSObject, ObservableObject {
     }
 
     private func finished() {
+        if sleepAfterThis { sleepAfterThis = false; report(event: "stop"); close?(); return }
         report(event: "stop")
         if let item { UserDefaults.standard.removeObject(forKey: PlayerModel.localKey(item)) }
         if item?.source == "recording", let id = item?.id {
@@ -553,7 +572,7 @@ final class PlayerModel: NSObject, ObservableObject {
     private func report(event: String) {
         guard isJellyfin, let item, let info, let p = player else { return }
         lastReport = Date()
-        let secs = p.currentTime().seconds
+        let secs = p.currentTime().seconds + offset
         guard secs.isFinite else { return }
         let body: [String: AnyCodable] = [
             "id": AnyCodable(item.id), "positionTicks": AnyCodable(Int(secs * 10_000_000)), "paused": AnyCodable(p.rate == 0),
@@ -639,8 +658,7 @@ final class PlayerModel: NSObject, ObservableObject {
         } else if let item {
             // Picture-based subtitles (like Blu-ray PGS) have to be burned into the video by Jellyfin.
             selectedSubtitle = s.index
-            let at = player?.currentTime().seconds
-            load(item, audioIndex: selectedAudio, burnSubtitle: s.index, seekTo: at)
+            load(item, audioIndex: selectedAudio, burnSubtitle: s.index, seekTo: position)
         }
         buildMenus()
     }
@@ -746,14 +764,47 @@ final class PlayerModel: NSObject, ObservableObject {
             menus.append(UIMenu(title: "Subtitles", image: UIImage(systemName: "captions.bubble"), children: children))
         }
 
-        if let audio = info?.audio, audio.count > 1 {
-            menus.append(UIMenu(title: "Audio", image: UIImage(systemName: "speaker.wave.2"), children: audio.map { a in
-                UIAction(title: a.title ?? a.language ?? "Track \(a.index)", state: (selectedAudio ?? audio.first(where: { $0.isDefault == true })?.index) == a.index ? .on : .off) { [weak self] _ in
-                    guard let self, let item = self.item else { return }
-                    self.selectedAudio = a.index
-                    self.load(item, audioIndex: a.index, burnSubtitle: nil, seekTo: self.player?.currentTime().seconds)
-                }
-            }))
+        if info?.isAudio != true, item?.isLive != true, item?.type != "trailer" {
+            // Audio: the sound track, plus Night Mode (softer explosions, clearer voices).
+            var audioItems: [UIMenuElement] = []
+            if let audio = info?.audio, audio.count > 1, !nightMode {
+                audioItems.append(UIMenu(title: "", options: .displayInline, children: audio.map { a in
+                    UIAction(title: a.title ?? a.language ?? "Track \(a.index)", state: (selectedAudio ?? audio.first(where: { $0.isDefault == true })?.index) == a.index ? .on : .off) { [weak self] _ in
+                        guard let self, let item = self.item else { return }
+                        self.selectedAudio = a.index
+                        self.load(item, audioIndex: a.index, burnSubtitle: nil, seekTo: self.position)
+                    }
+                }))
+            }
+            audioItems.append(UIAction(title: "Night Mode", subtitle: "Softer explosions, clearer voices", image: UIImage(systemName: "moon.fill"), state: nightMode ? .on : .off) { [weak self] _ in
+                guard let self, let item = self.item else { return }
+                self.nightMode.toggle()
+                UserDefaults.standard.set(self.nightMode, forKey: "nightMode")
+                self.app?.show(self.nightMode ? "Night Mode on" : "Night Mode off")
+                self.load(item, stream: self.stream, audioIndex: self.selectedAudio, burnSubtitle: nil, seekTo: self.position)
+            })
+            menus.append(UIMenu(title: "Audio", image: UIImage(systemName: nightMode ? "moon.fill" : "speaker.wave.2"), children: audioItems))
+        }
+
+        // Sleep timer.
+        let sleepTitle = sleepAt.map { "Sleep in \(max(1, Int($0.timeIntervalSinceNow / 60))) min" } ?? (sleepAfterThis ? "Sleep after this" : "Sleep Timer")
+        var sleepChoices: [UIMenuElement] = [UIAction(title: "Off", state: sleepAt == nil && !sleepAfterThis ? .on : .off) { [weak self] _ in self?.setSleep(nil) }]
+        if item?.isLive != true { sleepChoices.append(UIAction(title: item?.type == "episode" ? "End of This Episode" : "When This Ends", state: sleepAfterThis ? .on : .off) { [weak self] _ in self?.setSleep(-1) }) }
+        for m in [15, 30, 45, 60, 90, 120] {
+            sleepChoices.append(UIAction(title: m < 60 ? "\(m) minutes" : m == 60 ? "1 hour" : m == 90 ? "1½ hours" : "2 hours") { [weak self] _ in self?.setSleep(m) })
+        }
+        menus.append(UIMenu(title: sleepTitle, image: UIImage(systemName: "moon.zzz"), children: sleepChoices))
+
+        // Live TV: watch the show on now from its beginning (when the provider offers catch-up).
+        if item?.isLive == true, item?.catchup == true, let now = item?.now {
+            menus.insert(UIAction(title: "Start Over", image: UIImage(systemName: "backward.end.fill")) { [weak self] _ in
+                guard let self, let live = self.item else { return }
+                var c = live
+                c.source = "catchup"
+                c.title = now.title ?? live.title
+                c.now = now
+                self.load(c)
+            }, at: 0)
         }
 
         if item?.isLive == true, !favoriteChannels.isEmpty {
@@ -784,7 +835,7 @@ final class PlayerModel: NSObject, ObservableObject {
 
     private func nudge(_ amount: Double?) {
         if let amount { subtitles.delay = (subtitles.delay + amount * 10).rounded() / 10 } else { subtitles.delay = 0 }
-        if let t = player?.currentTime().seconds { subtitles.update(time: t) }
+        if let t = position { subtitles.update(time: t) }
         buildMenus()
     }
 
@@ -813,9 +864,11 @@ final class PlayerModel: NSObject, ObservableObject {
                 if status == .playing {
                     if self.npState == "" { self.tellServer("play") } else if self.npState == "paused" { self.tellServer("resume") }
                     self.npState = "playing"
+                    self.liveKeepAlive(false)
                 } else if status == .paused, self.npState == "playing" {
                     self.npState = "paused"
                     self.tellServer("pause")
+                    self.liveKeepAlive(true)
                 }
             }
         }
@@ -824,14 +877,56 @@ final class PlayerModel: NSObject, ObservableObject {
     private func tellServer(_ event: String) {
         guard let subject = item ?? prerollFor else { return }
         lastNowPlaying = Date()
-        let pos = player?.currentTime().seconds ?? 0
+        let pos = position ?? 0
         let dur = player?.currentItem?.duration.seconds ?? 0
         let report = NowPlayingReport(event: event, item: subject, position: pos.isFinite ? pos : 0,
                                       duration: inPreroll ? Double((subject.runtimeMin ?? 0) * 60) : (dur.isFinite ? dur : 0), preroll: inPreroll)
         Task { try? await API.shared.send("/api/nowplaying", report) }
     }
 
+    // MARK: sleep timer
+
+    private var sleepAt: Date?
+    private var sleepAfterThis = false
+
+    /// minutes: nil = off, -1 = when this ends.
+    private func setSleep(_ minutes: Int?) {
+        sleepAt = nil; sleepAfterThis = false
+        if minutes == -1 { sleepAfterThis = true; app?.show("Stopping when this ends") }
+        else if let m = minutes { sleepAt = Date().addingTimeInterval(Double(m) * 60); app?.show("Sleep timer: \(m) minutes") }
+        else { app?.show("Sleep timer off") }
+        buildMenus()
+    }
+
+    private func checkSleepTimer() {
+        guard let at = sleepAt else { return }
+        if at.timeIntervalSinceNow <= 0 {
+            sleepAt = nil
+            player?.pause()
+            close?()
+        } else if Int(at.timeIntervalSinceNow) % 60 == 0 {
+            buildMenus() // keeps "Sleep in N min" up to date
+        }
+    }
+
+    // MARK: live TV pause
+
+    private var keepAliveTask: Task<Void, Never>?
+
+    /// While live TV is paused, keep the channel (and its 2-hour rewind buffer) on at the server.
+    private func liveKeepAlive(_ paused: Bool) {
+        keepAliveTask?.cancel()
+        guard paused, item?.isLive == true, let id = item?.channel?.id ?? item?.id else { return }
+        keepAliveTask = Task {
+            while !Task.isCancelled {
+                try? await API.shared.send("/api/live/\(id)/keepalive")
+                try? await Task.sleep(nanoseconds: 20_000_000_000)
+            }
+        }
+    }
+
     private func teardownPlayer() {
+        keepAliveTask?.cancel()
         playStateObserver = nil
         if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
         timeObserver = nil

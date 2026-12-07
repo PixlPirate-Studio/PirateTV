@@ -223,12 +223,16 @@ struct BrowseStack<Content: View>: View {
                 .navigationDestination(for: PersonRoute.self) { r in
                     PersonView(route: r)
                 }
+                .navigationDestination(for: CollectionRoute.self) { r in
+                    LibraryView(kind: "all", title: r.name, parentId: r.id)
+                }
         }
         // Back is decided from the real list of open pages, so it can't get out of step.
         .onChange(of: path.count) { _, n in app.navDepth = n; if n > 0 { app.barHidden = false } }
         .onAppear { app.navDepth = path.count }
         .onChange(of: app.popToRoot) { _, _ in if !path.isEmpty { path = NavigationPath() } }
         .environment(\.openItem, OpenItemAction { item in
+            if item.type == "boxset" { path.append(CollectionRoute(id: item.id, name: item.displayTitle)); return }
             if !app.playDirectly(item) { path.append(item) }
         })
         .environment(\.openGenre, OpenGenreAction { route in path.append(route) })

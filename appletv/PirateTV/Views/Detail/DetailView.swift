@@ -19,6 +19,9 @@ struct DetailView: View {
                 header
                 if let seasons = detail?.seasons, !seasons.isEmpty { episodesSection(seasons) }
                 if let tracks = detail?.tracks, !tracks.isEmpty { tracksSection(tracks) }
+                if let c = detail?.collection, c.items.count > 1 {
+                    ItemRow(title: c.name.localizedCaseInsensitiveContains("collection") ? c.name : "\(c.name) Collection", items: c.items, style: .poster) { open($0) }
+                }
                 if let cast = detail?.cast, !cast.isEmpty { castRow(cast) }
                 if let similar = detail?.similar, !similar.isEmpty {
                     ItemRow(title: "More Like This", items: similar, style: .poster) { open($0) }
@@ -64,7 +67,7 @@ struct DetailView: View {
                     Text(main.displayTitle).font(.system(size: 60, weight: .bold)).lineLimit(2).minimumScaleFactor(0.6)
                 }
                 HStack(spacing: 16) {
-                    if let s = main.score { Text(String(format: "★ %.1f", s)).foregroundStyle(.green) }
+                    RatingsLine(ratings: detail?.ratings, fallback: main.score)
                     if !main.metaLine.isEmpty { Text(main.metaLine) }
                     if let r = main.rating { Text(r).font(Theme.small).padding(.horizontal, 8).padding(.vertical, 1).overlay(RoundedRectangle(cornerRadius: 4).stroke(Theme.dim)) }
                 }
@@ -73,6 +76,7 @@ struct DetailView: View {
                 if let o = main.overview, !o.isEmpty {
                     Text(o).font(Theme.body).foregroundStyle(Theme.text).lineLimit(4).lineSpacing(3).frame(maxWidth: 950, alignment: .leading)
                 }
+                if let a = detail?.ratings?.awards { Text(a).font(Theme.small).foregroundStyle(Color(red: 0.95, green: 0.8, blue: 0.35)).lineLimit(1) }
                 if let d = detail?.directors, !d.isEmpty {
                     Text("Director: " + d.joined(separator: ", ")).font(Theme.small).foregroundStyle(Theme.dim)
                 }
@@ -310,6 +314,43 @@ struct StreamPicker: View {
         .task {
             do { streams = try await API.shared.streams(type: target.type, id: target.id) }
             catch { self.error = error.localizedDescription }
+        }
+    }
+}
+
+/// "IMDb 7.8   🍅 93%   MC 74" — whichever ratings are known.
+struct RatingsLine: View {
+    let ratings: Ratings?
+    let fallback: Double?
+
+    var body: some View {
+        HStack(spacing: 18) {
+            if let i = ratings?.imdb {
+                HStack(spacing: 8) {
+                    Text("IMDb").font(.system(size: 17, weight: .black)).foregroundStyle(.black)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Color(red: 0.96, green: 0.77, blue: 0.09), in: RoundedRectangle(cornerRadius: 4))
+                    Text(i)
+                }
+            }
+            if let rt = ratings?.rottenTomatoes {
+                let fresh = (Int(rt.replacingOccurrences(of: "%", with: "")) ?? 0) >= 60
+                HStack(spacing: 6) {
+                    Image(systemName: fresh ? "circle.fill" : "burst.fill").foregroundStyle(fresh ? Color(red: 0.98, green: 0.2, blue: 0.1) : Color(red: 0.4, green: 0.75, blue: 0.2))
+                    Text(rt)
+                }
+            }
+            if let mc = ratings?.metacritic {
+                HStack(spacing: 6) {
+                    Text("MC").font(.system(size: 16, weight: .black)).foregroundStyle(.white)
+                        .padding(.horizontal, 5).padding(.vertical, 2)
+                        .background((Int(mc) ?? 0) >= 61 ? Color(red: 0.4, green: 0.8, blue: 0.2) : (Int(mc) ?? 0) >= 40 ? Color(red: 0.95, green: 0.75, blue: 0.1) : Color.red, in: RoundedRectangle(cornerRadius: 4))
+                    Text(mc)
+                }
+            }
+            if ratings?.imdb == nil, let s = ratings?.audience ?? fallback {
+                Text(String(format: "★ %.1f", s)).foregroundStyle(Theme.score)
+            }
         }
     }
 }

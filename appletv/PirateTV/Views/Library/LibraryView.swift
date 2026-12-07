@@ -5,6 +5,7 @@ struct LibraryView: View {
     let kind: String
     let title: String
     var presetGenre: String? = nil
+    var parentId: String? = nil      // a collection: just its movies, in release order
     @EnvironmentObject var app: AppState
     @Environment(\.openItem) private var open
     @State private var items: [MediaItem] = []
@@ -43,6 +44,7 @@ struct LibraryView: View {
         .background(Theme.bg.ignoresSafeArea())
         .task {
             if let presetGenre, genre.isEmpty { genre = presetGenre }
+            if parentId != nil && items.isEmpty { sort = "PremiereDate" }
             if items.isEmpty { await reload() }
             genres = (try? await API.shared.get("/api/genres/\(kind)")) ?? []
         }
@@ -75,6 +77,7 @@ struct LibraryView: View {
 
     private func path(start: Int) -> String {
         var p = "/api/library/\(kind)?start=\(start)&limit=60&sort=\(sort)"
+        if let parentId { p += "&parentId=\(parentId)" + (sort == "PremiereDate" ? "&order=asc" : "") }
         if unwatched { p += "&unwatched=1" }
         if !genre.isEmpty { p += "&genre=" + (genre.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? genre) }
         return p

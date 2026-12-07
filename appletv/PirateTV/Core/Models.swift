@@ -72,6 +72,7 @@ struct MediaItem: Codable, Hashable, Identifiable {
     var recording: Bool?
     var watched: Bool?
     var badges: [String]?        // "Recently Added", "New Episodes", "#3 in Movies"
+    var catchup: Bool?           // live channel offers Start Over
 
     var isLive: Bool { source == "live" }
     var displayTitle: String { title ?? "Untitled" }
@@ -116,11 +117,12 @@ struct Channel: Codable, Identifiable, Hashable {
     var now: Programme?
     var next: Programme?
     var programmes: [Programme]?
+    var catchup: Bool?
 
     var asItem: MediaItem {
         MediaItem(id: id, source: "live", type: "live", title: now?.title ?? name, overview: now?.desc,
                   poster: logo, thumb: now?.icon ?? logo, backdrop: now?.icon, logo: logo,
-                  channel: ChannelRef(id: id, num: num, name: name, logo: logo), now: now, next: next)
+                  channel: ChannelRef(id: id, num: num, name: name, logo: logo), now: now, next: next, catchup: catchup)
     }
 }
 
@@ -144,7 +146,30 @@ struct Season: Codable, Hashable, Identifiable {
     var episodes: [MediaItem]
 }
 
+struct Ratings: Codable, Hashable {
+    var imdb: String?
+    var imdbVotes: String?
+    var rottenTomatoes: String?
+    var metacritic: String?
+    var audience: Double?
+    var awards: String?
+}
+
+struct CollectionInfo: Codable, Hashable {
+    var id: String
+    var name: String
+    var items: [MediaItem]
+}
+
+/// A collection page (like all the Marvel movies), opened from the Collections row.
+struct CollectionRoute: Hashable {
+    let id: String
+    let name: String
+}
+
 struct DetailResponse: Codable {
+    var ratings: Ratings?
+    var collection: CollectionInfo?
     var item: MediaItem
     var seasons: [Season]?
     var tracks: [MediaItem]?
@@ -234,6 +259,8 @@ struct PlayInfo: Codable {
     var nextUp: MediaItem?
     var durationTicks: Double?
     var trailer: Bool?
+    var offset: Double?          // the video starts this many seconds into the title (night mode)
+    var nightMode: Bool?
 }
 
 struct StreamOption: Codable, Hashable, Identifiable {
