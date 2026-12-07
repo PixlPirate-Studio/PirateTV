@@ -557,6 +557,22 @@ app.get('/api/home', wrap(async (req, res) => {
   res.json({ billboard, rows });
 }));
 
+// The Add-ons tab: every catalog from every add-on you've added, with a banner of their titles.
+app.get('/api/browse/addons', wrap(async (req, res) => {
+  const hiddenIds = new Set(getState().hiddenItems.map((h) => h.id));
+  const raw = await addons.rows({ max: 40 }).catch(() => []);
+  const rows = raw.map((r) => ({ ...r, style: 'expand', items: r.items.filter((i) => !hiddenIds.has(i.id)) })).filter((r) => r.items.length);
+  // Banner: a few titles that have big background pictures, from different rows.
+  const seen = new Set();
+  const picks = [];
+  for (const r of [...rows].sort(() => Math.random() - 0.5)) {
+    const i = r.items.find((x) => x.backdrop && (x.type === 'movie' || x.type === 'series') && !seen.has(x.id));
+    if (i) { seen.add(i.id); picks.push(i); }
+    if (picks.length >= 6) break;
+  }
+  res.json({ billboard: picks, rows });
+}));
+
 // Movies and Shows pages: their own banner and rows, like Netflix's tabs.
 app.get('/api/browse/:kind', wrap(async (req, res) => {
   const kind = req.params.kind === 'shows' ? 'shows' : 'movies';
@@ -590,5 +606,5 @@ app.listen(PORT, () => {
   dvr.start();
   music.startAutoScan();
   jelly.keepPagesWarm();
-  setTimeout(() => addons.rows().catch(() => {}), 3000);
+  setTimeout(() => { addons.rows().catch(() => {}); addons.rows({ max: 40 }).catch(() => {}); }, 3000);
 });

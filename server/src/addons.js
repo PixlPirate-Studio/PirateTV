@@ -81,19 +81,23 @@ export function normalizeMeta(m, addonUrl) {
 // One row per add-on catalog, for the home screen.
 // Add-on rows come from websites that can be slow, so keep them for 20 minutes and refresh
 // in the background (Home never waits on them once they've loaded once).
-let rowsCache = { at: 0, key: '', value: null, pending: null };
+// Home shows a few rows per add-on; the Add-ons tab shows every row (opts.max), kept separately.
+const rowCaches = new Map(); // max -> { at, key, value, pending }
 export async function rows(opts = {}) {
+  const max = opts.max || 6;
   const key = JSON.stringify(getSettings().addons);
+  if (!rowCaches.has(max)) rowCaches.set(max, { at: 0, key: '', value: null, pending: null });
+  const c = rowCaches.get(max);
   const fetchRows = () => {
-    if (!rowsCache.pending) {
-      rowsCache.pending = buildRows(opts).then((value) => { rowsCache = { at: Date.now(), key, value, pending: null }; return value; })
-        .catch((e) => { rowsCache.pending = null; throw e; });
+    if (!c.pending) {
+      c.pending = buildRows({ max }).then((value) => { Object.assign(c, { at: Date.now(), key, value, pending: null }); return value; })
+        .catch((e) => { c.pending = null; throw e; });
     }
-    return rowsCache.pending;
+    return c.pending;
   };
-  if (!rowsCache.value || rowsCache.key !== key) return fetchRows();
-  if (Date.now() - rowsCache.at > 20 * 60e3) fetchRows().catch(() => {});
-  return rowsCache.value;
+  if (!c.value || c.key !== key) return fetchRows();
+  if (Date.now() - c.at > 20 * 60e3) fetchRows().catch(() => {});
+  return c.value;
 }
 
 async function buildRows({ max = 6 } = {}) {
