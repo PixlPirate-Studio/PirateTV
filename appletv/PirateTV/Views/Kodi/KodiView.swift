@@ -19,6 +19,7 @@ struct KodiView: View {
     @State private var hiddenCount = 0
     @State private var picking = false
     @State private var picked: Set<String> = []
+    @State private var menuFor: KodiItem?       // the tile you held down on
 
     struct Pending { var item: KodiItem?; var url: String; var answers: [AnyCodable]; var ask: KodiAsk }
 
@@ -54,19 +55,8 @@ struct KodiView: View {
                                                 }
                                             }
                                     }
-                                    .buttonStyle(.card)
-                                    .contextMenu {
-                                        if it.favorite == true {
-                                            Button { favorite(it, on: false) } label: { Label("Remove from Favorites", systemImage: "heart.slash") }
-                                        } else {
-                                            Button { favorite(it, on: true) } label: { Label("Save to Favorites", systemImage: "heart") }
-                                        }
-                                        if it.hidden == true {
-                                            Button { hide([it.url], on: false) } label: { Label("Show Again", systemImage: "eye") }
-                                        } else {
-                                            Button { hide([it.url], on: true) } label: { Label("Hide", systemImage: "eye.slash") }
-                                        }
-                                    }
+                                    .buttonStyle(LiftCardStyle(corner: 16))
+                                    .onLongPressGesture(minimumDuration: 0.5) { if !picking { menuFor = it } }
                                 }
                             }
                             .padding(.horizontal, 80)
@@ -92,6 +82,22 @@ struct KodiView: View {
                     Button(o.isEmpty ? "Option \(i + 1)" : o) { answer(AnyCodable(p.ask.kind == "multiselect" ? AnyCodable([AnyCodable(i)]) : AnyCodable(i))) }
                 }
                 Button("Cancel", role: .cancel) { pending = nil }
+            }
+        }
+        // Hold a tile: save it to Favorites, or hide it.
+        .confirmationDialog(menuFor?.label ?? "", isPresented: Binding(get: { menuFor != nil }, set: { if !$0 { menuFor = nil } }), titleVisibility: .visible) {
+            if let it = menuFor {
+                if it.favorite == true {
+                    Button { favorite(it, on: false) } label: { Label("Remove from Favorites", systemImage: "heart.slash") }
+                } else {
+                    Button { favorite(it, on: true) } label: { Label("Save to Favorites", systemImage: "heart") }
+                }
+                if it.hidden == true {
+                    Button { hide([it.url], on: false) } label: { Label("Show Again", systemImage: "eye") }
+                } else {
+                    Button(role: .destructive) { hide([it.url], on: true) } label: { Label("Hide", systemImage: "eye.slash") }
+                }
+                Button("Cancel", role: .cancel) { menuFor = nil }
             }
         }
         // Long lists of choices get their own page.

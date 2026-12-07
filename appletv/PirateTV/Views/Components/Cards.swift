@@ -89,7 +89,7 @@ struct MediaCard: View {
                     .frame(width: style.size.width, height: style.size.height)
                     .overlay(alignment: .topLeading) { badge.padding(12) }
                 }
-                .buttonStyle(.card)
+                .buttonStyle(LiftCardStyle())
                 .onFocusChange { onFocus?($0) }
                 if style == .poster || style == .square {
                     Text(item.displayTitle).font(.caption).lineLimit(1).foregroundStyle(Theme.dim).frame(width: style.size.width, alignment: .leading)
@@ -485,5 +485,26 @@ struct CategoryRow: View {
             .scrollClipDisabled()
         }
         .focusSection()
+    }
+}
+
+
+/// Like Apple's card buttons (lifts and brightens when you're on it), but leaves holding the
+/// clickpad free for our own menu (Apple's style ate the hold, so Mark Watched never showed up).
+struct LiftCardStyle: ButtonStyle {
+    var corner: CGFloat = 12
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, corner: corner) }
+    private struct Face: View {
+        let configuration: ButtonStyleConfiguration
+        let corner: CGFloat
+        @Environment(\.isFocused) private var focused
+        var body: some View {
+            configuration.label
+                .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: corner, style: .continuous).strokeBorder(Color.white.opacity(focused ? 0.9 : 0), lineWidth: 3))
+                .scaleEffect(focused ? 1.07 : (configuration.isPressed ? 0.97 : 1))
+                .shadow(color: .black.opacity(focused ? 0.5 : 0.25), radius: focused ? 22 : 8, y: focused ? 14 : 5)
+                .animation(.easeOut(duration: 0.18), value: focused)
+        }
     }
 }
