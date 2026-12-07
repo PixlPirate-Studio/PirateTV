@@ -13,7 +13,7 @@ struct GuideView: View {
     @State private var askRecord: (channel: Channel, programme: Programme)?
 
     static let hours: Double = 3
-    static let channelWidth: CGFloat = 330
+    static let channelWidth: CGFloat = 470 // wide enough for whole channel names
     static let gridWidth: CGFloat = 1920 - 160 - channelWidth
     static func roundedNow() -> Double { (Date().timeIntervalSince1970 * 1000 / 1_800_000).rounded(.down) * 1_800_000 }
 
@@ -31,7 +31,7 @@ struct GuideView: View {
                     MessageView(icon: "tv", title: filter == "Favorites" ? "No favorites yet" : "No channels", message: filter == "Favorites" ? "Hold the clickpad on any show in the guide and choose Add to Favorites." : "Add your IPTV provider on the server's settings page.")
                 } else {
                     ScrollView(.vertical) {
-                        LazyVStack(alignment: .leading, spacing: 6) {
+                        LazyVStack(alignment: .leading, spacing: 4) {
                             ForEach(list) { ch in guideRow(ch) }
                         }
                         .padding(.horizontal, 80)
@@ -108,13 +108,13 @@ struct GuideView: View {
                 Text("● LIVE PREVIEW").font(.caption2.weight(.heavy)).padding(.horizontal, 10).padding(.vertical, 4)
                     .background(Theme.live, in: RoundedRectangle(cornerRadius: 6)).padding(16)
             }
-            .frame(width: 640, height: 360)
+            .frame(width: 544, height: 306)
             .clipShape(RoundedRectangle(cornerRadius: 16))
 
             VStack(alignment: .leading, spacing: 14) {
                 if let s = selected {
                     Text("\(s.channel.num) · \(s.channel.name)\(s.channel.favorite ? "  ★" : "")").font(.callout).foregroundStyle(Theme.dim)
-                    Text(s.programme?.title ?? "No guide information").font(.system(size: 44, weight: .bold)).lineLimit(2)
+                    Text(s.programme?.title ?? "No guide information").font(.system(size: 38, weight: .bold)).lineLimit(1)
                     if let p = s.programme {
                         HStack(spacing: 16) {
                             Text("\(p.startDate.formatted(date: .omitted, time: .shortened)) – \(p.stopDate.formatted(date: .omitted, time: .shortened))")
@@ -123,7 +123,7 @@ struct GuideView: View {
                         }
                         .font(.callout).foregroundStyle(.white.opacity(0.85))
                         if let st = p.subtitle { Text(st).font(Theme.body.weight(.semibold)) }
-                        Text(p.desc ?? "").font(.body).foregroundStyle(.white.opacity(0.8)).lineLimit(4)
+                        Text(p.desc ?? "").font(.callout).foregroundStyle(.white.opacity(0.8)).lineLimit(3)
                     }
                     Text(s.programme?.isOnNow == false ? "Press to record · Hold for more" : "Press to watch · Hold for more").font(.caption).foregroundStyle(Theme.dim)
                 }
@@ -131,8 +131,8 @@ struct GuideView: View {
             Spacer()
         }
         .padding(.horizontal, 80)
-        .padding(.top, 40)
-        .frame(height: 440, alignment: .top)
+        .padding(.top, 34)
+        .frame(height: 360, alignment: .top)
     }
 
     private var filters: some View {
@@ -140,11 +140,10 @@ struct GuideView: View {
             HStack(spacing: 16) {
                 ForEach(["All", "Favorites"] + Array(groups.prefix(12)) + ["Hidden"], id: \.self) { f in
                     Button(f == "Hidden" ? "Hidden Channels" : f) { filter = f }
-                        .buttonStyle(.bordered)
-                        .tint(filter == f ? Theme.accent : nil)
+                        .buttonStyle(GuidePillStyle(selected: filter == f))
                 }
             }
-            .padding(.horizontal, 80).padding(.vertical, 16)
+            .padding(.horizontal, 80).padding(.vertical, 10)
         }
         .focusSection()
     }
@@ -158,7 +157,7 @@ struct GuideView: View {
                 Button { windowStart += 2 * 3_600_000 } label: { Image(systemName: "chevron.right") }
                     .disabled(windowEnd >= (guide?.end ?? 0))
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(GuidePillStyle(selected: false))
             .frame(width: GuideView.channelWidth, alignment: .leading)
             ForEach(0..<Int(GuideView.hours * 2), id: \.self) { i in
                 Text(Date(timeIntervalSince1970: (windowStart + Double(i) * 1_800_000) / 1000).formatted(date: .omitted, time: .shortened))
@@ -177,17 +176,15 @@ struct GuideView: View {
         HStack(spacing: 0) {
             Button { app.play(ch.asItem) } label: {
                 HStack(spacing: 14) {
-                    Text(ch.num).font(.caption).frame(width: 56, alignment: .trailing)
+                    Text(ch.num).font(.system(size: 20, weight: .medium)).frame(width: 50, alignment: .trailing)
                     RemoteImage(path: ch.logo, width: 200, contentMode: .fit, placeholder: String(ch.name.prefix(3)))
-                        .frame(width: 80, height: 50).background(Theme.card).clipShape(RoundedRectangle(cornerRadius: 6))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(ch.name).font(.caption.weight(.semibold)).lineLimit(1)
-                        if ch.favorite { Image(systemName: "star.fill").font(.caption2).foregroundStyle(.yellow) }
-                    }
+                        .frame(width: 68, height: 42).background(Theme.card).clipShape(RoundedRectangle(cornerRadius: 6))
+                    Text(ch.name).font(.system(size: 21, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.8)
+                    if ch.favorite { Image(systemName: "star.fill").font(.system(size: 16)).foregroundStyle(.yellow) }
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 8)
-                .frame(width: GuideView.channelWidth - 12, height: 76, alignment: .leading)
+                .frame(width: GuideView.channelWidth - 12, height: 58, alignment: .leading)
             }
             .buttonStyle(GuideCellStyle(onNow: false, progress: 0))
             .onFocusChange { focused in if focused { select(ch, ch.programmes?.first(where: { $0.isOnNow })) } }
@@ -207,7 +204,7 @@ struct GuideView: View {
             .frame(width: GuideView.gridWidth, alignment: .leading)
             .clipped()
         }
-        .frame(height: 84)
+        .frame(height: 64)
         .focusSection()
     }
 
@@ -240,13 +237,13 @@ struct GuideView: View {
             }
         } label: {
             VStack(alignment: .leading, spacing: 4) {
-                Text(p?.title ?? ch.name).font(.caption.weight(.semibold)).lineLimit(1)
+                Text(p?.title ?? ch.name).font(.system(size: 21, weight: .semibold)).lineLimit(1)
                 if let p {
-                    Text(p.startDate.formatted(date: .omitted, time: .shortened)).font(.caption2).foregroundStyle(Theme.dim)
+                    Text(p.startDate.formatted(date: .omitted, time: .shortened)).font(.system(size: 16)).foregroundStyle(Theme.dim)
                 }
             }
             .padding(.horizontal, 14)
-            .frame(width: width, height: 76, alignment: .leading)
+            .frame(width: width, height: 58, alignment: .leading)
         }
         .buttonStyle(GuideCellStyle(onNow: p?.isOnNow ?? true, progress: p?.isOnNow == true ? p!.progress : 0))
         .onFocusChange { focused in if focused { select(ch, p) } }
@@ -267,7 +264,8 @@ struct GuideView: View {
         selected = (ch, p)
         if previewChannel != ch.id {
             previewChannel = ch.id
-            preview.load(for: ch.asItem, allowTrailers: false, delay: 1.2)
+            // The picture starts after a moment; the sound comes on if you stay on the channel for 3 seconds.
+            preview.load(for: ch.asItem, allowTrailers: false, delay: 1.2, soundAfter: 3)
         }
     }
 
@@ -313,6 +311,28 @@ struct GuideView: View {
 }
 
 /// How a show looks in the guide: brighter when it's on now, white when focused.
+/// Small pill buttons for the guide's filters and time controls (smaller than the system ones).
+struct GuidePillStyle: ButtonStyle {
+    var selected: Bool
+    func makeBody(configuration: Configuration) -> some View { Pill(configuration: configuration, selected: selected) }
+    private struct Pill: View {
+        let configuration: ButtonStyleConfiguration
+        let selected: Bool
+        @Environment(\.isFocused) private var focused
+        @Environment(\.isEnabled) private var enabled
+        var body: some View {
+            configuration.label
+                .font(.system(size: 21, weight: .semibold))
+                .padding(.horizontal, 20).frame(height: 44)
+                .foregroundStyle(focused ? Color.black : .white)
+                .background(Capsule().fill(focused ? Color.white : selected ? Theme.accent.opacity(0.55) : Color.white.opacity(0.12)))
+                .opacity(enabled ? 1 : 0.4)
+                .scaleEffect(focused ? 1.06 : 1)
+                .animation(.easeOut(duration: 0.15), value: focused)
+        }
+    }
+}
+
 struct GuideCellStyle: ButtonStyle {
     let onNow: Bool
     let progress: Double

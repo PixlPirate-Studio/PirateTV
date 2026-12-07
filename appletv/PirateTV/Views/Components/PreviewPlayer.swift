@@ -31,9 +31,25 @@ final class PreviewController: ObservableObject {
     private var endObserver: NSObjectProtocol?
     var onFinished: (() -> Void)?
 
-    func load(for item: MediaItem?, allowTrailers: Bool, delay: Double = 2.5) {
+    private var soundTask: Task<Void, Never>?
+
+    /// soundAfter: unmute once you've stayed on it this many seconds (counted from now).
+    func load(for item: MediaItem?, allowTrailers: Bool, delay: Double = 2.5, soundAfter: Double? = nil) {
         stop()
         guard let item else { return }
+        if let soundAfter {
+            soundTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(soundAfter * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                // Wait for the picture if it isn't up yet.
+                for _ in 0..<100 {
+                    guard !Task.isCancelled, let me = self else { return }
+                    if me.player != nil { break }
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                }
+                self?.player?.isMuted = false
+            }
+        }
         task = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             guard !Task.isCancelled else { return }
@@ -70,6 +86,7 @@ final class PreviewController: ObservableObject {
 
     func stop() {
         task?.cancel()
+        soundTask?.cancel()
         player?.pause()
         player = nil
         isPlaying = false
