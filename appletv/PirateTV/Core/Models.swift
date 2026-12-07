@@ -121,6 +121,8 @@ struct Channel: Codable, Identifiable, Hashable {
     var next: Programme?
     var programmes: [Programme]?
     var catchup: Bool?
+    var source: String?       // which channel list it's from
+    var sourceName: String?
 
     var asItem: MediaItem {
         MediaItem(id: id, source: "live", type: "live", title: now?.title ?? name, overview: now?.desc,
@@ -133,6 +135,14 @@ struct GuideResponse: Codable {
     var start: Double
     var end: Double
     var channels: [Channel]
+    var sources: [GuideSource]?
+}
+
+/// One of your channel lists (M3U or Xtream), by its name.
+struct GuideSource: Codable, Hashable, Identifiable {
+    var id: String
+    var name: String
+    var channels: Int?
 }
 
 struct Person: Codable, Hashable {

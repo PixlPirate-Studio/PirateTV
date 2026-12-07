@@ -8,6 +8,8 @@ struct GuideView: View {
     @State private var guide: GuideResponse?
     @State private var error: String?
     @State private var filter = "All"
+    @State private var list = "all"           // which channel list ("all" = every list)
+    @State private var inGrid: String?        // the guide cell you're on (nil = you're up on the tabs/buttons)
     @State private var windowStart = GuideView.roundedNow()
     @State private var selected: (channel: Channel, programme: Programme?)?
     @State private var previewChannel: String?
@@ -30,6 +32,7 @@ struct GuideView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             previewPanel
+            lists
             filters
             timeHeader
             if let guide {
@@ -86,7 +89,8 @@ struct GuideView: View {
         } catch { self.error = error.localizedDescription }
     }
 
-    private func visibleChannels(_ all: [Channel]) -> [Channel] {
+    private func visibleChannels(_ everything: [Channel]) -> [Channel] {
+        let all = list == "all" ? everything : everything.filter { ($0.source ?? "main") == list }
         switch filter {
         case "All": return all.filter { !$0.hidden }
         case "Favorites": return all.filter { $0.favorite && !$0.hidden }
@@ -97,7 +101,7 @@ struct GuideView: View {
 
     private var groups: [String] {
         var seen: [String] = []
-        for c in guide?.channels ?? [] where !c.hidden {
+        for c in guide?.channels ?? [] where !c.hidden && (list == "all" || (c.source ?? "main") == list) {
             if let g = c.group, !g.isEmpty, !seen.contains(g) { seen.append(g) }
         }
         return seen
@@ -146,16 +150,35 @@ struct GuideView: View {
         .frame(height: 360, alignment: .top)
     }
 
+    /// Your channel lists (when you have more than one), by name, above the guide.
+    @ViewBuilder private var lists: some View {
+        if let sources = guide?.sources, sources.count > 1 {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 16) {
+                    Image(systemName: "list.bullet.rectangle").font(.system(size: 24)).foregroundStyle(Theme.dim)
+                    Button("All Lists") { list = "all"; filter = "All" }
+                        .buttonStyle(GuidePillStyle(selected: list == "all"))
+                    ForEach(sources) { src in
+                        Button(src.name) { list = src.id; filter = "All" }
+                            .buttonStyle(GuidePillStyle(selected: list == src.id))
+                    }
+                }
+                .padding(.horizontal, 80).padding(.top, 6)
+            }
+            .focusSection()
+        }
+    }
+
     private var filters: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 16) {
                 if selecting {
-                    let list = visibleChannels(guide?.channels ?? [])
+                    let shown = visibleChannels(guide?.channels ?? [])
                     Text(chosen.isEmpty ? "Press channels to pick them" : "\(chosen.count) picked").font(.system(size: 21, weight: .semibold)).foregroundStyle(Theme.dim)
                     Button(filter == "Hidden" ? "Show \(chosen.count) Again" : "Hide \(chosen.count)") { hideChosen(show: filter == "Hidden") }
                         .buttonStyle(GuidePillStyle(selected: true)).disabled(chosen.isEmpty)
-                    Button(chosen.count == list.count ? "Pick None" : "Pick All \(list.count)") {
-                        chosen = chosen.count == list.count ? [] : Set(list.map(\.id))
+                    Button(chosen.count == shown.count ? "Pick None" : "Pick All \(shown.count)") {
+                        chosen = chosen.count == shown.count ? [] : Set(shown.map(\.id))
                     }.buttonStyle(GuidePillStyle(selected: false))
                     Button("Done") { selecting = false; chosen = [] }.buttonStyle(GuidePillStyle(selected: false))
                 } else {
@@ -215,7 +238,7 @@ struct GuideView: View {
                 .frame(width: GuideView.channelWidth - 12, height: 58, alignment: .leading)
             }
             .buttonStyle(GuideCellStyle(onNow: false, progress: 0))
-            .onFocusChange { focused in if focused { select(ch, ch.programmes?.first(where: { $0.isOnNow })) } }
+            .onFocusChange { focused in cellFocus(focused, "c" + ch.id) { select(ch, ch.programmes?.first(where: { $0.isOnNow }), fromGrid: true) } }
             .contextMenu { channelMenu(ch, nil) }
             .frame(width: GuideView.channelWidth, alignment: .leading)
 
@@ -275,7 +298,7 @@ struct GuideView: View {
             .frame(width: width, height: 58, alignment: .leading)
         }
         .buttonStyle(GuideCellStyle(onNow: p?.isOnNow ?? true, progress: p?.isOnNow == true ? p!.progress : 0))
-        .onFocusChange { focused in if focused { select(ch, p) } }
+        .onFocusChange { focused in cellFocus(focused, "p" + ch.id + "\(p?.start ?? 0)") { select(ch, p, fromGrid: true) } }
         .contextMenu { channelMenu(ch, p) }
     }
 
@@ -289,18 +312,45 @@ struct GuideView: View {
             Button(role: ch.hidden ? nil : .destructive) { toggleHidden(ch) } label: { Label(ch.hidden ? "Show Channel Again" : "Hide Channel", systemImage: ch.hidden ? "eye" : "eye.slash") }
     }
 
-    private func select(_ ch: Channel, _ p: Programme?) {
+    /// Keeps track of whether you're down in the guide (sound and the full-screen stretch only happen there).
+    private func cellFocus(_ focused: Bool, _ key: String, onFocus: () -> Void) {
+        if focused {
+            inGrid = key
+            onFocus()
+        } else if inGrid == key {
+            inGrid = nil
+            // Moved up to the buttons or tabs: no sound, no stretching to full screen.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                if inGrid == nil { zoomTask?.cancel(); preview.player?.isMuted = true }
+            }
+        }
+    }
+
+    private func select(_ ch: Channel, _ p: Programme?, fromGrid: Bool = false) {
         selected = (ch, p)
         if previewChannel != ch.id {
             previewChannel = ch.id
-            // The picture starts after a moment; the sound comes on if you stay on the channel for 3 seconds.
-            preview.load(for: ch.asItem, allowTrailers: false, delay: 1.2, soundAfter: 3)
+            // The picture starts after a moment. Sound (after 3 seconds) and the full-screen stretch
+            // (after 10) only happen while you're down in the guide itself.
+            preview.load(for: ch.asItem, allowTrailers: false, delay: 1.2, soundAfter: fromGrid ? 3 : nil)
             zoomTask?.cancel()
-            zoomTask = Task {
-                try? await Task.sleep(nanoseconds: 10_000_000_000)
-                guard !Task.isCancelled, previewChannel == ch.id, !selecting, app.playing == nil else { return }
-                zoomIn(ch)
+            guard fromGrid else { return }
+            startZoomTimer(ch)
+        } else if fromGrid {
+            // Came back down onto the same channel: carry on from here.
+            if preview.player?.isMuted == true, preview.isPlaying {
+                Task { try? await Task.sleep(nanoseconds: 3_000_000_000); if inGrid != nil, previewChannel == ch.id { preview.player?.isMuted = false } }
             }
+            if zoomTask == nil || zoomTask?.isCancelled == true { startZoomTimer(ch) }
+        }
+    }
+
+    private func startZoomTimer(_ ch: Channel) {
+        zoomTask?.cancel()
+        zoomTask = Task {
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            guard !Task.isCancelled, previewChannel == ch.id, inGrid != nil, !selecting, app.playing == nil else { return }
+            zoomIn(ch)
         }
     }
 
