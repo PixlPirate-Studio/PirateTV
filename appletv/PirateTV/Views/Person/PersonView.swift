@@ -193,7 +193,8 @@ struct PosterTileStyle: ButtonStyle {
                 RemoteImage(path: item.poster ?? item.thumb, width: 400, placeholder: item.displayTitle)
                     .frame(width: width, height: width * 1.5).clipped()
                 LinearGradient(colors: [.clear, .black.opacity(0.8)], startPoint: .center, endPoint: .bottom)
-                if item.inLibrary == true || item.source == "jellyfin" {
+                // Only on a person's page: marks the titles you already have on your server.
+                if item.inLibrary == true {
                     Image(systemName: "checkmark.circle.fill").font(.system(size: 30)).foregroundStyle(.white, Theme.score)
                         .padding(10).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 }
