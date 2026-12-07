@@ -23,7 +23,6 @@ struct LibraryView: View {
     @State private var jumping = false
     @State private var loaded = false
     @FocusState private var focusId: String?
-    @FocusState private var letterFocus: String?
 
     private static let alphabet = ["#"] + "ABCDEFGHIJKLMNOPQRSTUVWXYZ".map { String($0) }
 
@@ -103,22 +102,12 @@ struct LibraryView: View {
     // MARK: A–Z bar
 
     /// Sits in the right margin; you reach it by moving right past the last poster in a row.
+    /// It's its own little view so moving between letters doesn't redraw the whole page of posters.
     private func letterBar(_ proxy: ScrollViewProxy) -> some View {
-        let active = letterFocus != nil
-        return VStack(spacing: 0) {
-            ForEach(Self.alphabet.filter { letters[$0] != nil }, id: \.self) { letter in
-                Button { Task { await jump(to: letter, proxy) } } label: { Text(letter) }
-                    .buttonStyle(LetterStyle())
-                    .focused($letterFocus, equals: letter)
-            }
+        LetterBar(letters: Self.alphabet.filter { letters[$0] != nil }, busy: jumping) { letter in
+            Task { await jump(to: letter, proxy) }
         }
-        .padding(.vertical, 12)
-        .background(Capsule().fill(Color.black.opacity(active ? 0.75 : 0)))
-        .opacity(active ? 1 : 0.22)
-        .animation(.easeOut(duration: 0.2), value: active)
-        .padding(.trailing, 14)
-        .focusSection()
-        .overlay { if jumping { ProgressView() } }
+        .padding(.trailing, 10)
     }
 
     private static func letterKey(_ title: String) -> String {
@@ -134,11 +123,25 @@ struct LibraryView: View {
         guard let start = letters[letter], !jumping else { return }
         jumping = true
         defer { jumping = false }
-        // Load the list down to that letter first (in big pieces).
-        var tries = 0
-        while items.count <= start + 20 && !done && tries < 40 {
-            tries += 1
-            await more(limit: min(200, max(60, start + 40 - items.count)), force: true)
+        // Load the list down to that letter first: the missing pieces all at once, 200 at a time.
+        if items.count <= start + 30 && !done {
+            let from = items.count
+            let need = start + 60 - from
+            let starts = stride(from: from, to: from + need, by: 200).map { $0 }
+            let pieces: [(Int, [MediaItem])] = await withTaskGroup(of: (Int, [MediaItem]).self) { group in
+                for st in starts {
+                    let p = path(start: st, limit: 200)
+                    group.addTask { (st, (try? await API.shared.get(p, as: [MediaItem].self)) ?? []) }
+                }
+                var out: [(Int, [MediaItem])] = []
+                for await r in group { out.append(r) }
+                return out
+            }
+            var seen = Set(items.map(\.id))
+            for (_, list) in pieces.sorted(by: { $0.0 < $1.0 }) {
+                for it in list where !seen.contains(it.id) { items.append(it); seen.insert(it.id) }
+            }
+            if let last = pieces.max(by: { $0.0 < $1.0 }), last.1.count < 200 { done = true }
         }
         guard !items.isEmpty else { return }
         // The server's count can be a little off (hidden titles), so look near it for the first match.
@@ -228,6 +231,30 @@ struct LibraryView: View {
     }
 }
 
+/// The A–Z column. Faint until you move onto it; then each letter is a stop you can move up and down through.
+private struct LetterBar: View {
+    let letters: [String]
+    let busy: Bool
+    let pick: (String) -> Void
+    @FocusState private var focused: String?
+
+    var body: some View {
+        let active = focused != nil
+        VStack(spacing: 2) {
+            ForEach(letters, id: \.self) { letter in
+                Button { pick(letter) } label: { Text(letter) }
+                    .buttonStyle(LetterStyle())
+                    .focused($focused, equals: letter)
+            }
+        }
+        .padding(.vertical, 14)
+        .background(Capsule().fill(Color.black.opacity(active ? 0.7 : 0)))
+        .opacity(active ? 1 : 0.25)
+        .overlay { if busy { ProgressView() } }
+        .focusSection()
+    }
+}
+
 /// One letter in the A–Z bar: small and plain, a white circle when you're on it.
 private struct LetterStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration) }
@@ -236,11 +263,11 @@ private struct LetterStyle: ButtonStyle {
         @Environment(\.isFocused) private var focused
         var body: some View {
             configuration.label
-                .font(.system(size: focused ? 26 : 21, weight: .bold))
+                .font(.system(size: 22, weight: .bold))
                 .foregroundStyle(focused ? Color.black : .white)
-                .frame(width: 52, height: 34)
-                .background(Circle().fill(focused ? Color.white : .clear).frame(width: 46, height: 46))
-                .animation(.easeOut(duration: 0.12), value: focused)
+                .frame(width: 54, height: 32)
+                .background(Circle().fill(focused ? Color.white : .clear).frame(width: 42, height: 42))
+                .contentShape(Rectangle())
         }
     }
 }
