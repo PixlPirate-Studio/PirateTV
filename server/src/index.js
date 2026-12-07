@@ -596,6 +596,12 @@ app.get('/api/hlsfix/seg.ts', wrap(async (req, res) => {
         if (buf[i] === 0x47 && buf[i + 188] === 0x47 && buf[i + 376] === 0x47) { buf = buf.subarray(i); break; }
       }
     }
+    // MP4-style pieces: cut to the first real box (ftyp / styp / moof).
+    if (buf[0] !== 0x47) {
+      const head = buf.subarray(0, 65536).toString('latin1');
+      const at = ['ftyp', 'styp', 'moof'].map((b) => head.indexOf(b)).filter((i) => i >= 4).sort((a, b) => a - b)[0];
+      if (at > 4) buf = buf.subarray(at - 4);
+    }
     if (buf[0] === 0x47) res.setHeader('Content-Type', 'video/mp2t');
     else res.setHeader('Content-Type', r.headers.get('content-type') || 'application/octet-stream');
   }
