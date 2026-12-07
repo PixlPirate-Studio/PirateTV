@@ -270,7 +270,7 @@ struct BrowseStack<Content: View>: View {
                     PersonView(route: r)
                 }
                 .navigationDestination(for: CollectionRoute.self) { r in
-                    LibraryView(kind: "all", title: r.name, parentId: r.id)
+                    LibraryView(kind: r.kind, title: r.name, parentId: r.id)
                 }
                 .navigationDestination(for: KodiRoute.self) { KodiView(route: $0) }
         }
@@ -280,6 +280,7 @@ struct BrowseStack<Content: View>: View {
         .onChange(of: app.popToRoot) { _, _ in if !path.isEmpty { path = NavigationPath() } }
         .environment(\.openItem, OpenItemAction { item in
             if item.type == "boxset" { path.append(CollectionRoute(id: item.id, name: item.displayTitle)); return }
+            if item.type == "artist" && item.source == "music" { path.append(CollectionRoute(id: item.id, name: item.displayTitle, kind: "music")); return }
             if !app.playDirectly(item) { path.append(item) }
         })
         .environment(\.openGenre, OpenGenreAction { route in path.append(route) })

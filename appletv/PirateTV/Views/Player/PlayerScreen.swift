@@ -242,8 +242,8 @@ final class PlayerModel: NSObject, ObservableObject {
     @Published var resumeAsk: ResumeAsk?
     @Published var liveBehind: Double = 0   // seconds behind live (after pausing or rewinding live TV)
     @Published var nightMode = UserDefaults.standard.bool(forKey: "nightMode")
-    /// Volume Boost: how much louder (+50 … +300 %). Remembered for everything you play.
-    @Published var audioBoost = UserDefaults.standard.integer(forKey: "audioBoost")
+    /// Volume Boost: how much louder (+50 … +300 %). Just for this video, like Infuse (so nothing stays boosted).
+    @Published var audioBoost = 0
     /// Audio Delay in milliseconds (+ = sound later, − = sound earlier). Kept while this player is open.
     @Published var audioDelay = 0
     private var soundChanged: Bool { nightMode || audioBoost > 0 || audioDelay != 0 }
@@ -251,7 +251,7 @@ final class PlayerModel: NSObject, ObservableObject {
     /// Things that aren't in Jellyfin (add-on streams, recordings…) remember their spot on the Apple TV.
     private var remembersLocally: Bool {
         guard let item else { return false }
-        return !item.isLive && item.type != "trailer" && item.source != "jellyfin" && info?.isAudio != true
+        return !item.isLive && item.type != "trailer" && item.source != "music" && info?.isAudio != true && !inPreroll
     }
     private static func localKey(_ item: MediaItem) -> String { "resume." + item.id }
     private var lastLocalSave = Date.distantPast
@@ -261,8 +261,10 @@ final class PlayerModel: NSObject, ObservableObject {
         if item.source == "jellyfin" {
             // Ask Jellyfin for the latest spot (the tile you picked might be a few minutes old).
             struct R: Codable { var seconds: Double? }
-            if let r = try? await API.shared.get("/api/resume/jellyfin/\(item.id)", as: R.self) { return r.seconds ?? 0 }
-            return resumePoint(item) ?? 0
+            // A copy kept on the Apple TV too, in case the server never got the last report.
+            let mine = UserDefaults.standard.double(forKey: PlayerModel.localKey(item))
+            if let r = try? await API.shared.get("/api/resume/jellyfin/\(item.id)", as: R.self) { return max(r.seconds ?? 0, mine) }
+            return max(resumePoint(item) ?? 0, mine)
         }
         return UserDefaults.standard.double(forKey: PlayerModel.localKey(item))
     }
@@ -356,7 +358,7 @@ final class PlayerModel: NSObject, ObservableObject {
         guard soundChanged, let item, !item.isLive else { return false }
         let at = max(position ?? 0, lastStart)
         nightMode = false; UserDefaults.standard.set(false, forKey: "nightMode")
-        audioBoost = 0; UserDefaults.standard.set(0, forKey: "audioBoost")
+        audioBoost = 0
         audioDelay = 0
         app?.show("This video couldn't play with the sound changes, so they're off")
         load(item, stream: stream, audioIndex: selectedAudio, burnSubtitle: nil, seekTo: at)
@@ -456,6 +458,9 @@ final class PlayerModel: NSObject, ObservableObject {
         let keepMusic = UserDefaults.standard.object(forKey: "backgroundMusic") as? Bool ?? true
         p.audiovisualBackgroundPlaybackPolicy = (info?.isAudio == true && keepMusic) ? .continuesIfPossible : .pauses
         try? AVAudioSession.sharedInstance().setActive(true)
+        // Songs are turned down to an even level (like Sound Check), so they don't sound boosted.
+        let even = UserDefaults.standard.object(forKey: "evenMusicVolume") as? Bool ?? true
+        p.volume = (info?.isAudio == true && even) ? Float(min(1, max(0.1, info?.volume ?? 1))) : 1
         player = p
         vc?.player = p
         hasPlayer = true
@@ -671,13 +676,13 @@ final class PlayerModel: NSObject, ObservableObject {
     // MARK: Jellyfin progress
 
     private func report(event: String) {
-        guard isJellyfin, let item, let info, let p = player else { return }
+        guard isJellyfin, let item, let p = player, !inPreroll else { return }
         lastReport = Date()
         let secs = p.currentTime().seconds + offset
         guard secs.isFinite else { return }
         let body: [String: AnyCodable] = [
             "id": AnyCodable(item.id), "positionTicks": AnyCodable(Int(secs * 10_000_000)), "paused": AnyCodable(p.rate == 0),
-            "playSession": AnyCodable(info.playSession ?? ""), "mediaSourceId": AnyCodable(info.mediaSourceId ?? ""), "event": AnyCodable(event),
+            "playSession": AnyCodable(info?.playSession ?? ""), "mediaSourceId": AnyCodable(info?.mediaSourceId ?? ""), "event": AnyCodable(event),
         ]
         Task { try? await API.shared.send("/api/jf/progress", body) }
     }
@@ -939,7 +944,6 @@ final class PlayerModel: NSObject, ObservableObject {
                 UIAction(title: v == 0 ? "Off" : "+\(v)%", state: audioBoost == v ? .on : .off) { [weak self] _ in
                     guard let self, let item = self.item, self.audioBoost != v else { return }
                     self.audioBoost = v
-                    UserDefaults.standard.set(v, forKey: "audioBoost")
                     self.app?.show(v == 0 ? "Volume Boost off" : "Volume Boost +\(v)%")
                     self.load(item, stream: self.stream, audioIndex: self.selectedAudio, burnSubtitle: nil, seekTo: self.position)
                 }

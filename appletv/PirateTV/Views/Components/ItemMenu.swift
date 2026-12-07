@@ -41,7 +41,7 @@ struct ItemMenu: ViewModifier {
                 }
                 if item.source == "jellyfin" {
                     let watched = item.played == true
-                    Button { run(watched ? "Marked unwatched" : "Marked watched") { try await API.shared.send("/api/jf/played", ["id": AnyCodable(item.id), "played": AnyCodable(!watched)]) } } label: {
+                    Button { run(watched ? "Marked unwatched" : "Marked watched") { UserDefaults.standard.removeObject(forKey: "resume." + item.id); try await API.shared.send("/api/jf/played", ["id": AnyCodable(item.id), "played": AnyCodable(!watched)]) } } label: {
                         Label(watched ? "Mark Unwatched" : "Mark Watched", systemImage: watched ? "eye.slash" : "checkmark.circle")
                     }
                     let fav = item.favorite == true

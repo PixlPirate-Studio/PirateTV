@@ -123,7 +123,7 @@ struct DetailView: View {
                 Button {
                     Task {
                         do {
-                            try await API.shared.send("/api/jf/played", ["id": AnyCodable(main.id), "played": AnyCodable(!watched)])
+                            UserDefaults.standard.removeObject(forKey: "resume." + main.id); try await API.shared.send("/api/jf/played", ["id": AnyCodable(main.id), "played": AnyCodable(!watched)])
                             detail?.item.played = !watched
                             app.show(watched ? "Marked as not watched" : "Marked as watched")
                             app.homeVersion += 1

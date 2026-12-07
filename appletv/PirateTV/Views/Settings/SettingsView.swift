@@ -133,6 +133,8 @@ struct SettingsView: View {
     @AppStorage("accessKey") private var accessKey = ""
     @AppStorage("nightMode") private var nightMode = false
     @AppStorage("backgroundMusic") private var backgroundMusic = true
+    @AppStorage("evenMusicVolume") private var evenMusicVolume = true
+    @AppStorage("showCoverRatings") private var showCoverRatings = true
     @FocusState private var focus: String?
 
     @State private var genres: [String] = []
@@ -191,6 +193,7 @@ struct SettingsView: View {
             choice("subs", "Subtitle Language", options: languages, selected: app.prefs.subtitleLanguage ?? "eng") { app.prefs.subtitleLanguage = $0; save() }
             toggle("night", "Night Mode", $nightMode)
             toggle("bgmusic", "Keep Music Playing in the Background", $backgroundMusic)
+            toggle("evenvol", "Even Out Music Volume", $evenMusicVolume)
 
             SettingsHeader(text: "Home")
             choice("banner", "Banner Shows", options: bannerSources, selected: app.prefs.bannerSource ?? "mix") { app.prefs.bannerSource = $0; save(home: true) }
@@ -199,6 +202,7 @@ struct SettingsView: View {
             }
             choice("bannerTime", "Change Every", options: bannerTimes, selected: app.prefs.bannerSeconds ?? 9) { app.prefs.bannerSeconds = $0; save(home: true) }
             toggle("trailers", "Trailers in the Banner", pref(\.autoPlayTrailers, true))
+            toggle("coverRatings", "Show Ratings on Covers", $showCoverRatings)
             toggle("addons", "Include Add-on Titles", Binding(get: { app.prefs.bannerAddons ?? false }, set: { app.prefs.bannerAddons = $0; save(home: true) }))
 
             SettingsHeader(text: "Privacy")

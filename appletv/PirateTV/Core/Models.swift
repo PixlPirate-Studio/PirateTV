@@ -178,6 +178,7 @@ struct CollectionInfo: Codable, Hashable {
 struct CollectionRoute: Hashable {
     let id: String
     let name: String
+    var kind = "all"      // "music": an artist's albums
 }
 
 struct DetailResponse: Codable {
@@ -262,6 +263,7 @@ struct Segment: Codable, Hashable {
 
 struct PlayInfo: Codable {
     var url: String
+    var volume: Double?          // songs: how loud to play them for an even level (1 = as is)
     var live: Bool?
     var title: String?
     var session: String?

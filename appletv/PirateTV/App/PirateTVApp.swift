@@ -10,6 +10,8 @@ struct PirateTVApp: App {
         try? session.setCategory(.playback, mode: .moviePlayback)
         // Lets 5.1/7.1 and Dolby Atmos reach your soundbar or receiver instead of being mixed down to stereo.
         try? session.setSupportsMultichannelContent(true)
+        // Volume Boost used to be remembered for everything; it's per video now, so clear the old setting.
+        UserDefaults.standard.removeObject(forKey: "audioBoost")
     }
 
     var body: some Scene {
