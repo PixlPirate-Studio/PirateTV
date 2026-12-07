@@ -50,6 +50,13 @@ for d, subdirs, files in os.walk(addon_dir(addon)):
                 open(os.path.join(d, '__init__.py'), 'a').close()
             except OSError:
                 pass
+# Older add-ons (Python 2) import files sitting next to them by name alone ("import cloudflare"),
+# so every folder of the add-on that has Python files goes on the search path too, then our own
+# stand-ins for helpers they expected Kodi to have.
+for d, subdirs, files in os.walk(addon_dir(addon)):
+    if d != addon_dir(addon) and any(f.endswith('.py') for f in files) and d not in sys.path:
+        sys.path.append(d)
+sys.path.append(os.path.join(HERE, 'fallback'))
 os.chdir(addon_dir(addon))
 
 result = {}
@@ -112,3 +119,12 @@ result.update({k: state[k] for k in ('items', 'resolved', 'redirect', 'refresh',
 emit(result)
 sys.stdout.flush()
 os._exit(0)
+
+# Some add-ons play a video through a little server of their own on this computer (127.0.0.1).
+# That only works while the add-on keeps running, so stay alive; PirateTV stops it later.
+_r = state.get('resolved') or {}
+if re.match(r'https?://(127\.0\.0\.1|localhost)[:/]', _r.get('url') or ''):
+    import time
+    while True:
+        time.sleep(3600)
+

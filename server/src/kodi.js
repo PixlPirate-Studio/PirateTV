@@ -191,6 +191,17 @@ function art(v) {
 const listCache = new Map(); // addon|url -> { at, result }  (back/forward through menus feels instant)
 
 // Runs the add-on at one address. answers: replies to questions it asked (a choice number, or typed text).
+// Add-ons kept running because they serve the video themselves. Only the newest two are kept,
+// and each is stopped after 4 hours at most.
+const helpers = [];
+function keepHelper(addon, p) {
+  const h = { addon, p, timer: setTimeout(() => p.kill('SIGKILL'), 4 * 3600e3) };
+  h.timer.unref?.();
+  p.on('close', () => { const i = helpers.indexOf(h); if (i >= 0) helpers.splice(i, 1); clearTimeout(h.timer); });
+  helpers.push(h);
+  while (helpers.length > 2) { const old = helpers.shift(); clearTimeout(old.timer); old.p.kill('SIGKILL'); }
+}
+
 export async function run(addon, url, answers = [], context = {}) {
   if (!/^[\w.-]+$/.test(addon) || !fs.existsSync(path.join(ADDONS, addon))) throw new Error('That add-on isn\'t installed');
   const key = `${addon}|${url}`;
@@ -198,16 +209,25 @@ export async function run(addon, url, answers = [], context = {}) {
   if (hit && Date.now() - hit.at < 5 * 60e3) return hit.result;
   const raw = await new Promise((resolve, reject) => {
     const p = spawn('python3', [RUNNER], { env: { ...process.env, KODI_HOME: HOME, PYTHONDONTWRITEBYTECODE: '1' } });
-    let out = '', err = '';
-    const timer = setTimeout(() => { p.kill('SIGKILL'); reject(new Error('The add-on took too long to answer')); }, 90000);
-    p.stdout.on('data', (d) => { out += d; });
+    let out = '', err = '', done = false;
+    const finish = (fn, v) => { if (!done) { done = true; clearTimeout(timer); fn(v); } };
+    const timer = setTimeout(() => { p.kill('SIGKILL'); finish(reject, new Error('The add-on took too long to answer')); }, 90000);
+    const tryLine = () => {
+      const line = out.split('\n').reverse().find((l) => l.startsWith('@@PIRATETV@@') && l.trim().endsWith('}'));
+      if (!line) return false;
+      let parsed;
+      try { parsed = JSON.parse(line.slice('@@PIRATETV@@'.length)); } catch { return false; }
+      // A video served by the add-on's own little server: keep the add-on running while you watch.
+      if (/^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(parsed.resolved?.url || '')) keepHelper(addon, p);
+      finish(resolve, parsed);
+      return true;
+    };
+    p.stdout.on('data', (d) => { out += d; if (out.includes('@@PIRATETV@@')) tryLine(); });
     p.stderr.on('data', (d) => { err += d; if (err.length > 20000) err = err.slice(-10000); });
-    p.on('error', (e) => { clearTimeout(timer); reject(e); });
+    p.on('error', (e) => finish(reject, e));
     p.on('close', () => {
-      clearTimeout(timer);
-      const line = out.split('\n').reverse().find((l) => l.startsWith('@@PIRATETV@@'));
-      if (!line) { console.warn('Kodi add-on error:', err.slice(-1500)); return reject(new Error('The add-on stopped unexpectedly')); }
-      try { resolve(JSON.parse(line.slice('@@PIRATETV@@'.length))); } catch (e) { reject(e); }
+      if (done) return;
+      if (!tryLine()) { console.warn('Kodi add-on error:', err.slice(-1500)); finish(reject, new Error('The add-on stopped unexpectedly')); }
     });
     p.stdin.end(JSON.stringify({ addon, url, answers, context }));
   });
