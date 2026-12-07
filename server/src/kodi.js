@@ -39,12 +39,13 @@ function parseAddons(xml) {
     if (!id) continue;
     const body = m[2];
     // Optional extras (like YouTube support in the link resolver) are skipped.
+    const py = (body.match(/<import\b[^>]*addon\s*=\s*"xbmc\.python"[^>]*version\s*=\s*"([^"]+)"/) || [])[1] || '';
     const requires = [...body.matchAll(/<import\b([^>]*)>/g)].filter((x) => !/optional\s*=\s*"true"/.test(x[1])).map((x) => (x[1].match(/addon\s*=\s*"([^"]+)"/) || [])[1]).filter(Boolean);
     const type = (body.match(/point\s*=\s*"(xbmc\.python\.pluginsource|xbmc\.python\.module|xbmc\.addon\.repository)"/) || [])[1] || '';
     const provides = (body.match(/<provides>([^<]*)<\/provides>/) || [])[1] || '';
     const summary = (body.match(/<summary[^>]*lang="en[^"]*"[^>]*>([\s\S]*?)<\/summary>/) || body.match(/<summary[^>]*>([\s\S]*?)<\/summary>/) || [])[1] || '';
     const prev = out.get(id);
-    const item = { id, name: attr('name').replace(/\[\/?[A-Z][^\]]*\]/gi, '') || id, version: attr('version'), requires, type, provides, summary: summary.trim() };
+    const item = { id, name: attr('name').replace(/\[\/?[A-Z][^\]]*\]/gi, '') || id, version: attr('version'), requires, type, provides, summary: summary.trim(), python3: !py || parseInt(py, 10) >= 3 };
     if (!prev || newer(item.version, prev.version)) out.set(id, item);
   }
   return out;
@@ -81,7 +82,8 @@ export async function catalog() {
   for (const r of repos().filter((x) => x.name !== 'Kodi')) {
     try {
       for (const a of (await readRepo(r)).values()) {
-        if (a.type === 'xbmc.python.pluginsource' && /video/.test(a.provides || 'video')) out.push({ ...a, repo: r.name, installed: installedVersion(a.id) });
+        // Only add-ons made for today's Kodi (Python 3): old ones like Ultimate Whitecream can't run anymore.
+        if (a.type === 'xbmc.python.pluginsource' && /video/.test(a.provides || 'video') && a.python3 && !/link_tester/.test(a.id)) out.push({ ...a, repo: r.name, installed: installedVersion(a.id) });
       }
     } catch (e) { out.push({ error: `${r.name}: ${e.message}` }); }
   }

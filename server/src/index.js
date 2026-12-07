@@ -560,8 +560,25 @@ app.delete('/api/kodi/addons/:id', (req, res) => { kodi.remove(req.params.id); r
 app.post('/api/kodi/repos', (req, res) => { kodi.addRepo(req.body?.link); res.json({ ok: true }); });
 app.post('/api/kodi/run', wrap(async (req, res) => {
   const b = req.body || {};
-  res.json(await kodi.run(String(b.addon || ''), String(b.url || `plugin://${b.addon}/`), Array.isArray(b.answers) ? b.answers : [], b.context || {}));
+  const addon = String(b.addon || '');
+  const r = await kodi.run(addon, String(b.url || `plugin://${addon}/`), Array.isArray(b.answers) ? b.answers : [], b.context || {});
+  // Things you've hidden on this add-on (sites you never watch…) are left out unless asked for.
+  const hidden = new Set(getState().kodiHidden?.[addon] || []);
+  const items = r.items.map((i) => ({ ...i, hidden: hidden.has(i.url) }));
+  const hiddenCount = items.filter((i) => i.hidden).length;
+  res.json({ ...r, items: b.showHidden ? items : items.filter((i) => !i.hidden), hiddenCount });
 }));
+app.post('/api/kodi/hide', (req, res) => {
+  const addon = String(req.body?.addon || '');
+  const urls = (Array.isArray(req.body?.urls) ? req.body.urls : []).map(String);
+  const st = getState();
+  st.kodiHidden ||= {};
+  const set = new Set(st.kodiHidden[addon] || []);
+  for (const u of urls) req.body?.on === false ? set.delete(u) : set.add(u);
+  st.kodiHidden[addon] = [...set];
+  saveState();
+  res.json({ ok: true, hidden: set.size });
+});
 app.get('/api/kodi/file', (req, res) => {
   const f = kodi.filePath(req.query.p);
   if (!f) return res.status(404).end();

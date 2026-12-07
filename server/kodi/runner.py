@@ -39,6 +39,15 @@ if not base.endswith('/'):
     base += '/'
 sys.argv = [base, '1', '?' + query if query else '', 'resume:false']
 sys.path.insert(1, addon_dir(addon))
+# Kodi lets add-ons import folders without an __init__.py (like resources/lib); plain Python can get
+# confused by that, so make those folders proper packages.
+for d, subdirs, files in os.walk(addon_dir(addon)):
+    if '__init__.py' not in files and any(f.endswith('.py') for f in files) or ('__init__.py' not in files and os.path.basename(d) in ('resources', 'lib')):
+        if d != addon_dir(addon):
+            try:
+                open(os.path.join(d, '__init__.py'), 'a').close()
+            except OSError:
+                pass
 os.chdir(addon_dir(addon))
 
 result = {}

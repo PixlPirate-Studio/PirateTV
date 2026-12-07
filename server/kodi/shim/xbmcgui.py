@@ -136,6 +136,12 @@ class ListItem:
     def select(self, v):
         pass
 
+    def __getattr__(self, name):
+        # Newer or rarely used ListItem features: accepted and ignored instead of crashing.
+        if name.startswith('_'):
+            raise AttributeError(name)
+        return lambda *a, **k: None
+
 
 class Dialog:
     def select(self, heading, items, autoclose=0, preselect=-1, useDetails=False):

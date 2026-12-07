@@ -190,13 +190,16 @@ class InfoTagVideo:
         self._d = store if store is not None else {}
 
     def __getattr__(self, name):
+        if name.startswith('_'):
+            raise AttributeError(name)
         if name.startswith('set'):
             key = name[3:].lower()
             return lambda *a, **k: self._d.__setitem__(key, a[0] if a else None)
         if name.startswith('get'):
             key = name[3:].lower()
             return lambda *a, **k: self._d.get(key, '')
-        raise AttributeError(name)
+        # addVideoStream, addSeason, addAvailableArtwork… : accepted and ignored.
+        return lambda *a, **k: None
 
 
 InfoTagMusic = InfoTagVideo
