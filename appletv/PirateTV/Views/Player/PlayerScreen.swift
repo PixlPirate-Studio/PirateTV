@@ -57,6 +57,10 @@ struct PlayerScreen: View {
                 .allowsHitTesting(false)
                 .transition(.opacity)
             }
+            // Live TV uses PirateTV's own controls (channel info on top, buttons and channels at the bottom).
+            if model.usesLiveControls && model.hasPlayer && model.error == nil && !model.showSubtitleSearch {
+                LiveControls(model: model)
+            }
             // "Resume or Start Over?"
             if let ask = model.resumeAsk {
                 ResumePrompt(ask: ask) { model.close?() }
@@ -161,6 +165,7 @@ final class PlayerModel: NSObject, ObservableObject {
         }
         overlay = host
         if let p = player { vc.player = p }
+        vc.showsPlaybackControls = !usesLiveControls
         if inPreroll { showPrerollSkip() }
         if !infoPanels.isEmpty { vc.customInfoViewControllers = infoPanels }
         buildMenus()
@@ -217,6 +222,7 @@ final class PlayerModel: NSObject, ObservableObject {
 
     struct ResumeAsk { let item: MediaItem; let seconds: Double; let answer: (Bool) -> Void }
     @Published var resumeAsk: ResumeAsk?
+    @Published var liveBehind: Double = 0   // seconds behind live (after pausing or rewinding live TV)
     @Published var nightMode = UserDefaults.standard.bool(forKey: "nightMode")
 
     /// Things that aren't in Jellyfin (add-on streams, recordings…) remember their spot on the Apple TV.
@@ -366,6 +372,7 @@ final class PlayerModel: NSObject, ObservableObject {
         player = p
         vc?.player = p
         hasPlayer = true
+        vc?.showsPlaybackControls = !usesLiveControls
         watchPlayState(p)
         if npState == "playing" { tellServer("progress") } // a new episode or the movie after its preroll
         loading = false // Apple's player shows its own spinner from here on
@@ -500,6 +507,10 @@ final class PlayerModel: NSObject, ObservableObject {
         guard raw.isFinite else { return }
         let t = raw + offset
         checkSleepTimer()
+        if usesLiveControls, let end = player?.currentItem?.seekableTimeRanges.last?.timeRangeValue.end.seconds, end.isFinite {
+            let behind = max(0, end - raw)
+            if abs(behind - liveBehind) > 1 { liveBehind = behind }
+        }
         subtitles.update(time: t)
         updateContextualActions(t)
         saveLocalPosition(t)
@@ -1198,5 +1209,352 @@ struct ResumePrompt: View {
     static func clock(_ s: Double) -> String {
         let t = Int(s)
         return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, (t % 3600) / 60, t % 60) : String(format: "%d:%02d", t / 60, t % 60)
+    }
+}
+
+// MARK: - Live TV controls
+
+extension PlayerModel {
+    var usesLiveControls: Bool { item?.isLive == true }
+    var liveChannels: [Channel] { favoriteChannels.isEmpty ? channels : favoriteChannels + channels.filter { !$0.favorite } }
+    var currentChannelId: String? { item?.channel?.id ?? item?.id }
+    var isPaused: Bool { (player?.rate ?? 1) == 0 }
+
+    func switchTo(_ c: Channel) {
+        guard c.id != currentChannelId else { return }
+        load(c.asItem)
+    }
+
+    func changeChannelBy(_ step: Int) {
+        guard let id = currentChannelId, !channels.isEmpty else { return }
+        let i = channels.firstIndex { $0.id == id } ?? 0
+        let next = channels[(i + step + channels.count) % channels.count]
+        app?.show("\(next.num)  \(next.name)")
+        load(next.asItem)
+    }
+
+    func togglePause() {
+        guard let p = player else { return }
+        if p.rate == 0 { p.play() } else { p.pause() }
+        objectWillChange.send()
+    }
+
+    func goLive() {
+        guard let p = player, let end = p.currentItem?.seekableTimeRanges.last?.timeRangeValue.end else { return }
+        p.seek(to: end) { _ in p.play() }
+        liveBehind = 0
+    }
+
+    func skip(_ seconds: Double) {
+        guard let p = player else { return }
+        let t = p.currentTime().seconds + seconds
+        p.seek(to: CMTime(seconds: max(0, t), preferredTimescale: 600))
+    }
+
+    func recordCurrent() {
+        guard let ch = item?.channel else { return }
+        Task { @MainActor in
+            do {
+                try await API.shared.recordNow(channelId: ch.id)
+                recordingChannel = ch.id
+                app?.show("Recording \(item?.displayTitle ?? ch.name ?? "")")
+                buildMenus()
+            } catch { app?.show(error.localizedDescription) }
+        }
+    }
+
+    func toggleFavoriteChannel() {
+        guard let id = currentChannelId, let i = channels.firstIndex(where: { $0.id == id }) else { return }
+        let on = !channels[i].favorite
+        channels[i].favorite = on
+        objectWillChange.send()
+        Task { try? await API.shared.setFavoriteChannel(id, on); app?.show(on ? "Added to favorites" : "Removed from favorites") }
+    }
+
+    var isFavoriteChannel: Bool { channels.first { $0.id == currentChannelId }?.favorite == true }
+
+    func startOver() {
+        guard let live = item, live.catchup == true, let now = live.now else { return }
+        var c = live
+        c.source = "catchup"
+        c.title = now.title ?? live.title
+        load(c)
+    }
+
+    /// Subtitle choices for the live Audio & Subtitles menu (captions inside the stream).
+    var liveCaptionChoices: [(title: String, on: Bool, pick: () -> Void)] {
+        var out: [(title: String, on: Bool, pick: () -> Void)] = [("Off", selectedBuiltIn == nil && selectedSubtitle == nil, { [weak self] in self?.selectSubtitle(nil) })]
+        for o in wantedBuiltIn {
+            let cc = o.hasMediaCharacteristic(.transcribesSpokenDialogForAccessibility)
+            out.append(((SubtitleTrack.languageName(o.extendedLanguageTag ?? o.locale?.identifier) ?? o.displayName) + (cc ? " (CC)" : ""), selectedBuiltIn == o, { [weak self] in self?.selectBuiltIn(o) }))
+        }
+        return out
+    }
+}
+
+/// The live TV overlay: channel info at the top; buttons, the show's progress and a strip of
+/// channels at the bottom. Click to show it; Back hides it. Double-click left/right changes channel.
+struct LiveControls: View {
+    @ObservedObject var model: PlayerModel
+    @State private var shown = false
+    @State private var hideTask: Task<Void, Never>?
+    @State private var lastMove: (dir: MoveCommandDirection, at: Date)?
+    @FocusState private var catcherFocused: Bool
+    @State private var clock = Date()
+
+    var body: some View {
+        ZStack {
+            if shown {
+                overlay.transition(.opacity)
+            } else {
+                // An invisible full-screen button that catches the remote while the controls are hidden.
+                Button { show() } label: { Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity) }
+                    .buttonStyle(CatcherStyle())
+                    .focused($catcherFocused)
+                    .onMoveCommand { dir in moved(dir) }
+                    .onPlayPauseCommand { model.togglePause(); show() }
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: shown)
+        .onAppear { catcherFocused = true; show() }
+        .onReceive(Timer.publish(every: 15, on: .main, in: .common).autoconnect()) { clock = $0 }
+    }
+
+    private struct CatcherStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View { configuration.label.contentShape(Rectangle()) }
+    }
+
+    private func moved(_ dir: MoveCommandDirection) {
+        // Double-click left/right: previous/next channel. Up/down shows the controls.
+        if dir == .left || dir == .right {
+            if let last = lastMove, last.dir == dir, Date().timeIntervalSince(last.at) < 0.5 {
+                lastMove = nil
+                model.changeChannelBy(dir == .left ? -1 : 1)
+            } else {
+                lastMove = (dir, Date())
+            }
+        } else {
+            show()
+        }
+    }
+
+    private func show() {
+        shown = true
+        scheduleHide()
+    }
+
+    private func scheduleHide() {
+        hideTask?.cancel()
+        hideTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 9_000_000_000)
+            if !Task.isCancelled && !model.isPaused { hide() }
+        }
+    }
+
+    private func hide() {
+        hideTask?.cancel()
+        shown = false
+        DispatchQueue.main.async { catcherFocused = true }
+    }
+
+    private var item: MediaItem? { model.item }
+
+    private var overlay: some View {
+        VStack(spacing: 0) {
+            topCard
+            Spacer()
+            bottom
+        }
+        .background(
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.black.opacity(0.75), .clear], startPoint: .top, endPoint: .bottom).frame(height: 300)
+                Spacer()
+                LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .top, endPoint: .bottom).frame(height: 520)
+            }
+            .ignoresSafeArea()
+        )
+        .onExitCommand { hide() }
+        .onPlayPauseCommand { model.togglePause(); scheduleHide() }
+    }
+
+    // MARK: top
+
+    private var topCard: some View {
+        HStack(spacing: 26) {
+            logoTile(item?.channel?.logo, name: item?.channel?.name, size: CGSize(width: 150, height: 96))
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    Circle().fill(Theme.live).frame(width: 10, height: 10)
+                    Text("LIVE").font(.system(size: 20, weight: .heavy)).foregroundStyle(Theme.live)
+                    Text([item?.channel?.num, item?.channel?.name].compactMap { $0 }.joined(separator: "  ")).font(.system(size: 22, weight: .semibold)).foregroundStyle(Theme.soft)
+                }
+                Text(item?.now?.title ?? item?.channel?.name ?? "Live TV").font(.system(size: 34, weight: .bold)).lineLimit(1)
+                if let d = item?.now?.desc, !d.isEmpty {
+                    Text(d).font(.system(size: 21)).foregroundStyle(Theme.soft).lineLimit(2).frame(maxWidth: 1100, alignment: .leading)
+                }
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 6) {
+                Text(clock.formatted(date: .omitted, time: .shortened)).font(.system(size: 30, weight: .semibold))
+                if let next = item?.next?.title { Text("Next: \(next)").font(.system(size: 20)).foregroundStyle(Theme.dim).lineLimit(1) }
+            }
+        }
+        .padding(.horizontal, 30).padding(.vertical, 22)
+        .background(RoundedRectangle(cornerRadius: 26, style: .continuous).fill(.ultraThinMaterial).environment(\.colorScheme, .dark))
+        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
+        .padding(.horizontal, 60).padding(.top, 40)
+    }
+
+    // MARK: bottom
+
+    private var bottom: some View {
+        VStack(alignment: .leading, spacing: 26) {
+            HStack(spacing: 18) {
+                Menu {
+                    ForEach(Array(model.liveCaptionChoices.enumerated()), id: \.offset) { _, c in
+                        Button { c.pick(); scheduleHide() } label: { if c.on { Label(c.title, systemImage: "checkmark") } else { Text(c.title) } }
+                    }
+                } label: { Label("Audio & Subtitles", systemImage: "captions.bubble") }
+                    .buttonStyle(LivePillStyle())
+                Button { model.recordCurrent(); scheduleHide() } label: {
+                    Label(model.isRecordingThis ? "Recording" : "Record", systemImage: model.isRecordingThis ? "record.circle.fill" : "record.circle")
+                }
+                .buttonStyle(LivePillStyle(tint: model.isRecordingThis ? Theme.live : nil))
+                if item?.catchup == true {
+                    Button { model.startOver(); hide() } label: { Label("Start Over", systemImage: "backward.end.fill") }
+                        .buttonStyle(LivePillStyle())
+                }
+                Button { model.toggleFavoriteChannel(); scheduleHide() } label: {
+                    Label(model.isFavoriteChannel ? "Favorite" : "Add to Favorites", systemImage: model.isFavoriteChannel ? "star.fill" : "star")
+                }
+                .buttonStyle(LivePillStyle())
+                if model.liveBehind > 15 {
+                    Button { model.goLive(); scheduleHide() } label: { Label("Go Live", systemImage: "dot.radiowaves.left.and.right") }
+                        .buttonStyle(LivePillStyle(tint: Theme.live))
+                }
+                progress
+            }
+            .focusSection()
+
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 22) {
+                        ForEach(model.liveChannels) { c in
+                            Button { model.switchTo(c); scheduleHide() } label: { channelCard(c) }
+                                .buttonStyle(ChannelCardStyle(current: c.id == model.currentChannelId))
+                                .id(c.id)
+                                .onFocusChange { if $0 { scheduleHide() } }
+                        }
+                    }
+                    .padding(.horizontal, 60).padding(.vertical, 14)
+                }
+                .scrollClipDisabled()
+                .onAppear { if let id = model.currentChannelId { proxy.scrollTo(id, anchor: .leading) } }
+            }
+            .focusSection()
+        }
+        .padding(.bottom, 40)
+        .padding(.horizontal, 0)
+    }
+
+    private var progress: some View {
+        let now = item?.now
+        let frac: Double = {
+            guard let n = now, n.stop > n.start else { return 1 }
+            return min(1, max(0, (Date().timeIntervalSince1970 * 1000 - n.start) / (n.stop - n.start)))
+        }()
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 14) {
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.2))
+                        Capsule().fill(Color.white).frame(width: g.size.width * frac)
+                    }
+                }
+                .frame(height: 8)
+                Text(model.liveBehind > 15 ? "-\(ResumePrompt.clock(model.liveBehind))" : "LIVE")
+                    .font(.system(size: 18, weight: .heavy))
+                    .padding(.horizontal, 12).padding(.vertical, 5)
+                    .background(Capsule().fill(model.liveBehind > 15 ? Color.white.opacity(0.25) : Theme.live))
+            }
+            if let n = now {
+                HStack {
+                    Text(Date(timeIntervalSince1970: n.start / 1000).formatted(date: .omitted, time: .shortened))
+                    Spacer()
+                    Text(Date(timeIntervalSince1970: n.stop / 1000).formatted(date: .omitted, time: .shortened))
+                }
+                .font(.system(size: 18)).foregroundStyle(Theme.dim)
+                .padding(.trailing, 90)
+            }
+        }
+        .padding(.horizontal, 26).padding(.vertical, 14)
+        .background(Capsule().fill(Color.black.opacity(0.45)))
+        .frame(maxWidth: .infinity)
+        .padding(.trailing, 60)
+    }
+
+    private func channelCard(_ c: Channel) -> some View {
+        HStack(spacing: 18) {
+            logoTile(c.logo, name: c.name, size: CGSize(width: 110, height: 70))
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    if c.id == model.currentChannelId { Image(systemName: "play.fill").font(.system(size: 16)) }
+                    Text(c.name).font(.system(size: 22, weight: .semibold)).lineLimit(1)
+                }
+                Text(c.now?.title ?? "No guide info").font(.system(size: 20)).opacity(0.7).lineLimit(1)
+            }
+            .frame(width: 230, alignment: .leading)
+        }
+        .padding(14)
+    }
+
+    private func logoTile(_ logo: String?, name: String?, size: CGSize) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.1))
+            if let logo {
+                RemoteImage(path: logo, width: 300, contentMode: .fit, transparentWhileMissing: true).padding(10)
+            } else {
+                Text(String((name ?? "TV").prefix(2)).uppercased()).font(.system(size: size.height * 0.36, weight: .bold))
+            }
+        }
+        .frame(width: size.width, height: size.height)
+    }
+}
+
+struct LivePillStyle: ButtonStyle {
+    var tint: Color? = nil
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, tint: tint) }
+    private struct Face: View {
+        let configuration: ButtonStyleConfiguration
+        let tint: Color?
+        @Environment(\.isFocused) private var focused
+        var body: some View {
+            configuration.label
+                .font(.system(size: 22, weight: .semibold))
+                .padding(.horizontal, 24).frame(height: 58)
+                .foregroundStyle(focused ? Color.black : .white)
+                .background(Capsule().fill(focused ? Color.white : (tint ?? Color.white).opacity(tint == nil ? 0.14 : 0.85)))
+                .overlay(Capsule().strokeBorder(Color.white.opacity(focused ? 0 : 0.12), lineWidth: 1))
+                .scaleEffect(focused ? 1.05 : 1)
+                .animation(.easeOut(duration: 0.15), value: focused)
+        }
+    }
+}
+
+struct ChannelCardStyle: ButtonStyle {
+    let current: Bool
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, current: current) }
+    private struct Face: View {
+        let configuration: ButtonStyleConfiguration
+        let current: Bool
+        @Environment(\.isFocused) private var focused
+        var body: some View {
+            configuration.label
+                .foregroundStyle(focused ? Color.black : .white)
+                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(focused ? Color.white : Color.black.opacity(0.45)))
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.white.opacity(current && !focused ? 0.8 : 0.12), lineWidth: current ? 3 : 1))
+                .scaleEffect(focused ? 1.05 : 1)
+                .animation(.easeOut(duration: 0.15), value: focused)
+        }
     }
 }
