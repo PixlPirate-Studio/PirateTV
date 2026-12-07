@@ -32,6 +32,7 @@ const DEFAULT_SETTINGS = {
   dvr: { paddingBeforeMin: 1, paddingAfterMin: 5 },
   opensubtitles: { apiKey: '', username: '', password: '' },
   torrent: { cacheGB: 20, idleMinutes: 10 },
+  prerolls: { mode: 'off' }, // off | movies | everything
   playback: {
     autoSkipIntro: false, autoSkipCredits: false, autoPlayNext: true, autoPlayTrailers: true, subtitleLanguage: 'eng',
     bannerSource: 'mix', // mix | movies | shows | mylist | new | genre

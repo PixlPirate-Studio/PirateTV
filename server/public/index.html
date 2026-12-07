@@ -44,6 +44,7 @@
     <button data-tab="dvr">DVR</button>
     <button data-tab="settings">Settings</button>
     <button data-tab="addons">Add-ons</button>
+    <button data-tab="prerolls">Prerolls</button>
   </nav>
 </header>
 <main>
@@ -118,6 +119,22 @@
       <div class="row"><input id="addonUrl" placeholder="https://…/manifest.json" style="flex:1"><button class="main" onclick="addAddon()">Install</button></div>
       <div id="addonList" class="list" style="margin-top:14px"></div></div>
   </section>
+
+  <section id="prerolls">
+    <div class="card"><h2>Prerolls</h2><p class="hint">Short clips that play before a movie starts, like at the theater. PirateTV picks one at random each time, and you can skip it with the Skip button.</p>
+      <div class="grid"><label>Play a preroll before
+        <select id="prerollMode" onchange="savePrerollMode()">
+          <option value="off">Nothing (off)</option>
+          <option value="movies">Movies</option>
+          <option value="everything">Movies and TV episodes</option>
+        </select></label></div></div>
+    <div class="card"><h2>Add a preroll</h2><p class="hint">Upload a video from this computer, or paste a link (YouTube and most video sites work). Anything the Apple TV can't play is converted automatically.</p>
+      <div class="row"><input type="file" id="prerollFile" accept="video/*" style="flex:1;padding-top:8px"><button class="main" onclick="uploadPreroll()">Upload</button></div>
+      <div class="sub" id="uploadProgress" style="margin-top:8px"></div>
+      <div class="row" style="margin-top:14px"><input id="prerollUrl" placeholder="https://www.youtube.com/watch?v=…" style="flex:2;min-width:220px"><input id="prerollTitle" placeholder="Name (optional)" style="flex:1;min-width:140px"><button class="main" onclick="linkPreroll()">Add link</button></div></div>
+    <div class="card"><h2>Your prerolls</h2><div id="prerollList" class="list"></div>
+      <video id="prerollPreview" controls style="display:none;margin-top:12px"></video></div>
+  </section>
 </main>
 <div class="toast" id="toast"></div>
 <script>
@@ -158,6 +175,7 @@ async function load(tab) {
     if (tab === 'dvr') renderDvr(await api('/api/dvr'));
     if (tab === 'settings') fillSettings(await api('/api/settings'));
     if (tab === 'addons') renderAddons(await api('/api/addons'));
+    if (tab === 'prerolls') renderPrerolls(await api('/api/prerolls'));
   } catch (e) { toast(e.message); }
 }
 
@@ -238,6 +256,48 @@ async function addAddon() { try { const r = await api('/api/addons', { method: '
 async function removeAddon(u) { await api('/api/addons?url=' + u, { method: 'DELETE' }); load('addons'); }
 async function rescanMusic() { await api('/api/music/rescan', { method: 'POST' }); toast('Scanning your music…'); setTimeout(() => load('status'), 3000); }
 async function refreshTv() { toast('Reloading…'); await api('/api/iptv/refresh', { method: 'POST' }); load('status'); }
+
+const keyParam = () => (KEY ? `?key=${encodeURIComponent(KEY)}` : '');
+let prerollTimer;
+function renderPrerolls(d) {
+  $('prerollMode').value = d.mode;
+  $('prerollList').innerHTML = d.items.map((p) => {
+    const ready = p.status === 'ready';
+    const n = encodeURIComponent(p.name);
+    return `<div><div class="grow"><div>${esc(p.name.replace(/\.[^.]+$/, ''))}</div>
+      <div class="sub">${ready ? `${(p.size / 1e6).toFixed(1)} MB` : `<span class="${p.status.startsWith('Failed') ? 'bad' : ''}">${esc(p.status)}</span>`}</div></div>
+      ${ready ? `<button class="ghost" onclick="previewPreroll('${n}')">Preview</button><button class="ghost" onclick="renamePreroll('${n}')">Rename</button>` : ''}
+      <button class="ghost" onclick="removePreroll('${n}')">${ready || p.status.startsWith('Failed') ? 'Delete' : 'Cancel'}</button></div>`;
+  }).join('') || '<div class="sub">No prerolls yet.</div>';
+  // Keep checking while something is downloading or converting.
+  clearTimeout(prerollTimer);
+  if (d.items.some((p) => p.status !== 'ready' && !p.status.startsWith('Failed')) && $('prerolls').classList.contains('on')) prerollTimer = setTimeout(() => load('prerolls'), 3000);
+}
+async function savePrerollMode() {
+  try { await api('/api/settings', { method: 'PUT', body: JSON.stringify({ prerolls: { mode: $('prerollMode').value } }) }); toast('Saved'); } catch (e) { toast(e.message); }
+}
+function uploadPreroll() {
+  const f = $('prerollFile').files[0];
+  if (!f) return toast('Choose a video first');
+  const x = new XMLHttpRequest();
+  x.open('PUT', '/api/prerolls/upload?name=' + encodeURIComponent(f.name));
+  x.setRequestHeader('Content-Type', 'application/octet-stream');
+  x.setRequestHeader('X-PirateTV-Key', KEY);
+  x.upload.onprogress = (e) => { if (e.lengthComputable) $('uploadProgress').textContent = `Uploading ${f.name}… ${Math.round(e.loaded / e.total * 100)}%`; };
+  x.onload = () => { $('uploadProgress').textContent = x.status === 200 ? '' : 'Upload failed: ' + x.responseText; $('prerollFile').value = ''; load('prerolls'); };
+  x.onerror = () => { $('uploadProgress').textContent = 'Upload failed — check the connection to the server.'; };
+  x.send(f);
+}
+async function linkPreroll() {
+  try { await api('/api/prerolls/link', { method: 'POST', body: JSON.stringify({ url: $('prerollUrl').value.trim(), title: $('prerollTitle').value.trim() }) }); $('prerollUrl').value = ''; $('prerollTitle').value = ''; toast('Downloading…'); load('prerolls'); }
+  catch (e) { toast(e.message); }
+}
+function previewPreroll(n) { const v = $('prerollPreview'); v.style.display = 'block'; v.src = `/api/prerolls/file/${n}${keyParam()}`; v.play().catch(() => {}); }
+async function renamePreroll(n) {
+  const to = prompt('New name', decodeURIComponent(n).replace(/\.[^.]+$/, ''));
+  if (to) { try { await api(`/api/prerolls/${n}/rename`, { method: 'POST', body: JSON.stringify({ to }) }); load('prerolls'); } catch (e) { toast(e.message); } }
+}
+async function removePreroll(n) { if (confirm('Delete this preroll?')) { await api(`/api/prerolls/${n}`, { method: 'DELETE' }); load('prerolls'); } }
 
 load('status');
 setInterval(() => { if ($('status').classList.contains('on')) load('status'); }, 10000);

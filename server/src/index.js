@@ -13,6 +13,7 @@ import * as torrent from './torrent.js';
 import * as sessions from './sessions.js';
 import * as downloads from './downloads.js';
 import * as trailers from './trailers.js';
+import * as prerolls from './prerolls.js';
 import * as music from './music.js';
 import * as subs from './subtitles.js';
 import * as intros from './intros.js';
@@ -351,6 +352,20 @@ app.post('/api/play', wrap(async (req, res) => {
   }
   res.status(400).json({ error: 'Unknown thing to play' });
 }));
+
+// ---- prerolls -------------------------------------------------------------
+app.get('/api/prerolls', (req, res) => res.json({ mode: getSettings().prerolls?.mode || 'off', items: prerolls.list() }));
+app.put('/api/prerolls/upload', wrap(async (req, res) => res.json(await prerolls.upload(req, req.query.name))));
+app.post('/api/prerolls/link', wrap(async (req, res) => res.json(prerolls.fromLink(req.body?.url, req.body?.title))));
+app.post('/api/prerolls/:name/rename', wrap(async (req, res) => res.json(prerolls.rename(req.params.name, req.body?.to))));
+app.delete('/api/prerolls/:name', (req, res) => { prerolls.remove(req.params.name); res.json({ ok: true }); });
+app.get('/api/prerolls/file/:name', (req, res) => {
+  const p = prerolls.filePath(req.params.name);
+  if (!p) return res.status(404).end();
+  res.sendFile(p);
+});
+// The app asks this right before starting a movie. type: movie | episode
+app.get('/api/preroll', (req, res) => res.json(prerolls.pick(String(req.query.type || '')) || {}));
 
 app.get('/api/session/:id/:piece', (req, res) => {
   const s = sessions.get(req.params.id);
