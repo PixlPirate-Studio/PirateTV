@@ -41,11 +41,35 @@ final class AppState: ObservableObject {
         playing = PlayRequest(item: item, stream: stream, queue: queue)
     }
 
-    func show(_ message: String) {
+    func show(_ message: String, seconds: Double = 3) {
         toast = message
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             if toast == message { toast = nil }
+        }
+    }
+
+    /// Checks every 20 seconds for recordings that just started, and pops up a short note
+    /// (handy when you're watching something else when a scheduled recording begins).
+    private var recordingWatch: Task<Void, Never>?
+    private var knownRecordings: Set<String>?
+    func watchRecordings() {
+        guard recordingWatch == nil else { return }
+        struct Active: Codable { var id: String; var title: String?; var channelName: String? }
+        recordingWatch = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                if let list = try? await API.shared.get("/api/recordings/active", as: [Active].self), let self {
+                    let ids = Set(list.map(\.id))
+                    if let known = self.knownRecordings {
+                        for r in list where !known.contains(r.id) {
+                            self.show("● Recording started: \(r.title ?? "Show")\(r.channelName.map { " on \($0)" } ?? "")", seconds: 6)
+                            self.homeVersion += 1
+                        }
+                    }
+                    self.knownRecordings = ids
+                }
+                try? await Task.sleep(nanoseconds: 20_000_000_000)
+            }
         }
     }
 

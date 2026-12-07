@@ -56,7 +56,7 @@ struct RootView: View {
             }
         }
         .animation(.easeInOut, value: app.toast)
-        .task { await app.loadPrefs(); AppState.shareConfig() }
+        .task { await app.loadPrefs(); AppState.shareConfig(); app.watchRecordings() }
         .onChange(of: serverURL) { _, _ in AppState.shareConfig() }
         .onOpenURL { url in
             tab = "home"
