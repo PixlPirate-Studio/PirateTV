@@ -70,10 +70,10 @@ function probeOnce(url, ua, ms) {
 // Some providers only answer certain players (a stream that plays at once in iPlayTV can stall
 // forever for "VLC"), so a new channel is checked as VLC, then as the Apple TV's own player,
 // then as ffmpeg itself. Whichever works is remembered for that channel.
-async function probeSource(ch) {
+async function probeSource(ch, url = ch.url) {
   const mine = getSettings().iptv.userAgent || DEFAULT_UA;
   for (const ua of [...new Set([mine, APPLE_UA, ''])]) {
-    const c = await probeOnce(ch.url, ua, 6000);
+    const c = await probeOnce(url, ua, 6000);
     if (c) {
       if (ua !== mine) { uas.set(ch.id, ua); saveExtra(); }
       return c;
@@ -112,6 +112,34 @@ export function inputArgs(url, userAgent) {
   return a;
 }
 
+// When a channel's link is a list of qualities, ffmpeg opens and downloads *every* quality at
+// once before it starts (slow, and some providers stall it). Other players just pick one, so this
+// picks the best one first and hands ffmpeg only that.
+async function pickVariant(url, ua) {
+  if (!/^https?:/i.test(url) || !/\.m3u8?(\?|$)/i.test(url)) return url;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 6000);
+  try {
+    const r = await fetch(url, { headers: ua ? { 'User-Agent': ua } : {}, redirect: 'follow', signal: ctrl.signal });
+    if (!r.ok) return url;
+    const text = await r.text();
+    if (!/#EXT-X-STREAM-INF/.test(text)) return r.url || url;
+    const lines = text.split(/\r?\n/);
+    let best = null;
+    for (let i = 0; i < lines.length; i++) {
+      if (!lines[i].startsWith('#EXT-X-STREAM-INF')) continue;
+      const uri = lines.slice(i + 1).find((l) => l.trim() && !l.startsWith('#'));
+      if (!uri) continue;
+      const res = (lines[i].match(/RESOLUTION=(\d+)x(\d+)/) || []).slice(1).map(Number);
+      const score = (res[0] || 0) * (res[1] || 0) * 1e6 + Number((lines[i].match(/[^-]BANDWIDTH=(\d+)/) || [])[1] || 0);
+      if (!best || score > best.score) best = { score, uri: uri.trim() };
+    }
+    // Separate sound tracks (EXT-X-MEDIA) would be lost by picking one quality, so keep the full list then.
+    if (!best || /#EXT-X-MEDIA:.*TYPE=AUDIO.*URI=/.test(text)) return url;
+    return new URL(best.uri, r.url || url).href;
+  } catch { return url; } finally { clearTimeout(timer); }
+}
+
 function startTuner(ch, keep = null) {
   const dir = path.join(ROOT, ch.id);
   if (!keep) {
@@ -124,12 +152,14 @@ function startTuner(ch, keep = null) {
   // The quick format check opens its own connection first, so it's skipped for Xtream logins
   // (they usually allow one connection at a time); those are checked from the first piece instead.
   const src = sources().find((x) => x.id === (ch.source || 'main'));
-  if (!keep && !codecs.has(ch.id) && /^https?:/i.test(ch.url) && src?.type !== 'xtream') {
-    probeSource(ch).then((c) => {
+  (async () => {
+    t.input = await pickVariant(ch.url, uaFor(ch));
+    if (!keep && !codecs.has(ch.id) && /^https?:/i.test(ch.url) && src?.type !== 'xtream') {
+      const c = await probeSource(ch, t.input);
       if (c) rememberCodec(ch.id, c);
-      launch(ch, t, false);
-    });
-  } else launch(ch, t, !!keep);
+    }
+    launch(ch, t, !!keep);
+  })().catch(() => launch(ch, t, !!keep));
   return t;
 }
 
@@ -147,7 +177,7 @@ function launch(ch, t, append) {
   if (!append && codec) console.log(`Tuning ${ch.name}: video is ${codec} → ${how === 'copy' || how === 'hevc' ? 'passing through' : `converting with ${how === 'vaapi' ? 'AMD graphics' : 'the CPU'}`}`);
   const dir = t.dir;
   const args = [
-    ...inputArgs(ch.url, uaFor(ch)),
+    ...inputArgs(t.input || ch.url, uaFor(ch)),
     '-map', '0:v:0?', '-map', '0:a:0?',
     ...videoArgs(how),
     '-c:a', 'aac', '-b:a', '192k', '-ac', '2',
@@ -272,7 +302,7 @@ export async function waitForPlaylist(t, ms = 30000) {
     await new Promise((r) => setTimeout(r, 300));
   }
   const why = (t.error || '').trim().split('\n').pop();
-  throw new Error('Channel took too long to start' + (why ? ` (${why})` : ''));
+  throw new Error('Channel took too long to start' + (why ? ` (${why})` : " (the provider didn't send any video in time)"));
 }
 
 /** Stops a channel's tuner (frees the provider connection). */
