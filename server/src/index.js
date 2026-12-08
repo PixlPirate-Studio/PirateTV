@@ -139,8 +139,9 @@ app.post('/api/channels/:id/hidden', toggle('hidden'));
 // Open in a browser: /api/diagnose?channel=Brazzers
 app.get('/api/diagnose', wrap(async (req, res) => {
   const q = String(req.query.channel || '').toLowerCase();
-  const ch = iptv.listChannels({ includeHidden: true }).find((c) => c.name.toLowerCase() === q)
-    || iptv.listChannels({ includeHidden: true }).find((c) => c.name.toLowerCase().includes(q));
+  const all = iptv.listChannels({ includeHidden: true });
+  const found = all.find((c) => c.name.toLowerCase() === q) || all.find((c) => c.name.toLowerCase().includes(q));
+  const ch = found && iptv.getChannel(found.id); // the full channel, with its link
   res.type('text/plain');
   if (!q || !ch) return res.send('Add ?channel=<name> (part of the name is fine).');
   const out = [`Channel: ${ch.name}`, `Link: ${ch.url}`, `Remembered format: ${tuner.codecOf(ch.id) || 'none yet'}`, ''];
