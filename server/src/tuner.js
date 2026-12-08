@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, execFile } from 'node:child_process';
 import { DIRS, getSettings } from './store.js';
-import { getChannel } from './iptv.js';
+import { getChannel, sources } from './iptv.js';
 
 const tuners = new Map(); // channelId -> tuner
 const ROOT = path.join(DIRS.cache, 'live');
@@ -82,6 +82,17 @@ async function probeSource(ch) {
   return /hevc|h265|x265/i.test(ch.url) ? 'hevc' : '';
 }
 
+const cpuOnly = new Set(); // channels where the graphics chip couldn't convert
+// Reads the video format from a piece the server already downloaded, so it never opens a second
+// connection to the provider (plans with one connection would refuse it).
+function probeLocal(file) {
+  return new Promise((resolve) => {
+    execFile('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name', '-of', 'default=nw=1:nk=1', file], { timeout: 10000 }, (err, out) => {
+      resolve(err ? '' : String(out).trim().split('\n')[0]);
+    });
+  });
+}
+
 function decide(ch, codec) {
   const mode = getSettings().iptv.videoMode;
   const convert = hasGpu() && !cpuOnly.has(ch.id) ? 'vaapi' : 'cpu';
@@ -110,7 +121,10 @@ function startTuner(ch, keep = null) {
   const t = keep || { channelId: ch.id, name: ch.name, dir, holders: new Set(), lastView: 0, lastPreview: 0, started: Date.now(), error: '', restarts: 0, proc: null };
   t.stopping = false;
   tuners.set(ch.id, t);
-  if (!keep && !codecs.has(ch.id) && /^https?:/i.test(ch.url)) {
+  // The quick format check opens its own connection first, so it's skipped for Xtream logins
+  // (they usually allow one connection at a time); those are checked from the first piece instead.
+  const src = sources().find((x) => x.id === (ch.source || 'main'));
+  if (!keep && !codecs.has(ch.id) && /^https?:/i.test(ch.url) && src?.type !== 'xtream') {
     probeSource(ch).then((c) => {
       if (c) rememberCodec(ch.id, c);
       launch(ch, t, false);
