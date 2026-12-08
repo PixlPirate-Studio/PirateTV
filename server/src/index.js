@@ -144,11 +144,15 @@ app.get('/api/diagnose', wrap(async (req, res) => {
   const ch = found && iptv.getChannel(found.id); // the full channel, with its link
   res.type('text/plain');
   if (!q || !ch) return res.send('Add ?channel=<name> (part of the name is fine).');
-  const out = [`Channel: ${ch.name}`, `Link: ${ch.url}`, `Remembered format: ${tuner.codecOf(ch.id) || 'none yet'}`, ''];
-  const say = (l) => out.push(l);
+  // Shown line by line as it goes (some providers take a while to answer, or never do).
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.write(' '.repeat(1024) + '\n'); // makes the browser start showing text right away
+  const say = (l) => res.write(l + '\n');
+  say(`Channel: ${ch.name}`); say(`Link: ${ch.url}`); say(`Remembered format: ${tuner.codecOf(ch.id) || 'none yet'}`); say('');
   const players = { VLC: 'VLC/3.0.21 LibVLC/3.0.21', 'web browser (like iPlayTV)': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36', 'Apple TV': 'AppleCoreMedia/1.0.0.22J357 (Apple TV; U; CPU OS 18_0 like Mac OS X; en_us)', none: '' };
   const get = async (url, ua, bytes = 0) => {
-    const t0 = Date.now(); const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), 15000);
+    const t0 = Date.now(); const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), 8000);
     try {
       const r = await fetch(url, { headers: ua ? { 'User-Agent': ua } : {}, redirect: 'follow', signal: ctrl.signal });
       let body = '';
@@ -159,7 +163,7 @@ app.get('/api/diagnose', wrap(async (req, res) => {
         body = Buffer.concat(parts.map((p) => Buffer.from(p)));
       } else body = await r.text();
       return { status: r.status, url: r.url, ms: Date.now() - t0, body, type: r.headers.get('content-type') || '' };
-    } catch (e) { return { error: e.name === 'AbortError' ? 'no answer in 15 s' : (e.cause?.code || e.message), ms: Date.now() - t0 }; }
+    } catch (e) { return { error: e.name === 'AbortError' ? 'no answer in 8 s' : (e.cause?.code || e.message), ms: Date.now() - t0 }; }
     finally { clearTimeout(timer); }
   };
   for (const [name, ua] of Object.entries(players)) {
@@ -188,9 +192,11 @@ app.get('/api/diagnose', wrap(async (req, res) => {
     say('');
   }
   const { execFile } = await import('node:child_process');
-  const probe = await new Promise((r) => execFile('ffprobe', ['-v', 'error', '-user_agent', players.VLC, '-show_entries', 'stream=codec_type,codec_name,width,height', '-of', 'compact', ch.url], { timeout: 25000 }, (e, o, er) => r(e ? `failed: ${(er || e.message).toString().trim().split('\n').slice(-3).join(' | ')}` : o.trim())));
+  say("Now asking ffmpeg (up to 15 s)…");
+  const probe = await new Promise((r) => execFile('ffprobe', ['-v', 'error', '-user_agent', players.VLC, '-show_entries', 'stream=codec_type,codec_name,width,height', '-of', 'compact', ch.url], { timeout: 15000 }, (e, o, er) => r(e ? `failed: ${(er || e.message).toString().trim().split('\n').slice(-3).join(' | ')}` : o.trim())));
   say(`== ffmpeg's look ==\n${probe}`);
-  res.send(out.join('\n'));
+  say('\nDone.');
+  res.end();
 }));
 
 app.get('/api/live/:id/index.m3u8', wrap(async (req, res) => {
