@@ -146,7 +146,7 @@ app.get('/api/diagnose', wrap(async (req, res) => {
   if (!q || !ch) return res.send('Add ?channel=<name> (part of the name is fine).');
   const out = [`Channel: ${ch.name}`, `Link: ${ch.url}`, `Remembered format: ${tuner.codecOf(ch.id) || 'none yet'}`, ''];
   const say = (l) => out.push(l);
-  const players = { VLC: 'VLC/3.0.21 LibVLC/3.0.21', 'Apple TV': 'AppleCoreMedia/1.0.0.22J357 (Apple TV; U; CPU OS 18_0 like Mac OS X; en_us)', none: '' };
+  const players = { VLC: 'VLC/3.0.21 LibVLC/3.0.21', 'web browser (like iPlayTV)': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36', 'Apple TV': 'AppleCoreMedia/1.0.0.22J357 (Apple TV; U; CPU OS 18_0 like Mac OS X; en_us)', none: '' };
   const get = async (url, ua, bytes = 0) => {
     const t0 = Date.now(); const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), 15000);
     try {

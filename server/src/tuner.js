@@ -56,9 +56,12 @@ export const codecOf = (id) => codecs.get(id);
 // A quick look at a new channel's video format before tuning it, so it starts in the right mode
 // the first time (instead of starting, checking the first piece and starting over).
 const APPLE_UA = 'AppleCoreMedia/1.0.0.22J357 (Apple TV; U; CPU OS 18_0 like Mac OS X; en_us)';
+// The name iPlayTV uses for these (a desktop web browser on Linux).
+const BROWSER_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 const UA_FILE = path.join(DIRS.cache, 'channel-players.json');
 // channelId -> the player name the provider accepted
 const uas = new Map(Object.entries((() => { try { return JSON.parse(fs.readFileSync(UA_FILE, 'utf8')); } catch { return {}; } })()));
+const badUa = new Map(); // channelId -> player names that stalled
 const uaFor = (ch) => (uas.has(ch.id) ? uas.get(ch.id) : getSettings().iptv.userAgent || DEFAULT_UA);
 function probeOnce(url, ua, ms) {
   return new Promise((resolve) => {
@@ -72,10 +75,12 @@ function probeOnce(url, ua, ms) {
 // then as ffmpeg itself. Whichever works is remembered for that channel.
 async function probeSource(ch, url = ch.url) {
   const mine = getSettings().iptv.userAgent || DEFAULT_UA;
-  for (const ua of [...new Set([mine, APPLE_UA, ''])]) {
+  const bad = badUa.get(ch.id) || new Set();
+  const all = [...new Set([mine, BROWSER_UA, APPLE_UA, ''])];
+  for (const ua of [...all.filter((u) => !bad.has(u)), ...all.filter((u) => bad.has(u))]) {
     const c = await probeOnce(url, ua, 6000);
     if (c) {
-      if (ua !== mine) { uas.set(ch.id, ua); saveExtra(); }
+      uas.set(ch.id, ua); saveExtra(); // remembered, so this check runs only once per channel
       return c;
     }
   }
@@ -154,7 +159,7 @@ function startTuner(ch, keep = null) {
   const src = sources().find((x) => x.id === (ch.source || 'main'));
   (async () => {
     t.input = await pickVariant(ch.url, uaFor(ch));
-    if (!keep && !codecs.has(ch.id) && /^https?:/i.test(ch.url) && src?.type !== 'xtream') {
+    if (!keep && (!codecs.has(ch.id) || !uas.has(ch.id)) && /^https?:/i.test(ch.url) && src?.type !== 'xtream') {
       const c = await probeSource(ch, t.input);
       if (c) rememberCodec(ch.id, c);
     }
@@ -301,6 +306,11 @@ export async function waitForPlaylist(t, ms = 30000) {
     } catch {}
     await new Promise((r) => setTimeout(r, 300));
   }
+  // Next time, try the other player names first.
+  const failedUa = uaFor({ id: t.channelId });
+  if (!badUa.has(t.channelId)) badUa.set(t.channelId, new Set());
+  badUa.get(t.channelId).add(failedUa);
+  if (uas.has(t.channelId)) { uas.delete(t.channelId); saveExtra(); }
   const why = (t.error || '').trim().split('\n').pop();
   throw new Error('Channel took too long to start' + (why ? ` (${why})` : " (the provider didn't send any video in time)"));
 }
