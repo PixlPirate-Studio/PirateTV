@@ -253,8 +253,11 @@ function stopTuner(t) {
 }
 
 const watched = (t) => Date.now() - t.lastView < VIEW_IDLE_MS;
+// A channel that's still starting up counts as in use. (Previews were being switched off after
+// 15 seconds while a slow channel was still starting, so they never appeared.)
+const starting = (t) => !t.ready && Date.now() - t.started < 60_000;
 function inUse(t) {
-  return t.holders.size > 0 || watched(t) || Date.now() - t.lastPreview < PREVIEW_IDLE_MS;
+  return t.holders.size > 0 || watched(t) || starting(t) || Date.now() - t.lastPreview < PREVIEW_IDLE_MS;
 }
 
 // Gets a running tuner for a channel. holder is 'view' (full screen), 'preview' (the small muted
@@ -302,7 +305,10 @@ export async function waitForPlaylist(t, ms = 30000) {
       throw new Error('Channel would not start: ' + err);
     }
     try {
-      if (t.decided && /\.(ts|m4s)\b/.test(fs.readFileSync(file, 'utf8'))) return file;
+      if (t.decided && /\.(ts|m4s)\b/.test(fs.readFileSync(file, 'utf8'))) {
+        if (!t.ready) { t.ready = true; t.lastPreview = Math.max(t.lastPreview, Date.now()); }
+        return file;
+      }
     } catch {}
     await new Promise((r) => setTimeout(r, 300));
   }
