@@ -394,6 +394,10 @@ const audioFx = (b) => ({ night: !!b.nightMode, boost: Number(b.boost) || 0, del
 const wantsFx = (b) => { const f = audioFx(b); return f.night || f.boost > 0 || f.delayMs !== 0; };
 
 const directChannels = new Set(); // live channels played straight from the provider (until restart)
+// The Apple TV can play a channel's own link only when it's an HLS link in H.264. (HEVC in those
+// links plays sound with a black picture, so HEVC channels always go through the server.)
+const canDirect = (ch) => /^https?:\/\//i.test(ch.url) && /\.m3u8?(\?|$)/i.test(ch.url)
+  && tuner.codecOf(ch.id) !== 'hevc' && !/hevc|h265|x265/i.test(ch.url);
 app.post('/api/play', wrap(async (req, res) => {
   const b = req.body || {};
   if (b.source === 'jellyfin') {
@@ -415,17 +419,16 @@ app.post('/api/play', wrap(async (req, res) => {
     // Start the channel now, so a problem comes back as a clear message instead of a player error.
     const preview = !!b.preview;
     // Channels the server couldn't start before go straight to the Apple TV (no 12-second wait).
-    if (directChannels.has(ch.id)) return res.json({ url: ch.url, live: true, direct: true, title: ch.name });
+    if (directChannels.has(ch.id) && canDirect(ch)) return res.json({ url: ch.url, live: true, direct: true, title: ch.name });
     const t = tuner.acquire(ch.id, preview ? 'preview' : 'view');
     try {
       // Quick channels start in a second or two. If the server can't get one going fast, hand the
       // Apple TV the channel's own link instead (the way other IPTV apps play it), rather than
       // leaving you on a spinner. Rewinding isn't available that way.
-      const direct = /^https?:\/\//i.test(ch.url) && /\.m3u8?(\?|$)/i.test(ch.url);
-      await tuner.waitForPlaylist(t, direct ? 12000 : 30000);
+      await tuner.waitForPlaylist(t, canDirect(ch) ? 15000 : 30000);
     } catch (e) {
       console.warn(`Channel ${ch.name} failed to start on the server: ${e.message} ${t.error || ''}`);
-      if (/^https?:\/\//i.test(ch.url) && /\.m3u8?(\?|$)/i.test(ch.url)) {
+      if (canDirect(ch)) {
         tuner.drop(ch.id); // free the provider connection for the Apple TV
         directChannels.add(ch.id);
         return res.json({ url: ch.url, live: true, direct: true, title: ch.name });

@@ -36,7 +36,30 @@ export function videoArgs(how) {
 }
 
 // What video each channel sends (H.264, MPEG-2, HEVC…), worked out once and remembered.
-const codecs = new Map();
+// Each channel's video format, remembered on disk so channels start fast after the server restarts.
+const CODECS_FILE = path.join(DIRS.cache, 'channel-formats.json');
+const codecs = new Map(Object.entries((() => { try { return JSON.parse(fs.readFileSync(CODECS_FILE, 'utf8')); } catch { return {}; } })()));
+let codecsSave = null;
+function rememberCodec(id, codec) {
+  codecs.set(id, codec);
+  clearTimeout(codecsSave);
+  codecsSave = setTimeout(() => { try { fs.writeFileSync(CODECS_FILE, JSON.stringify(Object.fromEntries(codecs))); } catch {} }, 1000);
+}
+export const codecOf = (id) => codecs.get(id);
+
+// A quick look at a new channel's video format before tuning it, so it starts in the right mode
+// the first time (instead of starting, checking the first piece and starting over).
+function probeSource(ch) {
+  const ua = getSettings().iptv.userAgent || DEFAULT_UA;
+  return new Promise((resolve) => {
+    execFile('ffprobe', ['-v', 'error', '-user_agent', ua, '-analyzeduration', '3000000', '-probesize', '3000000',
+      '-select_streams', 'v:0', '-show_entries', 'stream=codec_name', '-of', 'default=nw=1:nk=1', ch.url],
+    { timeout: 9000 }, (err, out) => {
+      const c = err ? '' : String(out).trim().split('\n')[0];
+      resolve(c || (/hevc|h265|x265/i.test(ch.url) ? 'hevc' : ''));
+    });
+  });
+}
 const cpuOnly = new Set(); // channels where the graphics chip couldn't convert
 // Reads the video format from a piece the server already downloaded, so it never opens a second
 // connection to the provider (plans with one connection would refuse it).
@@ -62,7 +85,7 @@ export function inputArgs(url, userAgent) {
   const a = ['-hide_banner', '-loglevel', 'error', '-fflags', '+genpts+discardcorrupt'];
   if (/^https?:/i.test(url)) a.push('-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_on_network_error', '1', '-reconnect_delay_max', '5');
   a.push('-user_agent', userAgent || DEFAULT_UA);
-  a.push('-analyzeduration', '5000000', '-probesize', '5000000');
+  a.push('-analyzeduration', '3000000', '-probesize', '3000000');
   a.push('-i', url);
   return a;
 }
@@ -76,7 +99,12 @@ function startTuner(ch, keep = null) {
   const t = keep || { channelId: ch.id, name: ch.name, dir, holders: new Set(), lastView: 0, lastPreview: 0, started: Date.now(), error: '', restarts: 0, proc: null };
   t.stopping = false;
   tuners.set(ch.id, t);
-  launch(ch, t, !!keep);
+  if (!keep && !codecs.has(ch.id) && /^https?:/i.test(ch.url)) {
+    probeSource(ch).then((c) => {
+      if (c) rememberCodec(ch.id, c);
+      launch(ch, t, false);
+    });
+  } else launch(ch, t, !!keep);
   return t;
 }
 
@@ -140,7 +168,7 @@ async function checkFormat(ch, t, proc) {
   if (t.proc !== proc || t.stopping || !fs.existsSync(first)) return;
   await new Promise((r) => setTimeout(r, 300)); // let the piece finish writing
   const codec = await probeLocal(first);
-  codecs.set(ch.id, codec || 'h264');
+  rememberCodec(ch.id, codec || 'h264');
   const how = decide(ch, codec);
   if (how === 'copy') {
     console.log(`Tuning ${ch.name}: video is ${codec || 'unknown'} → passing through`);
