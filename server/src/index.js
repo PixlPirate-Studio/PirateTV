@@ -393,6 +393,7 @@ app.get('/api/streams/:type/:id', wrap(async (req, res) => res.json(await addons
 const audioFx = (b) => ({ night: !!b.nightMode, boost: Number(b.boost) || 0, delayMs: Number(b.delayMs) || 0 });
 const wantsFx = (b) => { const f = audioFx(b); return f.night || f.boost > 0 || f.delayMs !== 0; };
 
+const directChannels = new Set(); // live channels played straight from the provider (until restart)
 app.post('/api/play', wrap(async (req, res) => {
   const b = req.body || {};
   if (b.source === 'jellyfin') {
@@ -413,11 +414,22 @@ app.post('/api/play', wrap(async (req, res) => {
     if (!ch) throw new Error('Channel not found');
     // Start the channel now, so a problem comes back as a clear message instead of a player error.
     const preview = !!b.preview;
+    // Channels the server couldn't start before go straight to the Apple TV (no 12-second wait).
+    if (directChannels.has(ch.id)) return res.json({ url: ch.url, live: true, direct: true, title: ch.name });
     const t = tuner.acquire(ch.id, preview ? 'preview' : 'view');
     try {
-      await tuner.waitForPlaylist(t);
+      // Quick channels start in a second or two. If the server can't get one going fast, hand the
+      // Apple TV the channel's own link instead (the way other IPTV apps play it), rather than
+      // leaving you on a spinner. Rewinding isn't available that way.
+      const direct = /^https?:\/\//i.test(ch.url) && /\.m3u8?(\?|$)/i.test(ch.url);
+      await tuner.waitForPlaylist(t, direct ? 12000 : 30000);
     } catch (e) {
-      console.warn(`Channel ${ch.name} failed to start: ${e.message}`);
+      console.warn(`Channel ${ch.name} failed to start on the server: ${e.message} ${t.error || ''}`);
+      if (/^https?:\/\//i.test(ch.url) && /\.m3u8?(\?|$)/i.test(ch.url)) {
+        tuner.drop(ch.id); // free the provider connection for the Apple TV
+        directChannels.add(ch.id);
+        return res.json({ url: ch.url, live: true, direct: true, title: ch.name });
+      }
       throw new Error(`${ch.name} didn't start. ${e.message}`);
     }
     return res.json({ url: `/api/live/${ch.id}/index.m3u8${preview ? '?preview=1' : ''}`, live: true, title: ch.name });

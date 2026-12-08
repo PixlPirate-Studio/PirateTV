@@ -221,6 +221,9 @@ export async function waitForPlaylist(t, ms = 30000) {
   throw new Error('Channel took too long to start');
 }
 
+/** Stops a channel's tuner (frees the provider connection). */
+export function drop(channelId) { const t = tuners.get(channelId); if (t) stopTuner(t); }
+
 export function tunerDir(channelId) { return tuners.get(channelId)?.dir; }
 
 // The app calls this while live TV is paused, so the channel (and your rewind buffer) stays on.
