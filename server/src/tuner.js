@@ -324,6 +324,16 @@ export async function waitForPlaylist(t, ms = 30000) {
 /** Stops a channel's tuner (frees the provider connection). */
 export function drop(channelId) { const t = tuners.get(channelId); if (t) stopTuner(t); }
 
+/** Works out a channel's format (and which player name it answers) without tuning it. */
+const learning = new Set();
+export function learn(ch) {
+  if (codecs.has(ch.id) && uas.has(ch.id)) return;
+  if (learning.has(ch.id) || tuners.has(ch.id)) return;
+  learning.add(ch.id);
+  pickVariant(ch.url, uaFor(ch)).then((u) => probeSource(ch, u)).then((c) => { if (c) rememberCodec(ch.id, c); })
+    .catch(() => {}).finally(() => learning.delete(ch.id));
+}
+
 export function tunerDir(channelId) { return tuners.get(channelId)?.dir; }
 
 // The app calls this while live TV is paused, so the channel (and your rewind buffer) stays on.

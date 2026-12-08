@@ -483,6 +483,14 @@ app.post('/api/play', wrap(async (req, res) => {
     // Start the channel now, so a problem comes back as a clear message instead of a player error.
     const preview = !!b.preview;
     // Channels the server couldn't start before go straight to the Apple TV (no 12-second wait).
+    // Guide previews of ordinary channels (H.264 links from M3U lists) play the channel's own link
+    // right on the Apple TV, like other IPTV apps — no waiting for the server to start a tuner.
+    // (Not for Xtream logins, which usually allow one connection; not for HEVC, which shows black.)
+    const src = iptv.sources().find((x) => x.id === (ch.source || 'main'));
+    if (preview && canDirect(ch) && src?.type !== 'xtream') {
+      tuner.learn(ch); // works out the channel's format in the background, for next time
+      return res.json({ url: ch.url, live: true, direct: true, title: ch.name });
+    }
     if (directChannels.has(ch.id) && canDirect(ch)) return res.json({ url: ch.url, live: true, direct: true, title: ch.name });
     const t = tuner.acquire(ch.id, preview ? 'preview' : 'view');
     try {
