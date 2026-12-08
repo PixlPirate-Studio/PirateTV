@@ -42,33 +42,44 @@ const codecs = new Map(Object.entries((() => { try { return JSON.parse(fs.readFi
 let codecsSave = null;
 function rememberCodec(id, codec) {
   codecs.set(id, codec);
+  saveExtra();
+}
+function saveExtra() {
   clearTimeout(codecsSave);
-  codecsSave = setTimeout(() => { try { fs.writeFileSync(CODECS_FILE, JSON.stringify(Object.fromEntries(codecs))); } catch {} }, 1000);
+  codecsSave = setTimeout(() => {
+    try { fs.writeFileSync(CODECS_FILE, JSON.stringify(Object.fromEntries(codecs))); } catch {}
+    try { fs.writeFileSync(UA_FILE, JSON.stringify(Object.fromEntries(uas))); } catch {}
+  }, 1000);
 }
 export const codecOf = (id) => codecs.get(id);
 
 // A quick look at a new channel's video format before tuning it, so it starts in the right mode
 // the first time (instead of starting, checking the first piece and starting over).
-function probeSource(ch) {
-  const ua = getSettings().iptv.userAgent || DEFAULT_UA;
+const APPLE_UA = 'AppleCoreMedia/1.0.0.22J357 (Apple TV; U; CPU OS 18_0 like Mac OS X; en_us)';
+const UA_FILE = path.join(DIRS.cache, 'channel-players.json');
+// channelId -> the player name the provider accepted
+const uas = new Map(Object.entries((() => { try { return JSON.parse(fs.readFileSync(UA_FILE, 'utf8')); } catch { return {}; } })()));
+const uaFor = (ch) => (uas.has(ch.id) ? uas.get(ch.id) : getSettings().iptv.userAgent || DEFAULT_UA);
+function probeOnce(url, ua, ms) {
   return new Promise((resolve) => {
-    execFile('ffprobe', ['-v', 'error', '-user_agent', ua, '-analyzeduration', '3000000', '-probesize', '3000000',
-      '-select_streams', 'v:0', '-show_entries', 'stream=codec_name', '-of', 'default=nw=1:nk=1', ch.url],
-    { timeout: 9000 }, (err, out) => {
-      const c = err ? '' : String(out).trim().split('\n')[0];
-      resolve(c || (/hevc|h265|x265/i.test(ch.url) ? 'hevc' : ''));
-    });
+    execFile('ffprobe', ['-v', 'error', ...(ua ? ['-user_agent', ua] : []), '-analyzeduration', '2000000', '-probesize', '2000000',
+      '-select_streams', 'v:0', '-show_entries', 'stream=codec_name', '-of', 'default=nw=1:nk=1', url],
+    { timeout: ms }, (err, out) => resolve(err ? '' : String(out).trim().split('\n')[0]));
   });
 }
-const cpuOnly = new Set(); // channels where the graphics chip couldn't convert
-// Reads the video format from a piece the server already downloaded, so it never opens a second
-// connection to the provider (plans with one connection would refuse it).
-function probeLocal(file) {
-  return new Promise((resolve) => {
-    execFile('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name', '-of', 'default=nw=1:nk=1', file], { timeout: 10000 }, (err, out) => {
-      resolve(err ? '' : String(out).trim().split('\n')[0]);
-    });
-  });
+// Some providers only answer certain players (a stream that plays at once in iPlayTV can stall
+// forever for "VLC"), so a new channel is checked as VLC, then as the Apple TV's own player,
+// then as ffmpeg itself. Whichever works is remembered for that channel.
+async function probeSource(ch) {
+  const mine = getSettings().iptv.userAgent || DEFAULT_UA;
+  for (const ua of [...new Set([mine, APPLE_UA, ''])]) {
+    const c = await probeOnce(ch.url, ua, 6000);
+    if (c) {
+      if (ua !== mine) { uas.set(ch.id, ua); saveExtra(); }
+      return c;
+    }
+  }
+  return /hevc|h265|x265/i.test(ch.url) ? 'hevc' : '';
 }
 
 function decide(ch, codec) {
@@ -84,7 +95,7 @@ function decide(ch, codec) {
 export function inputArgs(url, userAgent) {
   const a = ['-hide_banner', '-loglevel', 'error', '-fflags', '+genpts+discardcorrupt'];
   if (/^https?:/i.test(url)) a.push('-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_on_network_error', '1', '-reconnect_delay_max', '5');
-  a.push('-user_agent', userAgent || DEFAULT_UA);
+  if (userAgent !== '') a.push('-user_agent', userAgent || DEFAULT_UA);
   a.push('-analyzeduration', '3000000', '-probesize', '3000000');
   a.push('-i', url);
   return a;
@@ -122,7 +133,7 @@ function launch(ch, t, append) {
   if (!append && codec) console.log(`Tuning ${ch.name}: video is ${codec} → ${how === 'copy' || how === 'hevc' ? 'passing through' : `converting with ${how === 'vaapi' ? 'AMD graphics' : 'the CPU'}`}`);
   const dir = t.dir;
   const args = [
-    ...inputArgs(ch.url, cfg.userAgent),
+    ...inputArgs(ch.url, uaFor(ch)),
     '-map', '0:v:0?', '-map', '0:a:0?',
     ...videoArgs(how),
     '-c:a', 'aac', '-b:a', '192k', '-ac', '2',
@@ -246,7 +257,8 @@ export async function waitForPlaylist(t, ms = 30000) {
     } catch {}
     await new Promise((r) => setTimeout(r, 300));
   }
-  throw new Error('Channel took too long to start');
+  const why = (t.error || '').trim().split('\n').pop();
+  throw new Error('Channel took too long to start' + (why ? ` (${why})` : ''));
 }
 
 /** Stops a channel's tuner (frees the provider connection). */
