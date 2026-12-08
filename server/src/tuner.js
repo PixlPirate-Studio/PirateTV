@@ -25,10 +25,13 @@ export const hasGpu = () => fs.existsSync(GPU);
 //  copy  = pass it through untouched (lightest; only works when it's already H.264)
 //  vaapi = convert to H.264 with the AMD graphics chip
 //  cpu   = convert to H.264 with the processor (fallback)
+//  hevc  = HEVC passed through untouched, in the newer kind of pieces the Apple TV can play HEVC from
+//          (converting HEVC to H.264 live is too slow for the processor, so those channels just spun)
 // Converting also smooths out old interlaced TV pictures.
 export function videoArgs(how) {
   if (how === 'vaapi') return ['-vaapi_device', GPU, '-vf', 'yadif=deint=1,format=nv12,hwupload', '-c:v', 'h264_vaapi', '-b:v', '6M', '-maxrate', '8M', '-bufsize', '12M', '-g', '50'];
   if (how === 'cpu') return ['-vf', 'yadif=deint=1', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-g', '50'];
+  if (how === 'hevc') return ['-c:v', 'copy', '-tag:v', 'hvc1'];
   return ['-c:v', 'copy'];
 }
 
@@ -51,6 +54,7 @@ function decide(ch, codec) {
   if (mode === 'vaapi' || mode === 'cpu') return mode === 'vaapi' && cpuOnly.has(ch.id) ? 'cpu' : mode;
   // Automatic: H.264 (or unknown) passes straight through; anything else gets converted so it shows on the TV.
   if (!codec || codec === 'h264') return 'copy';
+  if (codec === 'hevc') return 'hevc';
   return convert;
 }
 
@@ -87,7 +91,7 @@ function launch(ch, t, append) {
   t.decided = codec !== undefined || how !== 'copy';
   t.switching = false;
   t.failed = false;
-  if (!append && codec) console.log(`Tuning ${ch.name}: video is ${codec} → ${how === 'copy' ? 'passing through' : `converting with ${how === 'vaapi' ? 'AMD graphics' : 'the CPU'}`}`);
+  if (!append && codec) console.log(`Tuning ${ch.name}: video is ${codec} → ${how === 'copy' || how === 'hevc' ? 'passing through' : `converting with ${how === 'vaapi' ? 'AMD graphics' : 'the CPU'}`}`);
   const dir = t.dir;
   const args = [
     ...inputArgs(ch.url, cfg.userAgent),
@@ -97,7 +101,8 @@ function launch(ch, t, append) {
     // Keeps the last 2 hours (1800 four-second pieces), so you can pause and rewind live TV.
     '-f', 'hls', '-hls_time', '4', '-hls_list_size', '1800',
     '-hls_flags', 'delete_segments+independent_segments+omit_endlist' + (append ? '+append_list' : ''),
-    '-hls_segment_filename', path.join(dir, 'seg%06d.ts'),
+    ...(how === 'hevc' ? ['-hls_segment_type', 'fmp4', '-hls_fmp4_init_filename', 'init.mp4'] : []),
+    '-hls_segment_filename', path.join(dir, how === 'hevc' ? 'seg%06d.m4s' : 'seg%06d.ts'),
     path.join(dir, 'index.m3u8'),
   ];
   const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
@@ -143,7 +148,7 @@ async function checkFormat(ch, t, proc) {
     t.decided = true;
     return;
   }
-  console.log(`Tuning ${ch.name}: video is ${codec} → converting with ${how === 'vaapi' ? 'AMD graphics' : 'the CPU'}`);
+  console.log(`Tuning ${ch.name}: video is ${codec} → ${how === 'hevc' ? 'passing HEVC through' : `converting with ${how === 'vaapi' ? 'AMD graphics' : 'the CPU'}`}`);
   t.switching = true;
   try { proc.kill('SIGTERM'); } catch {}
   await new Promise((r) => setTimeout(r, 1500)); // let the provider free the connection first
@@ -209,7 +214,7 @@ export async function waitForPlaylist(t, ms = 30000) {
       throw new Error('Channel would not start: ' + err);
     }
     try {
-      if (t.decided && fs.readFileSync(file, 'utf8').includes('.ts')) return file;
+      if (t.decided && /\.(ts|m4s)\b/.test(fs.readFileSync(file, 'utf8'))) return file;
     } catch {}
     await new Promise((r) => setTimeout(r, 300));
   }
