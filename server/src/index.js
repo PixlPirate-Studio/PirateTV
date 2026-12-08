@@ -135,6 +135,63 @@ function toggle(listName) {
 app.post('/api/channels/:id/favorite', toggle('favorites'));
 app.post('/api/channels/:id/hidden', toggle('hidden'));
 
+// A plain-text check of one live channel, step by step, to see where a channel gets stuck.
+// Open in a browser: /api/diagnose?channel=Brazzers
+app.get('/api/diagnose', wrap(async (req, res) => {
+  const q = String(req.query.channel || '').toLowerCase();
+  const ch = iptv.listChannels({ includeHidden: true }).find((c) => c.name.toLowerCase() === q)
+    || iptv.listChannels({ includeHidden: true }).find((c) => c.name.toLowerCase().includes(q));
+  res.type('text/plain');
+  if (!q || !ch) return res.send('Add ?channel=<name> (part of the name is fine).');
+  const out = [`Channel: ${ch.name}`, `Link: ${ch.url}`, `Remembered format: ${tuner.codecOf(ch.id) || 'none yet'}`, ''];
+  const say = (l) => out.push(l);
+  const players = { VLC: 'VLC/3.0.21 LibVLC/3.0.21', 'Apple TV': 'AppleCoreMedia/1.0.0.22J357 (Apple TV; U; CPU OS 18_0 like Mac OS X; en_us)', none: '' };
+  const get = async (url, ua, bytes = 0) => {
+    const t0 = Date.now(); const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), 15000);
+    try {
+      const r = await fetch(url, { headers: ua ? { 'User-Agent': ua } : {}, redirect: 'follow', signal: ctrl.signal });
+      let body = '';
+      if (bytes) {
+        const reader = r.body.getReader(); let n = 0; const parts = [];
+        while (n < bytes) { const { value, done } = await reader.read(); if (done) break; parts.push(value); n += value.length; }
+        try { reader.cancel(); } catch {}
+        body = Buffer.concat(parts.map((p) => Buffer.from(p)));
+      } else body = await r.text();
+      return { status: r.status, url: r.url, ms: Date.now() - t0, body, type: r.headers.get('content-type') || '' };
+    } catch (e) { return { error: e.name === 'AbortError' ? 'no answer in 15 s' : (e.cause?.code || e.message), ms: Date.now() - t0 }; }
+    finally { clearTimeout(timer); }
+  };
+  for (const [name, ua] of Object.entries(players)) {
+    say(`== Asking as ${name} ==`);
+    const m = await get(ch.url, ua);
+    if (m.error) { say(`Playlist: failed (${m.error}) after ${m.ms} ms`); continue; }
+    say(`Playlist: ${m.status} in ${m.ms} ms${m.url !== ch.url ? ` (moved to ${m.url})` : ''}`);
+    say(String(m.body).split('\n').slice(0, 12).map((l) => '   ' + l).join('\n'));
+    let list = m;
+    const vline = String(m.body).split(/\r?\n/).find((l, i, a) => i > 0 && a[i - 1].startsWith('#EXT-X-STREAM-INF') && l.trim());
+    if (vline) {
+      const vu = new URL(vline.trim(), m.url).href;
+      list = await get(vu, ua);
+      if (list.error) { say(`Quality list: failed (${list.error})`); continue; }
+      say(`Quality list: ${list.status} in ${list.ms} ms`);
+      say(String(list.body).split('\n').slice(0, 10).map((l) => '   ' + l).join('\n'));
+      list.url = list.url || vu;
+    }
+    const segs = String(list.body).split(/\r?\n/).filter((l) => l.trim() && !l.startsWith('#'));
+    if (!segs.length) { say('No video pieces listed.'); continue; }
+    const su = new URL(segs[segs.length - 1].trim(), list.url).href;
+    const sg = await get(su, ua, 200000);
+    if (sg.error) { say(`Video piece: failed (${sg.error}) after ${sg.ms} ms`); continue; }
+    const b = Buffer.isBuffer(sg.body) ? sg.body : Buffer.from(String(sg.body));
+    say(`Video piece: ${sg.status}, ${b.length} bytes in ${sg.ms} ms, type ${sg.type}, starts with ${b.subarray(0, 8).toString('hex')}`);
+    say('');
+  }
+  const { execFile } = await import('node:child_process');
+  const probe = await new Promise((r) => execFile('ffprobe', ['-v', 'error', '-user_agent', players.VLC, '-show_entries', 'stream=codec_type,codec_name,width,height', '-of', 'compact', ch.url], { timeout: 25000 }, (e, o, er) => r(e ? `failed: ${(er || e.message).toString().trim().split('\n').slice(-3).join(' | ')}` : o.trim())));
+  say(`== ffmpeg's look ==\n${probe}`);
+  res.send(out.join('\n'));
+}));
+
 app.get('/api/live/:id/index.m3u8', wrap(async (req, res) => {
   const preview = req.query.preview === '1';
   const t = tuner.acquire(req.params.id, preview ? 'preview' : 'view');
