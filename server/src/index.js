@@ -6,6 +6,7 @@ import express from 'express';
 import { PORT, getSettings, saveSettings, getState, saveState } from './store.js';
 import * as iptv from './iptv.js';
 import * as nuvio from './nuvio.js';
+import * as prefetch from './prefetch.js';
 import * as tuner from './tuner.js';
 import * as dvr from './dvr.js';
 import * as jelly from './jellyfin.js';
@@ -670,6 +671,7 @@ async function peekOnce(url, headers, noRange) {
 // their own player can use them. Kodi shrugs that off; ffmpeg doesn't ("obu_forbidden_bit…").
 // This passes the playlist and its pieces through the server and cuts the disguise off.
 const hq = (u, h, extra = '') => `u=${encodeURIComponent(u)}&h=${encodeURIComponent(JSON.stringify(h || {}))}${extra}`;
+const fetchPiece = async (u, h) => Buffer.from(await (await fetchWith(u, h)).arrayBuffer());
 async function fetchWith(u, h) {
   const r = await fetch(u, { headers: h, redirect: 'follow' });
   if (!r.ok) throw Object.assign(new Error(`The site answered ${r.status}`), { status: r.status });
@@ -718,15 +720,19 @@ app.get('/api/hlsfix/list.m3u8', wrap(async (req, res) => {
     nextIsVariant = false;
     return `${route}?${hq(abs(t), h, key)}`;
   }).join('\n');
+  // A finished video (not live): load all its pieces ahead on the server.
+  if (/#EXT-X-ENDLIST/.test(text)) {
+    const segs = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#') && !/\.m3u8?(\?|$)/i.test(l)).map(abs);
+    if (segs.length) prefetch.aheadPieces(segs, h, fetchPiece);
+  }
   res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
   res.send(out);
 }));
 app.get('/api/hlsfix/seg.ts', wrap(async (req, res) => {
   const u = String(req.query.u || '');
   let h = {}; try { h = JSON.parse(String(req.query.h || '{}')); } catch {}
-  const r = await fetchWith(u, h).catch((e) => { res.status(e.status || 502).end(); return null; });
-  if (!r) return;
-  let buf = Buffer.from(await r.arrayBuffer());
+  let buf = await prefetch.piece(u, h, fetchPiece).catch((e) => { res.status(e.status || 502).end(); return null; });
+  if (!buf) return;
   if (!req.query.raw) {
     // A real video piece starts with 0x47 every 188 bytes (MPEG-TS); skip anything in front of that.
     if (buf[0] !== 0x47 || buf[188] !== 0x47) {
@@ -741,7 +747,7 @@ app.get('/api/hlsfix/seg.ts', wrap(async (req, res) => {
       if (at > 4) buf = buf.subarray(at - 4);
     }
     if (buf[0] === 0x47) res.setHeader('Content-Type', 'video/mp2t');
-    else res.setHeader('Content-Type', r.headers.get('content-type') || 'application/octet-stream');
+    else res.setHeader('Content-Type', 'application/octet-stream');
   }
   res.setHeader('Content-Length', buf.length);
   res.end(buf);
@@ -754,6 +760,10 @@ app.get('/api/addonproxy', wrap(async (req, res) => {
   let extra = {};
   try { extra = JSON.parse(String(req.query.h || '{}')) || {}; } catch {}
   const headers = req.query.raw ? { ...extra } : streamHeaders({ url: u, headers: extra });
+  // The whole video loads on the server in the background (so pausing lets it build up), and
+  // what's already loaded is sent from here.
+  prefetch.startFile(u, headers);
+  if (prefetch.serveFile(u, req, res)) return;
   if (req.headers.range) headers.Range = req.headers.range;
   const ctrl = new AbortController();
   res.on('close', () => ctrl.abort());
