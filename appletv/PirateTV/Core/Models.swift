@@ -261,8 +261,16 @@ struct Segment: Codable, Hashable {
     var end: Double
 }
 
+/// A video for VLC's player: the address and any headers the site needs.
+struct VLCSource: Codable, Hashable {
+    var url: String
+    var headers: [String: String]?
+    var why: String?
+}
+
 struct PlayInfo: Codable {
     var url: String
+    var vlc: VLCSource?
     var volume: Double?          // songs: how loud to play them for an even level (1 = as is)
     var live: Bool?
     var title: String?

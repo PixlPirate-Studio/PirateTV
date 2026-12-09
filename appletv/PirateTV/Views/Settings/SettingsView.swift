@@ -134,6 +134,8 @@ struct SettingsView: View {
     @AppStorage("nightMode") private var nightMode = false
     @AppStorage("backgroundMusic") private var backgroundMusic = true
     @AppStorage("evenMusicVolume") private var evenMusicVolume = true
+    @AppStorage("stillWatching") private var stillWatching = true
+    @AppStorage("useVLC") private var useVLC = true
     @AppStorage("showCoverRatings") private var showCoverRatings = true
     @FocusState private var focus: String?
 
@@ -156,6 +158,8 @@ struct SettingsView: View {
             "key": .init(icon: "key.fill", color: gray, title: "Access Key", detail: accessKey.isEmpty ? "No access key is set. You can add one on the server's web page if you open PirateTV to the internet." : "An access key is set, so only this Apple TV and your web page can use the server."),
             "trakt": .init(icon: "checkmark.seal.fill", color: red, title: "Trakt", detail: trakt?.connected == true ? "Connected\(trakt?.user.map { " as \($0)" } ?? ""). What you watch is added to your Trakt history, and your Watchlist shows on Home." : "Not connected. Connect it on the server's web page (Settings › Trakt) to keep a history of what you watch and see your Trakt Watchlist on Home."),
             "intro": .init(icon: "forward.fill", color: purple, title: "Skip Intros", detail: "Jumps past opening credits by itself. When it's off, a Skip Intro button appears instead."),
+            "vlc": .init(icon: "play.rectangle.on.rectangle.fill", color: purple, title: "VLC Player", detail: "For videos the Apple TV's own player can't play as they are (HEVC live channels, MKV files, DTS or TrueHD sound), PirateTV uses VLC's player instead of having your server convert them. They start faster and keep full quality. Live channels played this way can't be rewound."),
+            "still": .init(icon: "person.fill.questionmark", color: purple, title: "Are You Still Watching?", detail: "After three episodes in a row with no button pressed, asks before starting the next one, so a show doesn't play all night."),
             "credits": .init(icon: "forward.end.fill", color: purple, title: "Skip Credits", detail: "Skips the end credits when there's nothing after them."),
             "next": .init(icon: "play.square.stack.fill", color: purple, title: "Play Next Episode", detail: "Starts the next episode when one ends."),
             "resume": .init(icon: "clock.arrow.circlepath", color: blue, title: "Resume", detail: "What happens when you go back to something you didn't finish."),
@@ -189,6 +193,8 @@ struct SettingsView: View {
             toggle("intro", "Skip Intros Automatically", pref(\.autoSkipIntro, false))
             toggle("credits", "Skip Credits Automatically", pref(\.autoSkipCredits, false))
             toggle("next", "Play Next Episode Automatically", pref(\.autoPlayNext, true))
+            toggle("still", "Ask \"Are You Still Watching?\"", $stillWatching)
+            toggle("vlc", "Use VLC Player When Needed", $useVLC)
             choice("resume", "Resume", options: resumeModes, selected: app.prefs.resumeMode ?? "ask") { app.prefs.resumeMode = $0; save() }
             choice("subs", "Subtitle Language", options: languages, selected: app.prefs.subtitleLanguage ?? "eng") { app.prefs.subtitleLanguage = $0; save() }
             toggle("night", "Night Mode", $nightMode)

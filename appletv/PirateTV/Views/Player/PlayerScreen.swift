@@ -19,7 +19,9 @@ struct PlayerScreen: View {
                 MessageView(icon: "exclamationmark.triangle", title: "Can't play this", message: error) { model.retry() }
             } else {
                 // Apple's player only appears once there's a video, so there's just one spinner while loading.
-                if model.hasPlayer {
+                if model.vlcActive {
+                    VLCPlayerView(vlc: model.vlc, model: model).ignoresSafeArea()
+                } else if model.hasPlayer {
                     PlayerControllerView(model: model).ignoresSafeArea()
                         .disabled(model.showSubtitleSearch || model.usesLiveControls)
                 }
@@ -60,7 +62,7 @@ struct PlayerScreen: View {
                 .transition(.opacity)
             }
             // Live TV uses PirateTV's own controls (channel info on top, buttons and channels at the bottom).
-            if model.usesLiveControls && model.hasPlayer && model.error == nil && !model.showSubtitleSearch {
+            if model.usesLiveControls && model.hasPlayer && !model.vlcActive && model.error == nil && !model.showSubtitleSearch {
                 LiveControls(model: model)
             }
             // "Resume or Start Over?"
@@ -74,6 +76,10 @@ struct PlayerScreen: View {
                     .transition(.opacity)
                     .onExitCommand { model.closeSubtitleSearch() }
             }
+        }
+        .alert("Are you still watching?", isPresented: $model.askStillWatchingNow) {
+            Button("Keep Watching") { model.keepWatching() }
+            Button("Stop", role: .cancel) { model.close?() }
         }
         .animation(.easeInOut(duration: 0.2), value: model.showSubtitleSearch)
         .animation(.easeInOut, value: app.toast)
@@ -114,6 +120,13 @@ final class PlayerModel: NSObject, ObservableObject {
     @Published var error: String?
     @Published var showSubtitleSearch = false
     @Published var hasPlayer = false
+    /// VLC's player is showing (for videos Apple's player can't play as they are).
+    @Published var vlcActive = false
+    @Published var askStillWatchingNow = false
+    private var _vlc: VLCPlayback?
+    var vlc: VLCPlayback { if let v = _vlc { return v }; let v = VLCPlayback(); _vlc = v; return v }
+    /// Set when you pick "Use Apple's Player Instead", for the video you're on.
+    private var appleOnlyFor: String?
 
     weak var app: AppState?
     var close: (() -> Void)?
@@ -130,6 +143,8 @@ final class PlayerModel: NSObject, ObservableObject {
     private var lastReport = Date.distantPast
     private var shownActions = ""
     private var skippedSegments = Set<Double>()
+    /// Episodes that started on their own, one after another, with no pause or button press in between.
+    private var autoInARow = 0
     private var favoriteChannels: [Channel] { channels.filter(\.favorite) }
     private var channels: [Channel] = []   // the guide's channels, in order, for channel up/down
     @Published private(set) var recordingChannel: String?  // live channel you pressed Record on
@@ -192,7 +207,7 @@ final class PlayerModel: NSObject, ObservableObject {
     @objc private func previousChannel() { changeChannel(by: -1) }
     @objc private func nextChannel() { changeChannel(by: 1) }
 
-    private func changeChannel(by step: Int) {
+    func changeChannel(by step: Int) {
         guard let item, item.isLive, !channels.isEmpty else { return }
         let i = channels.firstIndex { $0.id == item.id } ?? 0
         let next = channels[(i + step + channels.count) % channels.count]
@@ -381,7 +396,8 @@ final class PlayerModel: NSObject, ObservableObject {
         loadingText = stream?.kind == "torrent" ? "Finding people sharing this…" : newItem.isLive ? "Tuning \(newItem.channel?.name ?? "channel")…" : "Loading…"
         skippedSegments = []
         // Ready from the preroll: carry straight on with it.
-        if let pr = prepared, pr.id == newItem.id, (seekTo ?? 0) == 0, audioIndex == nil, burnSubtitle == nil, let url = API.shared.url(pr.info.url) {
+        if let pr = prepared, pr.id == newItem.id, pr.info.vlc == nil, (seekTo ?? 0) == 0, audioIndex == nil, burnSubtitle == nil, let url = API.shared.url(pr.info.url) {
+            stopVLC()
             prepared = nil
             info = pr.info
             lastStart = 0
@@ -397,6 +413,11 @@ final class PlayerModel: NSObject, ObservableObject {
                 let info = try await fetchInfo(newItem, stream: stream, audioIndex: audioIndex, burnSubtitle: burnSubtitle, startAt: startAt)
                 guard let url = API.shared.url(info.url) else { throw APIError.notSetUp }
                 self.info = info
+                if let v = info.vlc, let vu = API.shared.url(v.url), self.appleOnlyFor != newItem.id {
+                    self.startVLC(vu, headers: v.headers ?? [:], start: startAt)
+                    return
+                }
+                self.stopVLC()
                 // Night mode starts the video where you are, so there's nothing left to skip ahead.
                 self.begin(url: url, seekTo: startAt - (info.offset ?? 0))
             } catch {
@@ -413,8 +434,10 @@ final class PlayerModel: NSObject, ObservableObject {
             return try await API.shared.play(["source": "catchup", "id": AnyCodable(item.channel?.id ?? item.id), "start": AnyCodable(item.now?.start ?? 0),
                                               "stop": AnyCodable(item.now?.stop ?? 0), "title": AnyCodable(item.displayTitle)])
         }
-        let night: [String: AnyCodable] = soundChanged && !item.isLive
+        var night: [String: AnyCodable] = soundChanged && !item.isLive
             ? ["nightMode": AnyCodable(nightMode), "boost": AnyCodable(audioBoost), "delayMs": AnyCodable(audioDelay), "startSeconds": AnyCodable(startAt)] : [:]
+        // Lets the server hand videos the Apple TV can't play as they are to VLC's player instead.
+        if UserDefaults.standard.object(forKey: "useVLC") as? Bool ?? true, appleOnlyFor != item.id { night["vlc"] = AnyCodable(true) }
         if item.type == "trailer" {
             var body: [String: AnyCodable] = ["source": AnyCodable(item.source ?? ""), "id": AnyCodable(item.id)]
             if let yt = item.trailerYt { body["trailerYt"] = AnyCodable(yt) }
@@ -631,15 +654,15 @@ final class PlayerModel: NSObject, ObservableObject {
             }
             if seg.type == "outro", let next = nextItem {
                 key = "next-\(next.id)"
-                actions.append(UIAction(title: "Next Episode", image: UIImage(systemName: "forward.end.fill")) { [weak self] _ in self?.playNext() })
+                actions.append(UIAction(title: "Next Episode", image: UIImage(systemName: "forward.end.fill")) { [weak self] _ in self?.autoInARow = 0; self?.playNext() })
             } else {
                 let title = ["intro": "Skip Intro", "outro": "Skip Credits", "recap": "Skip Recap", "preview": "Skip Preview", "commercial": "Skip Ad"][seg.type] ?? "Skip"
                 key = "skip-\(seg.start)"
-                actions.append(UIAction(title: title, image: UIImage(systemName: "forward.fill")) { [weak self] _ in self?.seek(to: seg.end) })
+                actions.append(UIAction(title: title, image: UIImage(systemName: "forward.fill")) { [weak self] _ in self?.autoInARow = 0; self?.seek(to: seg.end) })
             }
         } else if let next = nextItem, let dur = player?.currentItem?.duration.seconds, dur.isFinite, dur - t < 40, dur > 120 {
             key = "next-\(next.id)"
-            actions.append(UIAction(title: "Next Episode", image: UIImage(systemName: "forward.end.fill")) { [weak self] _ in self?.playNext() })
+            actions.append(UIAction(title: "Next Episode", image: UIImage(systemName: "forward.end.fill")) { [weak self] _ in self?.autoInARow = 0; self?.playNext() })
         }
         if key != shownActions {
             shownActions = key
@@ -667,28 +690,104 @@ final class PlayerModel: NSObject, ObservableObject {
             Task { try? await API.shared.send("/api/recordings/\(id)/watched", ["watched": true]) }
         }
         if nextItem != nil && (app?.prefs.autoPlayNext ?? true || !queue.isEmpty) {
-            playNext()
+            autoInARow += 1
+            let ask = UserDefaults.standard.object(forKey: "stillWatching") as? Bool ?? true
+            if ask && autoInARow >= 3 && item?.type == "episode" { askStillWatching() } else { playNext() }
         } else {
             close?()
         }
     }
 
+    /// Like Netflix: after three episodes in a row with nobody touching the remote, check before
+    /// carrying on, so a show doesn't play all night to an empty room.
+    private func askStillWatching() {
+        _vlc?.player.pause()
+        player?.pause()
+        askStillWatchingNow = true
+    }
+    func keepWatching() { askStillWatchingNow = false; autoInARow = 0; playNext() }
+
+    // MARK: VLC
+
+    private func startVLC(_ url: URL, headers: [String: String], start: Double) {
+        teardownPlayer()
+        hasPlayer = false
+        loading = false
+        vlcActive = true
+        lastReport = .distantPast
+        let subs = (info?.subtitles ?? []).compactMap { $0.url.flatMap { API.shared.url($0) } }
+        let v = vlc
+        v.onTick = { [weak self] t in self?.vlcTick(t) }
+        v.onEnd = { [weak self] in self?.finished() }
+        v.onFail = { [weak self] in
+            guard let self else { return }
+            // VLC couldn't play it either: try Apple's player (through the server) before giving up.
+            self.appleOnlyFor = self.item?.id
+            if let item = self.item { self.load(item, stream: self.stream, seekTo: v.time) }
+        }
+        v.open(url: url, headers: headers, start: start, subtitles: subs)
+        if !(item?.isLive ?? false) { report(event: "start") }
+    }
+
+    private func stopVLC() {
+        guard vlcActive else { return }
+        _vlc?.stop()
+        vlcActive = false
+    }
+
+    private func vlcTick(_ t: Double) {
+        if let seg = vlcSegment(at: t) {
+            let prefs = app?.prefs
+            let autoSkip = (seg.type == "intro" && prefs?.autoSkipIntro == true) || (seg.type == "outro" && prefs?.autoSkipCredits == true && nextItem == nil)
+            if autoSkip && !skippedSegments.contains(seg.start) { skippedSegments.insert(seg.start); vlc.seek(to: seg.end) }
+        }
+        if let item, !item.isLive, let len = _vlc?.length, len > 300 {
+            let key = PlayerModel.localKey(item)
+            if t > 30 && t < len - 120 { UserDefaults.standard.set(t, forKey: key) }
+        }
+        if Date().timeIntervalSince(lastReport) > 10 { report(event: "progress") }
+    }
+
+    func vlcSegment(at t: Double) -> Segment? { currentSegment(t) }
+    func skipTitle(_ seg: Segment) -> String {
+        ["intro": "Skip Intro", "outro": "Skip Credits", "recap": "Skip Recap", "preview": "Skip Preview", "commercial": "Skip Ad"][seg.type] ?? "Skip"
+    }
+    var hasNext: Bool { nextItem != nil }
+    func userNext() { autoInARow = 0; playNext() }
+    var vlcSubtitleLine: String? {
+        if let c = item?.channel { return item?.now?.title ?? c.name }
+        if let s = item?.seriesTitle { return [s, item?.episodeLabel].compactMap { $0 }.joined(separator: " · ") }
+        return nil
+    }
+    /// From the VLC menu: play this one with Apple's player (through the server) instead.
+    func leaveVLC() {
+        guard let item else { return }
+        appleOnlyFor = item.id
+        let at = _vlc?.time ?? 0
+        stopVLC()
+        load(item, stream: stream, seekTo: at)
+    }
+
     // MARK: Jellyfin progress
 
     private func report(event: String) {
-        guard isJellyfin, let item, let p = player, !inPreroll else { return }
+        guard isJellyfin, let item, !inPreroll else { return }
+        let secs: Double
+        let paused: Bool
+        if vlcActive, let v = _vlc { secs = v.time; paused = !v.playing }
+        else if let p = player { secs = p.currentTime().seconds + offset; paused = p.rate == 0 }
+        else { return }
         lastReport = Date()
-        let secs = p.currentTime().seconds + offset
         guard secs.isFinite else { return }
         let body: [String: AnyCodable] = [
-            "id": AnyCodable(item.id), "positionTicks": AnyCodable(Int(secs * 10_000_000)), "paused": AnyCodable(p.rate == 0),
+            "id": AnyCodable(item.id), "positionTicks": AnyCodable(Int(secs * 10_000_000)), "paused": AnyCodable(paused),
             "playSession": AnyCodable(info?.playSession ?? ""), "mediaSourceId": AnyCodable(info?.mediaSourceId ?? ""), "event": AnyCodable(event),
         ]
         Task { try? await API.shared.send("/api/jf/progress", body) }
     }
 
     private func reportStop() {
-        if player != nil { report(event: "stop") }
+        if player != nil || vlcActive { report(event: "stop") }
         if let s = info?.session { Task { try? await API.shared.send("/api/session/\(s)", method: "DELETE") } }
     }
 
@@ -1033,6 +1132,8 @@ final class PlayerModel: NSObject, ObservableObject {
                     self.npState = "playing"
                     self.liveKeepAlive(false)
                 } else if status == .paused, self.npState == "playing" {
+                    // A pause before the end means someone's there.
+                    if let it = pl.currentItem, it.duration.seconds.isFinite, it.duration.seconds - it.currentTime().seconds > 5 { self.autoInARow = 0 }
                     self.npState = "paused"
                     self.tellServer("pause")
                     self.liveKeepAlive(true)
@@ -1114,6 +1215,7 @@ final class PlayerModel: NSObject, ObservableObject {
         dropPrepared()
         reportStop()
         teardownPlayer()
+        _vlc?.stop()
         app?.homeVersion += 1
         // The Apple TV home screen's top row (Continue Watching) refreshes with where you stopped.
         TVTopShelfContentProvider.topShelfContentDidChange()
