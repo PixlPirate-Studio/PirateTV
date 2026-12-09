@@ -33,7 +33,6 @@ jobs:
           tar -xf "/tmp/$ARCHIVE" -C /tmp/vlckit
           rm -rf Frameworks/TVVLCKit.xcframework
           cp -R /tmp/vlckit/TVVLCKit-binary/TVVLCKit.xcframework Frameworks/
-          find Frameworks -type d -name dSYMs -prune -exec rm -rf {} +
       - name: Make the Xcode project
         working-directory: appletv
         run: PATH="/opt/homebrew/bin:/usr/local/bin:$PATH" xcodegen generate
