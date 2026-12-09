@@ -312,6 +312,8 @@ app.post('/api/jf/delete', wrap(async (req, res) => {
   jelly.clearBrowseCache();
   res.json({ ok: true });
 }));
+// The app's Refresh button: forget what's been kept for quick loading, so everything is fetched fresh.
+app.post('/api/refresh', (req, res) => { jelly.clearBrowseCache(); res.json({ ok: true }); });
 app.post('/api/jf/played', wrap(async (req, res) => { await jelly.setPlayed(req.body.id, req.body.played ?? true); jelly.clearBrowseCache(); res.json({ ok: true }); }));
 app.post('/api/jf/favorite', wrap(async (req, res) => { await jelly.setFavorite(req.body.id, req.body.favorite ?? true); jelly.clearBrowseCache(); res.json({ ok: true }); }));
 // Where each letter starts (A–Z jump bar on the Movies, Shows and Music pages).
