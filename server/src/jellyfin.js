@@ -21,10 +21,18 @@ function authHeader() {
 }
 
 export async function jf(pathAndQuery, opts = {}) {
-  const res = await fetch(base(cfg().url) + pathAndQuery, {
-    ...opts,
-    headers: { Authorization: authHeader(), 'Content-Type': 'application/json', ...(opts.headers || {}) },
-  });
+  let res;
+  // Jellyfin answers 503 ("not ready") while it's starting up or updating, and sometimes when it's
+  // very busy (a library scan). Wait a moment and ask again before giving up.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    res = await fetch(base(cfg().url) + pathAndQuery, {
+      ...opts,
+      headers: { Authorization: authHeader(), 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    });
+    if (![502, 503, 504].includes(res.status)) break;
+    await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+  }
+  if (res.status === 503) throw new Error("Jellyfin isn't ready (it's starting up, updating or very busy). Give it a minute and try again.");
   if (!res.ok) throw new Error(`Jellyfin said ${res.status} for ${pathAndQuery.split('?')[0]}`);
   const type = res.headers.get('content-type') || '';
   return type.includes('json') ? res.json() : res.text();
