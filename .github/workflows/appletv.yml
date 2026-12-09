@@ -12,7 +12,8 @@ jobs:
   build:
     # PirateTV is a public repository, so GitHub's Mac build computers are free and unlimited.
     # (Your MacBook runner could do it too, but its runner group doesn't allow public repositories.)
-    runs-on: macos-15
+    # GitHub has been short of Apple-chip Macs (jobs waited and were dropped), so this uses an Intel Mac.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - name: Clear out the last build
