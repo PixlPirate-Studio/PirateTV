@@ -181,6 +181,9 @@ struct ItemRow: View {
     var onRowFocus: (() -> Void)? = nil
     var onSelect: (MediaItem) -> Void
     @State private var focused: MediaItem?
+    @FocusState private var rowFocus: String?
+    /// The tile you were last on in this row (coming back to it, e.g. from a details page, keeps it).
+    @State private var lastOn: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -194,6 +197,7 @@ struct ItemRow: View {
                     LazyHStack(alignment: .center, spacing: style == .top10 ? 26 : 22) {
                         ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
                             tile(item, rank: i + 1)
+                                .focused($rowFocus, equals: item.id)
                                 .id(item.id)
                         }
                     }
@@ -206,6 +210,18 @@ struct ItemRow: View {
                 .onChange(of: focused?.id) { _, id in
                     guard let id, style == .expand || style == .top10 else { return }
                     withAnimation(.easeOut(duration: 0.3)) { proxy.scrollTo(id, anchor: UnitPoint(x: 0.04, y: 0.5)) }
+                }
+                // Moving down (or up) into a row starts at its first tile, not whichever tile
+                // happened to sit under the one you came from.
+                .onChange(of: rowFocus) { old, new in
+                    guard let new else { return }
+                    defer { lastOn = rowFocus }
+                    guard old == nil, new != lastOn, let first = items.first?.id, new != first else { return }
+                    proxy.scrollTo(first, anchor: .leading)
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 30_000_000)
+                        rowFocus = first
+                    }
                 }
             }
             if hasInfo {

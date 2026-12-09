@@ -121,12 +121,29 @@ struct TopBar: View {
     static let contentGap: CGFloat = 60
     @Binding var tab: String
     var focus: FocusState<String?>.Binding
+    @State private var spin = 0
     private let tabs: [(id: String, title: String)] = [("home", "Home"), ("shows", "Shows"), ("movies", "Movies"), ("mylist", "My List"), ("live", "Live TV"), ("music", "Music"), ("dvr", "DVR")]
 
     var body: some View {
         HStack(spacing: 0) {
             Spacer()
             HStack(spacing: 10) {
+                // Refresh: fetches everything fresh from the server (new movies, Continue Watching…).
+                Button {
+                    spin += 1
+                    Task {
+                        try? await API.shared.send("/api/refresh", [String: AnyCodable]())
+                        app.homeVersion += 1
+                        app.show("Refreshed")
+                    }
+                } label: {
+                    Image(systemName: "arrow.clockwise").font(.system(size: 24, weight: .medium))
+                        .rotationEffect(.degrees(Double(spin) * 360))
+                        .animation(.easeInOut(duration: 0.6), value: spin)
+                }
+                    .buttonStyle(TopTabStyle(selected: false))
+                    .focused(focus, equals: "refresh")
+                    .accessibilityLabel("Refresh")
                 Button { tab = "search" } label: { Image(systemName: "magnifyingglass").font(.system(size: 26, weight: .medium)) }
                     .buttonStyle(TopTabStyle(selected: tab == "search"))
                     .focused(focus, equals: "search")
