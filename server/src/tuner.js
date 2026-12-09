@@ -62,7 +62,7 @@ const UA_FILE = path.join(DIRS.cache, 'channel-players.json');
 // channelId -> the player name the provider accepted
 const uas = new Map(Object.entries((() => { try { return JSON.parse(fs.readFileSync(UA_FILE, 'utf8')); } catch { return {}; } })()));
 const badUa = new Map(); // channelId -> player names that stalled
-const uaFor = (ch) => (uas.has(ch.id) ? uas.get(ch.id) : getSettings().iptv.userAgent || DEFAULT_UA);
+export const uaFor = (ch) => (uas.has(ch.id) ? uas.get(ch.id) : getSettings().iptv.userAgent || DEFAULT_UA);
 function probeOnce(url, ua, ms) {
   return new Promise((resolve) => {
     execFile('ffprobe', ['-v', 'error', ...(ua ? ['-user_agent', ua] : []), '-analyzeduration', '2000000', '-probesize', '2000000',

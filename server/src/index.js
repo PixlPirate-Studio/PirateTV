@@ -467,6 +467,7 @@ app.post('/api/play', wrap(async (req, res) => {
   if (b.source === 'jellyfin') {
     const info = await jelly.playInfo(b.id, { audioIndex: b.audioIndex ?? null, burnSubtitleIndex: b.burnSubtitleIndex ?? null, startTicks: b.startTicks || 0 });
     if (!info.isAudio) trick.prepare(b.id, info.mediaSourceId); // scrubbing thumbnails, ready by the time the video loads
+    if (!b.vlc || wantsFx(b) || b.burnSubtitleIndex != null) delete info.vlc;
     if (wantsFx(b) && !info.isAudio) {
       // Night mode: PirateTV evens out the sound itself, starting where you are in the movie.
       const { url, auth } = jelly.connection();
@@ -490,6 +491,12 @@ app.post('/api/play', wrap(async (req, res) => {
     if (preview && canDirect(ch) && src?.type !== 'xtream') {
       tuner.learn(ch); // works out the channel's format in the background, for next time
       return res.json({ url: ch.url, live: true, direct: true, title: ch.name });
+    }
+    // The app's VLC player can play HEVC (and other formats the Apple TV can't) straight from the
+    // provider in about a second, so those channels skip the server entirely. (No rewind that way.)
+    const codec = tuner.codecOf(ch.id);
+    if (b.vlc && !preview && /^https?:\/\//i.test(ch.url) && ((codec && codec !== 'h264') || directChannels.has(ch.id) || /hevc|h265|x265/i.test(ch.url))) {
+      return res.json({ url: ch.url, live: true, title: ch.name, vlc: { url: ch.url, headers: { 'User-Agent': tuner.uaFor(ch) || 'VLC/3.0.21 LibVLC/3.0.21' } } });
     }
     if (directChannels.has(ch.id) && canDirect(ch)) return res.json({ url: ch.url, live: true, direct: true, title: ch.name });
     const t = tuner.acquire(ch.id, preview ? 'preview' : 'view');
@@ -556,8 +563,15 @@ app.post('/api/play', wrap(async (req, res) => {
       s.url = peek.url || s.url;
       if (peek.kind === 'hls') {
         // Playlists go through the cleaner (see /api/hlsfix), which also adds the site's headers.
+        const clean = `/api/hlsfix/list.m3u8?${hq(s.url, peek.headers || hdrs)}`;
+        if (b.vlc) return res.json(await extras({ url: clean, vlc: { url: clean } })); // VLC plays it as-is
         const sess = await sessions.start(selfUrl(`/api/hlsfix/list.m3u8?${hq(s.url, peek.headers || hdrs)}`, req));
         return res.json(await extras({ url: `/api/session/${sess.id}/index.m3u8`, session: sess.id }));
+      }
+      // A format the Apple TV can't play (MKV, WebM, FLV, AVI…): VLC plays the original instead of converting.
+      if (b.vlc) {
+        const raw = `/api/addonproxy?u=${encodeURIComponent(s.url)}&raw=1&h=${encodeURIComponent(JSON.stringify(peek.headers || hdrs))}`;
+        return res.json(await extras({ url: raw, vlc: { url: raw } }));
       }
       const sess = await sessions.start(s.url, { headers: Object.entries(peek.headers || hdrs).map(([k, v]) => `${k}: ${v}\r\n`).join('') });
       return res.json(await extras({ url: `/api/session/${sess.id}/index.m3u8`, session: sess.id }));
@@ -566,6 +580,7 @@ app.post('/api/play', wrap(async (req, res) => {
       const f = await torrent.prepare(s.infoHash, { fileIdx: s.fileIdx, sources: s.sources, filename: s.filename });
       const raw = `/api/torrent/${f.infoHash}/${f.fileIdx}`;
       if (f.mp4) return res.json(await extras({ url: raw, name: f.name }));
+      if (b.vlc) return res.json(await extras({ url: raw, name: f.name, vlc: { url: raw } })); // MKV etc. straight to VLC
       const sess = await sessions.start(selfUrl(raw, req));
       return res.json(await extras({ url: `/api/session/${sess.id}/index.m3u8`, session: sess.id, name: f.name }));
     }

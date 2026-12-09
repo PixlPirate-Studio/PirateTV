@@ -741,7 +741,21 @@ export async function playInfo(id, { audioIndex = null, burnSubtitleIndex = null
     const ids = await lookupIds(item).catch(() => null);
     if (ids?.imdb) segs = await intros.lookup({ imdb: ids.imdb, season: ids.season, episode: ids.episode, isMovie: !ids.isEpisode });
   }
+  // Would Jellyfin have to convert this for the Apple TV's own player? Then the app can use its
+  // VLC player on the original file instead (full quality, no waiting for Jellyfin to convert).
+  const video = streams.find((s) => s.Type === 'Video');
+  const defAudio = streams.find((s) => s.Type === 'Audio' && s.Index === (audioIndex ?? src.DefaultAudioStreamIndex)) || streams.find((s) => s.Type === 'Audio');
+  const vcodec = String(video?.Codec || '').toLowerCase();
+  const acodec = String(defAudio?.Codec || '').toLowerCase();
+  const dv7 = /dovi|dolby/i.test(String(video?.VideoRangeType || '')) && Number(video?.DvProfile) === 7;
+  const needsConvert = !isAudio && (
+    (vcodec && !['h264', 'hevc'].includes(vcodec)) || dv7
+    || (acodec && !['eac3', 'ac3', 'aac', 'alac', 'flac', 'mp3'].includes(acodec)));
+  const vlc = needsConvert
+    ? { url: `/api/jf/proxy/Videos/${id}/stream?${new URLSearchParams({ static: 'true', MediaSourceId: src.Id, PlaySessionId: playSession, DeviceId: DEVICE_ID })}`, why: `${vcodec}${dv7 ? ' (Dolby Vision 7)' : ''} / ${acodec}` }
+    : null;
   return {
+    vlc,
     url, playSession, mediaSourceId: src.Id, isAudio, subtitles, audio, segments: segs,
     startTicks, durationTicks: src.RunTimeTicks || item?.RunTimeTicks || 0,
     nextUp: item?.Type === 'Episode' ? await nextEpisode(item).catch(() => null) : null,
