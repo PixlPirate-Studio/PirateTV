@@ -12,6 +12,8 @@
     "node": ">=20"
   },
   "dependencies": {
+    "cheerio": "^1.2.0",
+    "crypto-js": "^4.2.0",
     "express": "^5.1.0",
     "sax": "^1.4.1",
     "webtorrent": "^3.0.21"

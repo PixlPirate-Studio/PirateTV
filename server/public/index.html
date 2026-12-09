@@ -6,49 +6,72 @@
 <title>PirateTV Server</title>
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
 <style>
-  :root { --bg:#0A0C10; --card:#11141C; --line:#1F2433; --text:#E8EAF0; --dim:#8A91A6; --accent:#A78BFA; --red:#E5484D; --green:#86EFAC; }
+  /* Dusk-style look: deep twilight background, quiet surfaces, no accent colour for state —
+     selection and buttons use white on dark, like Apple's own apps. */
+  :root { --bg:#090A0F; --card:#161824; --card2:#1D2030; --line:rgba(255,255,255,.08); --text:#F2F2F7; --dim:#8E95A8;
+          --accent:#F2F2F7; --red:#FF6B6B; --green:#30D158; --radius:18px; }
   * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 Inter, system-ui, -apple-system, sans-serif; }
-  header { display:flex; align-items:center; gap:24px; padding:16px 28px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
-  .logo { font-weight:800; font-size:24px; } .logo span { color:var(--accent); }
-  nav { display:flex; gap:6px; flex-wrap:wrap; }
-  nav button { background:none; border:0; color:var(--dim); font:inherit; font-weight:600; padding:10px 14px; border-radius:8px; cursor:pointer; }
-  nav button.on { background:#1C2130; color:#fff; }
-  main { max-width:1100px; margin:0 auto; padding:24px 20px 80px; }
-  section { display:none; } section.on { display:block; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px 20px; margin-bottom:16px; }
-  h2 { margin:0 0 4px; font-size:18px; } .hint { color:var(--dim); font-size:13px; margin:0 0 14px; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:12px; }
-  label { display:flex; flex-direction:column; gap:5px; font-size:13px; color:var(--dim); }
-  input, select { height:42px; border-radius:8px; border:1px solid #2A3042; background:#0A0C10; color:#fff; padding:0 12px; font:inherit; }
-  button.main { height:42px; padding:0 18px; border-radius:8px; border:0; background:var(--accent); color:#120A26; font-weight:700; cursor:pointer; }
-  button.ghost { height:36px; padding:0 12px; border-radius:8px; border:1px solid #2A3042; background:none; color:#fff; cursor:pointer; }
+  html { color-scheme: dark; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 -apple-system, "SF Pro Text", Inter, system-ui, sans-serif; -webkit-font-smoothing:antialiased; }
+  body::before { content:""; position:fixed; inset:0; pointer-events:none; z-index:-1;
+    background: radial-gradient(1200px 600px at 10% -10%, rgba(120,110,255,.10), transparent 60%), radial-gradient(900px 500px at 100% 0%, rgba(255,120,90,.06), transparent 60%); }
+  a { color:var(--text); }
+  header { position:sticky; top:0; z-index:10; display:flex; align-items:center; gap:24px; padding:14px 28px; flex-wrap:wrap;
+    background:rgba(9,10,15,.72); backdrop-filter:saturate(160%) blur(22px); -webkit-backdrop-filter:saturate(160%) blur(22px); border-bottom:1px solid var(--line); }
+  .logo { font-weight:800; font-size:22px; letter-spacing:-.02em; } .logo span { color:var(--dim); }
+  nav { display:flex; gap:4px; flex-wrap:wrap; background:rgba(255,255,255,.04); padding:4px; border-radius:999px; border:1px solid var(--line); }
+  nav button { background:none; border:0; color:var(--dim); font:inherit; font-weight:600; padding:8px 16px; border-radius:999px; cursor:pointer; transition:background .15s, color .15s; }
+  nav button:hover { color:var(--text); }
+  nav button.on { background:var(--text); color:#0B0C12; }
+  main { max-width:1180px; margin:0 auto; padding:32px 24px 90px; }
+  section { display:none; animation:fade .2s ease; } section.on { display:block; }
+  @keyframes fade { from { opacity:0; transform:translateY(4px); } to { opacity:1; transform:none; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:22px 24px; margin-bottom:18px; box-shadow:0 10px 30px rgba(0,0,0,.25); }
+  h2 { margin:0 0 6px; font-size:20px; font-weight:700; letter-spacing:-.01em; } h3 { font-weight:650; }
+  .hint { color:var(--dim); font-size:14px; margin:0 0 16px; max-width:820px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(250px, 1fr)); gap:14px; }
+  label { display:flex; flex-direction:column; gap:6px; font-size:13px; font-weight:500; color:var(--dim); }
+  input, select, textarea { height:44px; border-radius:12px; border:1px solid var(--line); background:rgba(255,255,255,.04); color:var(--text); padding:0 14px; font:inherit; transition:border-color .15s, background .15s; }
+  input:focus, select:focus, textarea:focus { outline:none; border-color:rgba(255,255,255,.35); background:rgba(255,255,255,.07); }
+  button.main { height:44px; padding:0 22px; border-radius:999px; border:0; background:var(--text); color:#0B0C12; font-weight:700; cursor:pointer; transition:transform .1s, opacity .15s; }
+  button.main:hover { opacity:.9; } button.main:active { transform:scale(.97); }
+  button.ghost { height:38px; padding:0 16px; border-radius:999px; border:1px solid var(--line); background:rgba(255,255,255,.05); color:var(--text); font-weight:600; cursor:pointer; transition:background .15s; }
+  button.ghost:hover { background:rgba(255,255,255,.1); }
+  button:disabled { opacity:.5; cursor:default; }
   .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
-  .pill { font-size:12px; font-weight:700; padding:3px 9px; border-radius:999px; border:1px solid currentColor; }
-  .ok { color:var(--green); } .bad { color:#FF9B9E; }
-  .list > div { display:flex; gap:12px; align-items:center; padding:10px 0; border-top:1px solid var(--line); }
+  .pill { font-size:12px; font-weight:700; padding:4px 10px; border-radius:999px; background:rgba(255,255,255,.07); border:1px solid var(--line); }
+  .ok { color:var(--green); } .bad { color:var(--red); }
+  .list > div { display:flex; gap:14px; align-items:center; padding:12px 4px; border-top:1px solid var(--line); }
   .list > div:first-child { border-top:0; }
   .grow { flex:1; min-width:0; } .sub { color:var(--dim); font-size:13px; }
+  details summary { list-style:none; } details summary::-webkit-details-marker { display:none; }
+  /* iOS-style switch */
+  .switch { position:relative; width:51px; height:31px; flex:none; display:inline-block; }
+  .switch input { opacity:0; width:0; height:0; position:absolute; }
+  .switch span { position:absolute; inset:0; background:rgba(255,255,255,.16); border-radius:999px; transition:background .2s; cursor:pointer; }
+  .switch span::after { content:""; position:absolute; top:2px; left:2px; width:27px; height:27px; border-radius:50%; background:#fff; transition:transform .2s; box-shadow:0 2px 6px rgba(0,0,0,.3); }
+  .switch input:checked + span { background:var(--green); }
+  .switch input:checked + span::after { transform:translateX(20px); }
   video { width:100%; aspect-ratio:16/9; background:#000; border-radius:12px; }
-  .chan { cursor:pointer; } .chan:hover { background:#161A24; }
-  .toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:#1C2130; padding:12px 18px; border-radius:10px; display:none; }
+  .chan { cursor:pointer; border-radius:12px; } .chan:hover { background:rgba(255,255,255,.05); }
+  .toast { position:fixed; bottom:28px; left:50%; transform:translateX(-50%); background:rgba(29,32,48,.9); backdrop-filter:blur(20px); -webkit-backdrop-filter:blur(20px); border:1px solid var(--line); padding:12px 22px; border-radius:999px; display:none; font-weight:600; box-shadow:0 12px 30px rgba(0,0,0,.4); z-index:20; }
   .frame-wrap { display:grid; grid-template-columns: minmax(280px, 420px) 1fr; gap:16px; align-items:start; }
   @media (max-width: 900px) { .frame-wrap { grid-template-columns: 1fr; } }
   .frame-preview { position:sticky; top:12px; }
   .pvbox { margin:12px auto 0; background:#000; border-radius:10px; overflow:hidden; position:relative; }
   .pvbox iframe { border:0; transform-origin:top left; position:absolute; left:0; top:0; }
   .themes { display:grid; grid-template-columns:repeat(auto-fill, minmax(118px, 1fr)); gap:10px; }
-  .theme { border:2px solid var(--line); border-radius:10px; padding:10px; cursor:pointer; text-align:center; background:#0A0C10; }
-  .theme.on { border-color:var(--accent); box-shadow:0 0 0 3px rgba(167,139,250,.25); }
+  .theme { border:2px solid var(--line); border-radius:14px; padding:10px; cursor:pointer; text-align:center; background:var(--card2); }
+  .theme.on { border-color:var(--text); box-shadow:0 0 0 3px rgba(255,255,255,.15); }
   .theme .sw { height:54px; border-radius:6px; display:flex; align-items:center; justify-content:center; font-size:17px; margin-bottom:6px; letter-spacing:.12em; }
   .checks { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:8px 16px; }
   .checks label { flex-direction:row; align-items:center; gap:8px; color:var(--text); font-size:14px; }
   .checks input { height:auto; }
   .media-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:14px; margin-top:14px; }
-  .mcard { background:#0A0C10; border:1px solid var(--line); border-radius:12px; overflow:hidden; display:flex; flex-direction:column; }
+  .mcard { background:var(--card2); border:1px solid var(--line); border-radius:16px; overflow:hidden; display:flex; flex-direction:column; }
   .mcard .thumb { aspect-ratio:2/3; background:#000; display:flex; align-items:center; justify-content:center; position:relative; }
   .mcard .thumb img, .mcard .thumb video { width:100%; height:100%; object-fit:cover; }
-  .mcard .tag { position:absolute; top:8px; left:8px; font-size:11px; font-weight:800; padding:2px 7px; border-radius:6px; background:var(--accent); color:#120A26; }
+  .mcard .tag { position:absolute; top:8px; left:8px; font-size:11px; font-weight:800; padding:3px 8px; border-radius:999px; background:rgba(0,0,0,.6); backdrop-filter:blur(10px); color:#fff; }
   .mcard .body { padding:10px; display:flex; flex-direction:column; gap:6px; }
   .mcard input { height:34px; font-size:13px; }
   .mcard .checks label { font-size:13px; }
@@ -160,6 +183,13 @@
       <div id="kodiCatalog" class="list"><div class="sub">Loading…</div></div>
       <details style="margin-top:14px"><summary class="sub" style="cursor:pointer">Add another Kodi repository</summary>
         <div class="row" style="margin-top:10px"><input id="kodiRepo" placeholder="https://…/addons.xml" style="flex:1"><button class="ghost" onclick="kodiAddRepo()">Add</button></div></details>
+    </div>
+    <div class="card"><h2>Nuvio providers</h2>
+      <p class="hint">Nuvio providers (the ones the Nuvio and StreamLah apps use) find more links for movies and shows. Paste a provider list's address (it ends in <b>manifest.json</b>); its providers' links then show up next to your add-ons when you pick something to watch. Needs a TMDB key (Settings › TMDB).</p>
+      <div class="row"><input id="nuvioRepo" placeholder="https://…/manifest.json" style="flex:1"><button class="main" onclick="nuvioAddRepo()">Add list</button></div>
+      <div id="nuvioRepos" class="list" style="margin-top:14px"></div>
+      <h3 style="margin-top:18px;font-size:15px">Providers</h3>
+      <div id="nuvioProviders" class="list"><div class="sub">Add a list to see its providers.</div></div>
     </div>
   </section>
 
@@ -374,7 +404,7 @@ async function load(tab) {
     if (tab === 'watch') renderChannels(await api('/api/channels'));
     if (tab === 'dvr') renderDvr(await api('/api/dvr'));
     if (tab === 'settings') { fillSettings(await api('/api/settings')); traktShow(await api('/api/trakt/status')); }
-    if (tab === 'addons') { renderAddons(await api('/api/addons')); loadKodi(); }
+    if (tab === 'addons') { renderAddons(await api('/api/addons')); loadKodi(); loadNuvio(); }
     if (tab === 'prerolls') renderPrerolls(await api('/api/prerolls'));
     if (tab === 'frame') await loadFrame();
     if (tab === 'automation') renderAutomation(await api('/api/nowplaying'), await api('/api/automation/webhooks'));
@@ -484,6 +514,44 @@ async function saveAll() {
   out.iptv = { ...(out.iptv || {}), extra: readExtraLists() };
   try { await api('/api/settings', { method: 'PUT', body: JSON.stringify(out) }); if (out.accessKey !== undefined) { KEY = out.accessKey; localStorage.setItem('ptvKey', KEY); } toast('Saved'); }
   catch (e) { toast(e.message); }
+}
+
+// ---- Nuvio providers ----
+async function loadNuvio() {
+  const st = await api('/api/settings');
+  const repos = st.nuvio?.repos || [];
+  $('nuvioRepos').innerHTML = repos.map((r, i) => `<div><div class="grow sub" style="word-break:break-all">${esc(r)}</div>
+    <button class="ghost" onclick="nuvioRemoveRepo(${i})">Remove</button></div>`).join('');
+  if (!repos.length) { $('nuvioProviders').innerHTML = '<div class="sub">Add a list to see its providers.</div>'; return; }
+  $('nuvioProviders').innerHTML = '<div class="sub">Loading…</div>';
+  try {
+    const list = await api('/api/nuvio/providers');
+    $('nuvioProviders').innerHTML = list.length ? list.map((p) => `<div>
+        ${p.logo ? `<img class="logo-sm" src="${esc(p.logo)}">` : ''}
+        <div class="grow"><b>${esc(p.name)}</b><div class="sub">${esc(p.description || p.types.join(', '))}</div></div>
+        <label class="switch"><input type="checkbox" ${p.enabled ? 'checked' : ''} onchange="nuvioToggle('${esc(p.id)}', this.checked)"><span></span></label></div>`).join('')
+      : '<div class="sub">These lists have no providers.</div>';
+  } catch (e) { $('nuvioProviders').innerHTML = `<div class="sub">${esc(e.message)}</div>`; }
+}
+async function nuvioAddRepo() {
+  const link = $('nuvioRepo').value.trim();
+  if (!link) return;
+  const st = await api('/api/settings');
+  const repos = [...new Set([...(st.nuvio?.repos || []), link])];
+  await api('/api/settings', { method: 'PUT', body: JSON.stringify({ nuvio: { repos } }) });
+  $('nuvioRepo').value = '';
+  toast('List added');
+  loadNuvio();
+}
+async function nuvioRemoveRepo(i) {
+  const st = await api('/api/settings');
+  const repos = (st.nuvio?.repos || []).filter((_, j) => j !== i);
+  await api('/api/settings', { method: 'PUT', body: JSON.stringify({ nuvio: { repos } }) });
+  loadNuvio();
+}
+async function nuvioToggle(id, enabled) {
+  await api('/api/nuvio/toggle', { method: 'POST', body: JSON.stringify({ id, enabled }) });
+  toast(enabled ? 'Turned on' : 'Turned off');
 }
 
 // ---- Kodi add-ons ----

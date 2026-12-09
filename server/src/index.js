@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { PORT, getSettings, saveSettings, getState, saveState } from './store.js';
 import * as iptv from './iptv.js';
+import * as nuvio from './nuvio.js';
 import * as tuner from './tuner.js';
 import * as dvr from './dvr.js';
 import * as jelly from './jellyfin.js';
@@ -448,7 +449,23 @@ app.get('/api/addons', wrap(async (req, res) => res.json(await addons.list())));
 app.post('/api/addons', wrap(async (req, res) => res.json(await addons.install(req.body.url))));
 app.delete('/api/addons', (req, res) => { addons.uninstall(req.query.url); res.json({ ok: true }); });
 app.get('/api/item/addon/:type/:id', wrap(async (req, res) => res.json(await addons.meta(req.params.type, req.params.id))));
-app.get('/api/streams/:type/:id', wrap(async (req, res) => res.json(await addons.streams(req.params.type, req.params.id))));
+app.get('/api/streams/:type/:id', wrap(async (req, res) => {
+  // Stremio add-ons and Nuvio providers, asked at the same time.
+  const [a, n] = await Promise.all([
+    addons.streams(req.params.type, req.params.id).catch(() => []),
+    nuvio.streams(req.params.type, req.params.id).catch(() => []),
+  ]);
+  res.json([...a, ...n]);
+}));
+// Nuvio providers: the list (from the provider lists you added) and switching one on or off.
+app.get('/api/nuvio/providers', wrap(async (req, res) => res.json(await nuvio.allProviders())));
+app.post('/api/nuvio/toggle', wrap(async (req, res) => {
+  const cfg = getSettings().nuvio || {};
+  const off = new Set(cfg.disabled || []);
+  if (req.body?.enabled === false) off.add(String(req.body.id)); else off.delete(String(req.body?.id));
+  saveSettings({ nuvio: { ...cfg, disabled: [...off] } });
+  res.json({ ok: true });
+}));
 
 // ---- playback ------------------------------------------------------------
 // The app asks "how do I play this?" and gets back one address it can hand to the player.

@@ -150,3 +150,11 @@ export async function upcoming() {
   const r = await get('/movie/upcoming', { region: 'US' });
   return (r.results || []).filter((x) => x.poster_path).map((x) => ({ ...toItem(x, 'movie', names), poster: img(x.poster_path, 'w780'), backdrop: img(x.backdrop_path, 'w1280'), release: x.release_date || null }));
 }
+
+/** TMDB's id for an IMDb id (tt…), for movies or shows. */
+export async function findByImdb(imdb, kind = 'movie') {
+  const r = await get(`/find/${imdb}`, { external_source: 'imdb_id' });
+  const hit = (kind === 'movie' ? r.movie_results : r.tv_results)?.[0] || r.movie_results?.[0] || r.tv_results?.[0]
+    || (r.tv_episode_results?.[0] && { id: r.tv_episode_results[0].show_id });
+  return hit?.id ? String(hit.id) : null;
+}
