@@ -8,7 +8,9 @@ struct GuideView: View {
     @State private var guide: GuideResponse?
     @State private var error: String?
     @State private var filter = "All"
-    @State private var list = "all"           // which channel list ("all" = every list)
+    // Which channel list ("all" = every list). Remembered, and the player's channel strip and
+    // channel up/down stay within it.
+    @AppStorage("liveList") private var list = "all"
     @State private var inGrid: String?
     @FocusState private var channelFocus: String?
     @State private var stayOn: String?        // the guide cell you're on (nil = you're up on the tabs/buttons)

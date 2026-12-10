@@ -146,7 +146,18 @@ final class PlayerModel: NSObject, ObservableObject {
     /// Episodes that started on their own, one after another, with no pause or button press in between.
     private var autoInARow = 0
     private var favoriteChannels: [Channel] { channels.filter(\.favorite) }
-    private var channels: [Channel] = []   // the guide's channels, in order, for channel up/down
+    /// The guide's channels, in order, for channel up/down and the strip under the controls —
+    /// only from the list picked above the guide (all of them when that's "All Lists").
+    private var channels: [Channel] {
+        get {
+            let list = UserDefaults.standard.string(forKey: "liveList") ?? "all"
+            let inList = list == "all" ? allChannels : allChannels.filter { ($0.source ?? "main") == list }
+            return inList.isEmpty ? allChannels : inList
+        }
+        set { allChannels = newValue }
+    }
+    private var allChannels: [Channel] = []
+    private var pausedAt: Date?
     @Published private(set) var recordingChannel: String?  // live channel you pressed Record on
     var isRecordingThis: Bool { recordingChannel != nil && recordingChannel == item?.channel?.id }
     /// The red REC badge shows for a few seconds when a recording starts, then gets out of the way.
@@ -1568,7 +1579,15 @@ extension PlayerModel {
 
     func togglePause() {
         guard let p = player else { return }
-        if p.rate == 0 { p.play() } else { p.pause() }
+        if p.rate == 0 {
+            p.play()
+            // Live TV kept going while paused: you're now that much behind (the Live button shows).
+            if let at = pausedAt, usesLiveControls { liveBehind += Date().timeIntervalSince(at) }
+            pausedAt = nil
+        } else {
+            p.pause()
+            pausedAt = Date()
+        }
         objectWillChange.send()
     }
 
@@ -1576,6 +1595,7 @@ extension PlayerModel {
         guard let p = player, let end = p.currentItem?.seekableTimeRanges.last?.timeRangeValue.end else { return }
         p.seek(to: end) { _ in p.play() }
         liveBehind = 0
+        pausedAt = nil
     }
 
     func skip(_ seconds: Double) {
@@ -1762,6 +1782,11 @@ struct LiveControls: View {
                     .buttonStyle(LivePillStyle())
                 Button { model.skip(10); scheduleHide() } label: { Image(systemName: "goforward.10") }
                     .buttonStyle(LivePillStyle())
+                // Back to what's on right now (after pausing or rewinding).
+                Button { model.goLive(); scheduleHide() } label: {
+                    Label(model.liveBehind > 15 ? "Go Live" : "Live", systemImage: "dot.radiowaves.left.and.right")
+                }
+                .buttonStyle(LivePillStyle(tint: Theme.live))
                 Menu {
                     ForEach(Array(model.liveCaptionChoices.enumerated()), id: \.offset) { _, c in
                         Button { c.pick(); scheduleHide() } label: { if c.on { Label(c.title, systemImage: "checkmark") } else { Text(c.title) } }
@@ -1781,10 +1806,6 @@ struct LiveControls: View {
                     Label(model.isFavoriteChannel ? "Favorite" : "Add to Favorites", systemImage: model.isFavoriteChannel ? "star.fill" : "star")
                 }
                 .buttonStyle(LivePillStyle())
-                if model.liveBehind > 15 {
-                    Button { model.goLive(); scheduleHide() } label: { Label("Go Live", systemImage: "dot.radiowaves.left.and.right") }
-                        .buttonStyle(LivePillStyle(tint: Theme.live))
-                }
                 progress
             }
             .focusSection()
