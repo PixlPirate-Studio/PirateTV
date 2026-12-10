@@ -182,8 +182,6 @@ struct ItemRow: View {
     var onSelect: (MediaItem) -> Void
     @State private var focused: MediaItem?
     @FocusState private var rowFocus: String?
-    /// The tile you were last on in this row (coming back to it, e.g. from a details page, keeps it).
-    @State private var lastOn: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -211,18 +209,9 @@ struct ItemRow: View {
                     guard let id, style == .expand || style == .top10 else { return }
                     withAnimation(.easeOut(duration: 0.3)) { proxy.scrollTo(id, anchor: UnitPoint(x: 0.04, y: 0.5)) }
                 }
-                // Moving down (or up) into a row starts at its first tile, not whichever tile
-                // happened to sit under the one you came from.
-                .onChange(of: rowFocus) { old, new in
-                    guard let new else { return }
-                    defer { lastOn = rowFocus }
-                    guard old == nil, new != lastOn, let first = items.first?.id, new != first else { return }
-                    proxy.scrollTo(first, anchor: .leading)
-                    Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: 30_000_000)
-                        rowFocus = first
-                    }
-                }
+                // Moving down (or up) into a row starts at its first tile. (Done by the Apple TV's own
+                // focus system; the earlier way, moving focus by hand, could leave the row stuck.)
+                .defaultFocus($rowFocus, items.first?.id, priority: .userInitiated)
             }
             if hasInfo {
                 // Always the same height (filled in only for the tile you're on), so rows never
