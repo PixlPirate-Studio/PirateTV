@@ -124,11 +124,11 @@ async function buildRows({ max = 6 } = {}) {
   const out = [];
   await Promise.all(addonUrls().map(async (url, ai) => {
     const b = addonBase(url);
-    // The built-in Cinemeta lists only go on the Add-ons tab, not Home.
-    if (b === CINEMETA && max <= 6) return;
     let m;
     try { m = await manifest(b); } catch { return; }
-    const cats = (m.catalogs || []).filter((c) => !(c.extra || []).some((e) => e.isRequired) && !(c.extraRequired || []).length);
+    let cats = (m.catalogs || []).filter((c) => !(c.extra || []).some((e) => e.isRequired) && !(c.extraRequired || []).length);
+    // From the built-in Cinemeta, Home gets just its Popular Movies and Popular Shows.
+    if (b === CINEMETA && max <= 6) cats = cats.filter((c) => c.id === 'top');
     // Home shows a few lists per add-on: take movies and shows evenly (many add-ons list all their
     // show catalogs first, which used to push the movie ones off the end).
     const pick = (() => {

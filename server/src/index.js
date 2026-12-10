@@ -1048,9 +1048,19 @@ app.put('/api/rows/:page', (req, res) => {
 // Movies and Shows pages: their own banner and rows, like Netflix's tabs.
 app.get('/api/browse/:kind', wrap(async (req, res) => {
   const kind = req.params.kind === 'shows' ? 'shows' : 'movies';
-  const [billboard, browse] = await Promise.all([bannerFor(kind, []), jelly.browse(kind)]);
-  if (req.query.options === '1') return res.json(rowOptions(kind, browse.rows));
-  res.json({ billboard: jelly.addRankBadges(billboard, browse.ranks), rows: visibleRows(kind, browse.rows) });
+  const [billboard, browse, addonRaw] = await Promise.all([
+    bannerFor(kind, []), jelly.browse(kind),
+    // Add-on lists of this kind (Popular Movies, Trending Shows…) go under your own rows.
+    Promise.race([addons.rows({ max: 40 }), new Promise((r) => setTimeout(() => r([]), 4000))]).catch(() => []),
+  ]);
+  const type = kind === 'shows' ? 'series' : 'movie';
+  const hiddenIds = new Set(getState().hiddenItems.map((h) => h.id));
+  const addonRows = addonRaw
+    .map((r) => ({ ...r, style: 'expand', items: r.items.filter((i) => i.type === type && !hiddenIds.has(i.id)) }))
+    .filter((r) => r.items.length >= 4);
+  const rows = [...browse.rows, ...addonRows];
+  if (req.query.options === '1') return res.json(rowOptions(kind, rows));
+  res.json({ billboard: jelly.addRankBadges(billboard, browse.ranks), rows: visibleRows(kind, rows) });
 }));
 
 app.get('/api/mylist', wrap(async (req, res) => res.json(jelly.configured() ? await jelly.myList(req.query.kind || 'home', 200) : [])));
