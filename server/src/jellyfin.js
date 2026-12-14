@@ -927,3 +927,57 @@ export async function passThrough(req, res, jfPath) {
   if (!up.body) return res.end();
   Readable.fromWeb(up.body).on('error', () => res.end()).pipe(res);
 }
+
+// ---- Double Feature and the theme of the week (Home rows from your own movies) ----------
+const THEMES = [
+  { title: 'Space Week', genres: ['Science Fiction', 'Sci-Fi'] },
+  { title: 'Monster Week', genres: ['Horror'] },
+  { title: 'Laugh Week', genres: ['Comedy'] },
+  { title: 'Edge of Your Seat', genres: ['Thriller'] },
+  { title: 'Animation Week', genres: ['Animation'] },
+  { title: 'Based on True Stories', genres: ['History', 'Documentary'] },
+  { title: 'Romance Week', genres: ['Romance'] },
+  { title: 'Action Week', genres: ['Action'] },
+  { title: 'Whodunit Week', genres: ['Mystery'] },
+  { title: 'Family Movie Week', genres: ['Family'] },
+  { title: 'Fantasy Week', genres: ['Fantasy'] },
+  { title: 'Crime Week', genres: ['Crime'] },
+  { title: 'Adventure Week', genres: ['Adventure'] },
+  { title: 'War Stories', genres: ['War'] },
+  { title: 'Western Week', genres: ['Western'] },
+];
+// The same picks all day (or all week for the theme), different the next.
+function seeded(seed) { let x = seed % 2147483647 || 1; return () => (x = (x * 16807) % 2147483647) / 2147483647; }
+const dayNumber = () => Math.floor((Date.now() - new Date().getTimezoneOffset() * 60e3) / 86400e3);
+
+/** Rows: "Tonight's Double Feature" (two of your movies that go together) and "This Week: …". */
+export async function curatedRows() {
+  return cached(`curated:${dayNumber()}`, 6 * 3600e3, async () => {
+    const hidden = hiddenSet();
+    const movies = (await items('IncludeItemTypes=Movie&Recursive=true&SortBy=SortName&Limit=3000')).filter((m) => !hidden.has(m.id));
+    if (movies.length < 6) return [];
+    const rows = [];
+    // Double Feature: an unwatched movie, plus another that shares the most genres with it.
+    const rand = seeded(dayNumber() * 7919);
+    const fresh = movies.filter((m) => !m.played && m.genres?.length);
+    if (fresh.length >= 2) {
+      const a = fresh[Math.floor(rand() * fresh.length)];
+      const score = (m) => m.genres.filter((g) => a.genres.includes(g)).length * 10 + (m.year && a.year ? -Math.abs(m.year - a.year) / 10 : 0);
+      const b = fresh.filter((m) => m.id !== a.id).sort((x, y) => score(y) - score(x))[0];
+      if (b && score(b) > 0) {
+        const shared = a.genres.filter((g) => b.genres.includes(g))[0];
+        rows.push({ id: 'double-feature', title: "Tonight's Double Feature", subtitle: shared ? `Two ${shared.toLowerCase()} films that go together` : 'Two films that go together', style: 'wide', items: [a, b] });
+      }
+    }
+    // Theme of the week: rotates every Monday through themes you have enough movies for.
+    const week = Math.floor((dayNumber() + 3) / 7);
+    const usable = THEMES.map((t) => ({ ...t, list: movies.filter((m) => m.genres?.some((g) => t.genres.includes(g))) })).filter((t) => t.list.length >= 8);
+    if (usable.length) {
+      const t = usable[week % usable.length];
+      const r = seeded(week * 104729);
+      const list = [...t.list].sort(() => r() - 0.5).sort((x, y) => (x.played ? 1 : 0) - (y.played ? 1 : 0)).slice(0, 30);
+      rows.push({ id: 'theme-week', title: `This Week: ${t.title}`, subtitle: 'A new theme every Monday, from your movies', style: 'expand', items: list });
+    }
+    return rows;
+  });
+}

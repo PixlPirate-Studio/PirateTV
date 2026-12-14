@@ -313,6 +313,38 @@ app.post('/api/jf/delete', wrap(async (req, res) => {
   jelly.clearBrowseCache();
   res.json({ ok: true });
 }));
+// ---- Watch Party: two Apple TVs watching the same thing in step -------------------------
+// The one that starts it (the host) tells the server where it is every couple of seconds;
+// the others follow. A party ends when the host stops or goes quiet for a minute.
+const parties = new Map(); // code -> { code, item, stream, position, paused, at, host }
+const partyNow = (p) => ({ ...p, position: p.paused ? p.position : p.position + (Date.now() - p.at) / 1000 });
+function liveParties() {
+  for (const [c, p] of parties) if (Date.now() - p.at > 60e3) parties.delete(c);
+  return [...parties.values()];
+}
+app.post('/api/party/start', (req, res) => {
+  const b = req.body || {};
+  if (!b.item?.id) return res.status(400).json({ error: 'Nothing to watch' });
+  const code = String(Math.floor(1000 + Math.random() * 9000));
+  parties.set(code, { code, item: b.item, stream: b.stream || null, position: Number(b.position) || 0, paused: !!b.paused, at: Date.now(), host: String(b.host || '') });
+  res.json({ code });
+});
+app.post('/api/party/:code/state', (req, res) => {
+  const p = parties.get(req.params.code);
+  if (!p) return res.status(404).json({ error: 'That Watch Party has ended' });
+  const b = req.body || {};
+  Object.assign(p, { position: Number(b.position) || 0, paused: !!b.paused, at: Date.now() });
+  if (b.item?.id) { p.item = b.item; p.stream = b.stream || null; }
+  res.json({ ok: true });
+});
+app.get('/api/party/:code', (req, res) => {
+  liveParties();
+  const p = parties.get(req.params.code);
+  if (!p) return res.status(404).json({ error: 'That Watch Party has ended' });
+  res.json(partyNow(p));
+});
+app.post('/api/party/:code/end', (req, res) => { parties.delete(req.params.code); res.json({ ok: true }); });
+
 // The app's Refresh button: forget what's been kept for quick loading, so everything is fetched fresh.
 app.post('/api/refresh', (req, res) => { jelly.clearBrowseCache(); res.json({ ok: true }); });
 app.post('/api/jf/played', wrap(async (req, res) => { await jelly.setPlayed(req.body.id, req.body.played ?? true); jelly.clearBrowseCache(); res.json({ ok: true }); }));
@@ -474,8 +506,8 @@ app.post('/api/nuvio/toggle', wrap(async (req, res) => {
 // The app asks "how do I play this?" and gets back one address it can hand to the player.
 
 // Sound changes asked for by the app (Night Mode, Volume Boost, Audio Delay): played through the server.
-const audioFx = (b) => ({ night: !!b.nightMode, boost: Number(b.boost) || 0, delayMs: Number(b.delayMs) || 0 });
-const wantsFx = (b) => { const f = audioFx(b); return f.night || f.boost > 0 || f.delayMs !== 0; };
+const audioFx = (b) => ({ night: !!b.nightMode, boost: Number(b.boost) || 0, delayMs: Number(b.delayMs) || 0, dialogue: !!b.dialogue });
+const wantsFx = (b) => { const f = audioFx(b); return f.night || f.dialogue || f.boost > 0 || f.delayMs !== 0; };
 
 const directChannels = new Set(); // live channels played straight from the provider (until restart)
 // The Apple TV can play a channel's own link only when it's an HLS link in H.264. (HEVC in those
@@ -982,6 +1014,12 @@ app.get('/api/home', wrap(async (req, res) => {
   if (favs.length) extra.push({ id: 'fav-live', title: 'Live Now on Your Channels', style: 'live', items: favs.map(liveSlide) });
   if (recs.length) extra.push({ id: 'recordings', title: 'Your Recordings', style: 'wide', items: recs });
   rows.splice(Math.min(3, rows.length), 0, ...extra);
+  // A Watch Party going on another Apple TV: join it from the top of Home.
+  const partyRow = liveParties().map((p) => ({ ...p.item, party: p.code, partyHost: p.host, overview: `Watch Party · started on another Apple TV · click to join` }));
+  if (partyRow.length) rows.unshift({ id: 'watch-party', title: 'Join the Watch Party', style: 'wide', items: partyRow });
+  // Tonight's Double Feature and the theme of the week, from your own movies.
+  const curated = jelly.configured() ? await jelly.curatedRows().catch(() => []) : [];
+  rows.splice(Math.min(3 + extra.length, rows.length), 0, ...curated);
   const newMusic = music.recentAlbums(24);
   if (newMusic.length) rows.push({ id: 'music', title: 'Recently Added Music', style: 'square', items: newMusic });
   rows.push(...addonRows.map((r) => ({ ...r, style: 'expand' })));
@@ -1017,7 +1055,7 @@ function visibleRows(page, rows) {
 }
 // Rows that can appear on a page (including ones that happen to be empty right now), and whether they're hidden.
 const USUAL_ROWS = {
-  home: [['continue', 'Continue Watching'], ['nextup', 'Next Up'], ['mylist', 'My List'], ['trakt-watchlist', 'From Your Trakt Watchlist'], ['fav-live', 'Live Now on Your Channels'], ['recordings', 'Your Recordings'], ['new', 'New on PirateTV'], ['top-shows', 'Top 10 TV Shows'], ['top-movies', 'Top 10 Movies'], ['because', 'Because You Watched…'], ['again', 'Watch It Again'], ['acclaimed', 'Critically Acclaimed'], ['music', 'Recently Added Music'], ['downloads', 'Coming to Your Server']],
+  home: [['continue', 'Continue Watching'], ['nextup', 'Next Up'], ['mylist', 'My List'], ['trakt-watchlist', 'From Your Trakt Watchlist'], ['fav-live', 'Live Now on Your Channels'], ['recordings', 'Your Recordings'], ['double-feature', "Tonight's Double Feature"], ['theme-week', 'This Week: (theme)'], ['new', 'New on PirateTV'], ['top-shows', 'Top 10 TV Shows'], ['top-movies', 'Top 10 Movies'], ['because', 'Because You Watched…'], ['again', 'Watch It Again'], ['acclaimed', 'Critically Acclaimed'], ['music', 'Recently Added Music'], ['downloads', 'Coming to Your Server']],
   movies: [['continue', 'Continue Watching'], ['mylist', 'My List'], ['new', 'New Movies'], ['top', 'Top 10 Movies'], ['because', 'Because You Watched…'], ['again', 'Watch It Again'], ['acclaimed', 'Critically Acclaimed'], ['collections', 'Collections']],
   shows: [['continue', 'Continue Watching'], ['nextup', 'Next Up'], ['mylist', 'My List'], ['new', 'New TV Shows'], ['top', 'Top 10 TV Shows'], ['because', 'Because You Watched…'], ['again', 'Watch It Again'], ['acclaimed', 'Critically Acclaimed']],
   addons: [],

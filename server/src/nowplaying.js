@@ -8,7 +8,8 @@
 import crypto from 'node:crypto';
 import { getSettings, saveSettings } from './store.js';
 
-const EVENTS = ['play', 'pause', 'resume', 'stop'];
+// credits: the end credits started (a good moment to bring the lights back up).
+const EVENTS = ['play', 'pause', 'resume', 'stop', 'credits'];
 let current = { state: 'stopped', at: Date.now(), item: null, position: 0, duration: 0 };
 let baseUrl = ''; // http://192.168.0.185:8790, learned from the app's requests
 const lastResults = new Map(); // webhook id -> "200 OK at 9:41 PM"
@@ -61,7 +62,7 @@ export function report(body, host) {
   const { event, item, position = 0, duration = 0, preroll = false } = body || {};
   if (![...EVENTS, 'progress'].includes(event)) throw new Error('Unknown event');
   const before = current.state;
-  const state = event === 'pause' ? 'paused' : event === 'stop' ? 'stopped' : 'playing';
+  const state = event === 'pause' ? 'paused' : event === 'stop' ? 'stopped' : 'playing'; // credits: still playing
   current = { state, at: Date.now(), item: item || current.item, position: Number(position) || 0, duration: Number(duration) || 0, preroll };
   // A heartbeat that finds things already playing just updates the time; anything else may fire hooks.
   if (event === 'progress') {

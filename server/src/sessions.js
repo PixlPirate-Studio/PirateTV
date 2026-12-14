@@ -30,11 +30,15 @@ function probe(url, headers = '') {
 
 // headers: extra request headers (like Jellyfin's sign-in); nightMode: evened-out sound with clearer voices.
 // The sound changes PirateTV can make: night mode, volume boost (+% louder) and delay (ms; + = later).
-export function audioFilter({ night = false, boost = 0, delayMs = 0 } = {}) {
+// Dialogue Boost: pulls voices forward (from the centre of the mix) so speech is easy to follow
+// without turning up the explosions.
+export const DIALOGUE = 'aformat=channel_layouts=stereo,dialoguenhance=original=0.8:enhance=2.2:voice=6,equalizer=f=2000:t=q:w=1.4:g=2.5,alimiter=limit=0.95';
+export function audioFilter({ night = false, boost = 0, delayMs = 0, dialogue = false } = {}) {
   const f = [];
   const d = Math.round(Number(delayMs) || 0);
   if (d > 0) f.push(`adelay=${d}:all=1`);
   if (d < 0) f.push(`atrim=start=${(-d / 1000).toFixed(3)}`, 'asetpts=PTS-STARTPTS');
+  if (dialogue) f.push(DIALOGUE);
   if (night) f.push(NIGHT_MODE);
   const g = 1 + Math.max(0, Math.min(300, Number(boost) || 0)) / 100;
   if (g > 1) f.push(`volume=${g.toFixed(2)}`, 'alimiter=limit=0.97');
