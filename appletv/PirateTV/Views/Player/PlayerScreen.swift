@@ -143,6 +143,7 @@ final class PlayerModel: NSObject, ObservableObject {
     private var lastReport = Date.distantPast
     private var shownActions = ""
     private var skippedSegments = Set<Double>()
+    private var creditsSent = false
     /// Episodes that started on their own, one after another, with no pause or button press in between.
     private var autoInARow = 0
     private var favoriteChannels: [Channel] { channels.filter(\.favorite) }
@@ -228,6 +229,15 @@ final class PlayerModel: NSObject, ObservableObject {
 
     func start(_ req: PlayRequest) {
         queue = req.queue.filter { $0.id != req.item.id }
+        if let code = req.party {
+            // Joining a Watch Party: start where the host is, then follow along.
+            Task {
+                let at = (try? await API.shared.get("/api/party/\(code)", as: PartyState.self))?.position ?? 0
+                load(req.item, stream: req.stream, seekTo: at)
+                followParty(code)
+            }
+            return
+        }
         Task {
             // Where you left off: ask "Resume or Start Over?" (or just do one, per Settings).
             let saved = await savedPosition(req.item)
@@ -268,11 +278,13 @@ final class PlayerModel: NSObject, ObservableObject {
     @Published var resumeAsk: ResumeAsk?
     @Published var liveBehind: Double = 0   // seconds behind live (after pausing or rewinding live TV)
     @Published var nightMode = UserDefaults.standard.bool(forKey: "nightMode")
+    /// Dialogue Boost: voices pulled forward so speech is easy to follow. Remembered, like Night Mode.
+    @Published var dialogueBoost = UserDefaults.standard.bool(forKey: "dialogueBoost")
     /// Volume Boost: how much louder (+50 … +300 %). Just for this video, like Infuse (so nothing stays boosted).
     @Published var audioBoost = 0
     /// Audio Delay in milliseconds (+ = sound later, − = sound earlier). Kept while this player is open.
     @Published var audioDelay = 0
-    private var soundChanged: Bool { nightMode || audioBoost > 0 || audioDelay != 0 }
+    private var soundChanged: Bool { nightMode || dialogueBoost || audioBoost > 0 || audioDelay != 0 }
 
     /// Things that aren't in Jellyfin (add-on streams, recordings…) remember their spot on the Apple TV.
     private var remembersLocally: Bool {
@@ -384,6 +396,7 @@ final class PlayerModel: NSObject, ObservableObject {
         guard soundChanged, let item, !item.isLive else { return false }
         let at = max(position ?? 0, lastStart)
         nightMode = false; UserDefaults.standard.set(false, forKey: "nightMode")
+        dialogueBoost = false; UserDefaults.standard.set(false, forKey: "dialogueBoost")
         audioBoost = 0
         audioDelay = 0
         app?.show("This video couldn't play with the sound changes, so they're off")
@@ -406,6 +419,7 @@ final class PlayerModel: NSObject, ObservableObject {
         loading = true
         loadingText = stream?.kind == "torrent" ? "Finding people sharing this…" : newItem.isLive ? "Tuning \(newItem.channel?.name ?? "channel")…" : "Loading…"
         skippedSegments = []
+        creditsSent = false
         // Ready from the preroll: carry straight on with it.
         if let pr = prepared, pr.id == newItem.id, pr.info.vlc == nil, (seekTo ?? 0) == 0, audioIndex == nil, burnSubtitle == nil, let url = API.shared.url(pr.info.url) {
             stopVLC()
@@ -446,7 +460,7 @@ final class PlayerModel: NSObject, ObservableObject {
                                               "stop": AnyCodable(item.now?.stop ?? 0), "title": AnyCodable(item.displayTitle)])
         }
         var night: [String: AnyCodable] = soundChanged && !item.isLive
-            ? ["nightMode": AnyCodable(nightMode), "boost": AnyCodable(audioBoost), "delayMs": AnyCodable(audioDelay), "startSeconds": AnyCodable(startAt)] : [:]
+            ? ["nightMode": AnyCodable(nightMode), "dialogue": AnyCodable(dialogueBoost), "boost": AnyCodable(audioBoost), "delayMs": AnyCodable(audioDelay), "startSeconds": AnyCodable(startAt)] : [:]
         // Lets the server hand videos the Apple TV can't play as they are to VLC's player instead.
         if UserDefaults.standard.object(forKey: "useVLC") as? Bool ?? true, appleOnlyFor != item.id { night["vlc"] = AnyCodable(true) }
         if item.type == "trailer" {
@@ -639,6 +653,7 @@ final class PlayerModel: NSObject, ObservableObject {
             let behind = max(0, end - raw)
             if abs(behind - liveBehind) > 1 { liveBehind = behind }
         }
+        checkCredits(t, length: player?.currentItem?.duration.seconds ?? 0)
         subtitles.update(time: t)
         if info?.isAudio == true { lyrics.update(time: t) }
         updateContextualActions(t)
@@ -718,6 +733,80 @@ final class PlayerModel: NSObject, ObservableObject {
     }
     func keepWatching() { askStillWatchingNow = false; autoInARow = 0; playNext() }
 
+    // MARK: Watch Party
+
+    struct PartyState: Decodable { let code: String; let item: MediaItem; let stream: StreamOption?; let position: Double; let paused: Bool }
+    @Published private(set) var partyCode: String?
+    private(set) var partyIsHost = false
+    private var partyTask: Task<Void, Never>?
+    static let deviceId: String = {
+        if let id = UserDefaults.standard.string(forKey: "deviceId") { return id }
+        let id = UUID().uuidString; UserDefaults.standard.set(id, forKey: "deviceId"); return id
+    }()
+
+    private var nowPosition: Double { vlcActive ? (_vlc?.time ?? 0) : (position ?? 0) }
+    private var nowPaused: Bool { vlcActive ? !(_vlc?.playing ?? false) : (player?.rate ?? 0) == 0 }
+
+    func startParty() {
+        guard let item else { return }
+        Task {
+            struct R: Decodable { let code: String }
+            let body: [String: AnyCodable] = ["item": AnyCodable(item), "stream": AnyCodable(stream), "position": AnyCodable(nowPosition),
+                                              "paused": AnyCodable(nowPaused), "host": AnyCodable(PlayerModel.deviceId)]
+            guard let r = try? await API.shared.post("/api/party/start", body, as: R.self) else { app?.show("Couldn't start a Watch Party"); return }
+            partyCode = r.code
+            partyIsHost = true
+            UserDefaults.standard.set(r.code, forKey: "hostingParty")
+            app?.show("Watch Party started — on the other Apple TV, pick it at the top of Home")
+            buildMenus()
+            partyTask?.cancel()
+            partyTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    guard let self, let code = self.partyCode else { return }
+                    let body: [String: AnyCodable] = ["position": AnyCodable(self.nowPosition), "paused": AnyCodable(self.nowPaused),
+                                                      "item": AnyCodable(self.item), "stream": AnyCodable(self.stream)]
+                    try? await API.shared.send("/api/party/\(code)/state", body)
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                }
+            }
+        }
+    }
+
+    func endParty() {
+        partyTask?.cancel()
+        if let code = partyCode, partyIsHost { Task { try? await API.shared.send("/api/party/\(code)/end", [String: AnyCodable]()) } }
+        UserDefaults.standard.removeObject(forKey: "hostingParty")
+        partyCode = nil
+        partyIsHost = false
+        buildMenus()
+    }
+
+    /// The other Apple TV: every 2 seconds, match the host (same title, same spot, paused or playing).
+    private func followParty(_ code: String) {
+        partyCode = code
+        partyIsHost = false
+        partyTask?.cancel()
+        partyTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard let self else { return }
+                guard let st = try? await API.shared.get("/api/party/\(code)", as: PartyState.self) else {
+                    self.app?.show("The Watch Party has ended")
+                    self.partyCode = nil
+                    return
+                }
+                if st.item.id != self.item?.id { self.load(st.item, stream: st.stream, seekTo: st.position); continue }
+                if self.loading { continue }
+                if abs(st.position - self.nowPosition) > 2.5 {
+                    if self.vlcActive { self.vlc.seek(to: st.position) } else { self.seek(to: st.position) }
+                }
+                if st.paused != self.nowPaused {
+                    if self.vlcActive { self.vlc.toggle() } else if st.paused { self.player?.pause() } else { self.player?.play() }
+                }
+            }
+        }
+    }
+
     // MARK: VLC
 
     private func startVLC(_ url: URL, headers: [String: String], start: Double) {
@@ -738,6 +827,8 @@ final class PlayerModel: NSObject, ObservableObject {
         }
         v.open(url: url, headers: headers, start: start, subtitles: subs)
         if !(item?.isLive ?? false) { report(event: "start") }
+        // Home automation (lights) and the Poster Frame hear about VLC playback too.
+        if npState != "playing" { npState = "playing"; tellServer("play") }
     }
 
     private func stopVLC() {
@@ -756,10 +847,22 @@ final class PlayerModel: NSObject, ObservableObject {
             let key = PlayerModel.localKey(item)
             if t > 30 && t < len - 120 { UserDefaults.standard.set(t, forKey: key) }
         }
+        checkCredits(t, length: _vlc?.length ?? 0)
         if Date().timeIntervalSince(lastReport) > 10 { report(event: "progress") }
     }
 
     func vlcSegment(at t: Double) -> Segment? { currentSegment(t) }
+
+    /// Tells the server when the end credits start (its "End credits start" webhook can bring the
+    /// lights back up). Uses the credits marker when there is one, otherwise the last few minutes.
+    private func checkCredits(_ t: Double, length: Double) {
+        guard !creditsSent, !inPreroll, let item, !item.isLive, length.isFinite, length > 600 else { return }
+        let start = (info?.segments ?? []).first { $0.type == "outro" }?.start ?? (length - max(150, length * 0.04))
+        if t >= start && t < length - 5 {
+            creditsSent = true
+            tellServer("credits")
+        }
+    }
     func skipTitle(_ seg: Segment) -> String {
         ["intro": "Skip Intro", "outro": "Skip Credits", "recap": "Skip Recap", "preview": "Skip Preview", "commercial": "Skip Ad"][seg.type] ?? "Skip"
     }
@@ -1048,6 +1151,13 @@ final class PlayerModel: NSObject, ObservableObject {
                 self.app?.show(self.nightMode ? "Night Mode on" : "Night Mode off")
                 self.load(item, stream: self.stream, audioIndex: self.selectedAudio, burnSubtitle: nil, seekTo: self.position)
             })
+            audioItems.append(UIAction(title: "Dialogue Boost", subtitle: "Voices clearer, without louder explosions", image: UIImage(systemName: "person.wave.2.fill"), state: dialogueBoost ? .on : .off) { [weak self] _ in
+                guard let self, let item = self.item else { return }
+                self.dialogueBoost.toggle()
+                UserDefaults.standard.set(self.dialogueBoost, forKey: "dialogueBoost")
+                self.app?.show(self.dialogueBoost ? "Dialogue Boost on" : "Dialogue Boost off")
+                self.load(item, stream: self.stream, audioIndex: self.selectedAudio, burnSubtitle: nil, seekTo: self.position)
+            })
             // Volume Boost and Audio Delay, like Infuse. The server adjusts the sound, starting where you are.
             let boosts = [0, 50, 100, 150, 200, 250, 300]
             audioItems.append(UIMenu(title: "Volume Boost", subtitle: audioBoost > 0 ? "+\(audioBoost)%" : "Off", image: UIImage(systemName: "speaker.wave.3.fill"), children: boosts.map { v in
@@ -1107,6 +1217,14 @@ final class PlayerModel: NSObject, ObservableObject {
             menus.insert(record, at: 0)
         }
 
+        // Watch Party: another Apple TV in the house can join and watch in step.
+        if item?.isLive != true && info?.isAudio != true {
+            if let code = partyCode, partyIsHost {
+                menus.append(UIAction(title: "End Watch Party (\(code))", image: UIImage(systemName: "person.2.slash")) { [weak self] _ in self?.endParty() })
+            } else if partyCode == nil {
+                menus.append(UIAction(title: "Start Watch Party", image: UIImage(systemName: "person.2.fill")) { [weak self] _ in self?.startParty() })
+            }
+        }
         vc.transportBarCustomMenuItems = menus
     }
 
@@ -1225,6 +1343,7 @@ final class PlayerModel: NSObject, ObservableObject {
         afterPreroll = nil
         dropPrepared()
         reportStop()
+        if partyIsHost { endParty() } else { partyTask?.cancel(); partyCode = nil }
         teardownPlayer()
         _vlc?.stop()
         app?.homeVersion += 1

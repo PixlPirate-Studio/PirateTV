@@ -184,6 +184,7 @@ struct AnyCodable: Codable, Hashable, ExpressibleByStringLiteral, ExpressibleByB
         case let x as [String: AnyCodable]: value = x
         case let x as [AnyCodable]: value = x
         case let x as StreamOption: value = x
+        case let x as MediaItem: value = x
         default: value = nil
         }
     }
@@ -216,6 +217,7 @@ struct AnyCodable: Codable, Hashable, ExpressibleByStringLiteral, ExpressibleByB
         case let x as [String: AnyCodable]: try c.encode(x)
         case let x as [AnyCodable]: try c.encode(x)
         case let x as StreamOption: try c.encode(x)
+        case let x as MediaItem: try c.encode(x)
         default: try c.encodeNil()
         }
     }

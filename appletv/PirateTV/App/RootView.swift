@@ -297,6 +297,13 @@ struct BrowseStack<Content: View>: View {
         .onChange(of: app.popToRoot) { _, _ in if !path.isEmpty { path = NavigationPath() } }
         .environment(\.openItem, OpenItemAction { item in
             if item.type == "boxset" { path.append(CollectionRoute(id: item.id, name: item.displayTitle)); return }
+            if let code = item.party {
+                // Home's "Join the Watch Party" row.
+                if code == UserDefaults.standard.string(forKey: "hostingParty") { app.show("That's the Watch Party you're hosting"); return }
+                var it = item; it.party = nil; it.partyHost = nil; it.overview = nil
+                app.playing = PlayRequest(item: it, stream: nil, queue: [], party: code)
+                return
+            }
             if item.type == "artist" && item.source == "music" { path.append(CollectionRoute(id: item.id, name: item.displayTitle, kind: "music")); return }
             if !app.playDirectly(item) { path.append(item) }
         })

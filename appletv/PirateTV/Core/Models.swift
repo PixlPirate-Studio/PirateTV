@@ -38,6 +38,8 @@ struct ProviderIds: Codable, Hashable {
 
 struct MediaItem: Codable, Hashable, Identifiable {
     var id: String
+    var party: String?           // a Watch Party going on another Apple TV (Home's "Join" row)
+    var partyHost: String?
     var source: String?          // jellyfin, live, recording, addon, download
     var type: String?            // movie, series, episode, album, track, live, recording...
     var title: String?

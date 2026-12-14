@@ -255,6 +255,10 @@ struct VLCPlayerView: View {
             Button("Subtitles") { Task { menu = nil; try? await Task.sleep(nanoseconds: 300_000_000); menu = .subtitles } }
             if model.hasNext && !isLive { Button("Next Episode") { model.userNext() } }
             if !isLive { Button("Start Over") { vlc.seek(to: 0) } }
+            if !isLive {
+                if let code = model.partyCode, model.partyIsHost { Button("End Watch Party (\(code))") { model.endParty() } }
+                else if model.partyCode == nil { Button("Start Watch Party") { model.startParty() } }
+            }
             Button("Use Apple's Player Instead") { model.leaveVLC() }
             Button("Close", role: .cancel) { menu = nil }
         }

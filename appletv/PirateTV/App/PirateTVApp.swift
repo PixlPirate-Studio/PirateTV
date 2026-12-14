@@ -114,6 +114,7 @@ struct PlayRequest: Identifiable {
     let item: MediaItem
     let stream: StreamOption?
     let queue: [MediaItem]
+    var party: String? = nil   // joining a Watch Party: follow that party's host
 }
 
 /// Colors and text sizes, tuned to look like Netflix on Apple TV: a charcoal background
