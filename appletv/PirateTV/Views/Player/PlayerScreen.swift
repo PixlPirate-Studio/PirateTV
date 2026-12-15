@@ -277,9 +277,13 @@ final class PlayerModel: NSObject, ObservableObject {
     struct ResumeAsk { let item: MediaItem; let seconds: Double; let answer: (Bool) -> Void }
     @Published var resumeAsk: ResumeAsk?
     @Published var liveBehind: Double = 0   // seconds behind live (after pausing or rewinding live TV)
+    /// Night Mode and Dialogue Boost last for the video you turn them on for (like Volume Boost).
+    /// They make the server prepare the sound itself, and while it does, Apple's player treats the
+    /// video like live TV ("LIVE" over the bar), so they're not left on for everything you play.
+    /// (Night Mode starts on only if it's switched on in Settings › Playback, for everything.)
     @Published var nightMode = UserDefaults.standard.bool(forKey: "nightMode")
-    /// Dialogue Boost: voices pulled forward so speech is easy to follow. Remembered, like Night Mode.
-    @Published var dialogueBoost = UserDefaults.standard.bool(forKey: "dialogueBoost")
+    /// Dialogue Boost: voices pulled forward so speech is easy to follow.
+    @Published var dialogueBoost = false
     /// Volume Boost: how much louder (+50 … +300 %). Just for this video, like Infuse (so nothing stays boosted).
     @Published var audioBoost = 0
     /// Audio Delay in milliseconds (+ = sound later, − = sound earlier). Kept while this player is open.
@@ -395,8 +399,8 @@ final class PlayerModel: NSObject, ObservableObject {
     private func fallBackToPlainSound() -> Bool {
         guard soundChanged, let item, !item.isLive else { return false }
         let at = max(position ?? 0, lastStart)
-        nightMode = false; UserDefaults.standard.set(false, forKey: "nightMode")
-        dialogueBoost = false; UserDefaults.standard.set(false, forKey: "dialogueBoost")
+        nightMode = false
+        dialogueBoost = false
         audioBoost = 0
         audioDelay = 0
         app?.show("This video couldn't play with the sound changes, so they're off")
@@ -1165,14 +1169,12 @@ final class PlayerModel: NSObject, ObservableObject {
             audioItems.append(UIAction(title: "Night Mode", subtitle: "Softer explosions, clearer voices", image: UIImage(systemName: "moon.fill"), state: nightMode ? .on : .off) { [weak self] _ in
                 guard let self, let item = self.item else { return }
                 self.nightMode.toggle()
-                UserDefaults.standard.set(self.nightMode, forKey: "nightMode")
                 self.app?.show(self.nightMode ? "Night Mode on" : "Night Mode off")
                 self.load(item, stream: self.stream, audioIndex: self.selectedAudio, burnSubtitle: nil, seekTo: self.position)
             })
             audioItems.append(UIAction(title: "Dialogue Boost", subtitle: "Voices clearer, without louder explosions", image: UIImage(systemName: "person.wave.2.fill"), state: dialogueBoost ? .on : .off) { [weak self] _ in
                 guard let self, let item = self.item else { return }
                 self.dialogueBoost.toggle()
-                UserDefaults.standard.set(self.dialogueBoost, forKey: "dialogueBoost")
                 self.app?.show(self.dialogueBoost ? "Dialogue Boost on" : "Dialogue Boost off")
                 self.load(item, stream: self.stream, audioIndex: self.selectedAudio, burnSubtitle: nil, seekTo: self.position)
             })

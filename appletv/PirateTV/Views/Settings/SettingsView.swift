@@ -164,7 +164,7 @@ struct SettingsView: View {
             "next": .init(icon: "play.square.stack.fill", color: purple, title: "Play Next Episode", detail: "Starts the next episode when one ends."),
             "resume": .init(icon: "clock.arrow.circlepath", color: blue, title: "Resume", detail: "What happens when you go back to something you didn't finish."),
             "subs": .init(icon: "captions.bubble.fill", color: blue, title: "Subtitle Language", detail: "The only language shown in the Subtitles menu: regular, forced (just the foreign-language parts) and SDH."),
-            "night": .init(icon: "moon.fill", color: blue, title: "Night Mode", detail: "Starts videos with Night Mode on: softer explosions and clearer voices. You can also switch it in the player's Audio menu."),
+            "night": .init(icon: "moon.fill", color: blue, title: "Night Mode", detail: "Starts every video with Night Mode on: softer explosions and clearer voices. Your server prepares the sound itself, so Apple's player shows those videos like live TV (\"LIVE\" over the bar) while it does. Leave this off and turn Night Mode on just for the video you want in the player's Audio menu."),
             "bgmusic": .init(icon: "music.note", color: blue, title: "Music in the Background", detail: "Keeps your music playing when you go back to the Apple TV Home Screen or open another app. Videos always pause."),
             "banner": .init(icon: "rectangle.on.rectangle", color: orange, title: "Home Banner", detail: "What the big banner at the top of Home rotates through."),
             "bannerGenre": .init(icon: "theatermasks.fill", color: orange, title: "Banner Genre", detail: "The genre the banner shows."),

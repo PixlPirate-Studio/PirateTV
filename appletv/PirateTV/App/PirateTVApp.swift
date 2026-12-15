@@ -12,6 +12,8 @@ struct PirateTVApp: App {
         try? session.setSupportsMultichannelContent(true)
         // Volume Boost used to be remembered for everything; it's per video now, so clear the old setting.
         UserDefaults.standard.removeObject(forKey: "audioBoost")
+        // Dialogue Boost used to stay on for everything; now it's per video.
+        UserDefaults.standard.removeObject(forKey: "dialogueBoost")
     }
 
     var body: some Scene {
