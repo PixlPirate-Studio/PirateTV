@@ -470,7 +470,10 @@ final class PlayerModel: NSObject, ObservableObject {
         }
         if let stream {
             // The title's id lets the server add downloaded subtitles and skip-intro times.
-            return try await API.shared.play(["source": "stream", "stream": AnyCodable(stream), "key": AnyCodable(item.id), "type": AnyCodable(item.type ?? "movie")].merging(night) { a, _ in a })
+            var body: [String: AnyCodable] = ["source": "stream", "stream": AnyCodable(stream), "key": AnyCodable(item.id), "type": AnyCodable(item.type ?? "movie")]
+            // A sound track picked from the Audio menu (the server starts from where you are).
+            if let audioIndex { body["audioIndex"] = AnyCodable(audioIndex); body["startSeconds"] = AnyCodable(startAt) }
+            return try await API.shared.play(body.merging(night) { a, _ in a })
         }
         var body: [String: AnyCodable] = ["source": AnyCodable(item.source ?? "jellyfin"), "id": AnyCodable(item.id)]
         if let audioIndex { body["audioIndex"] = AnyCodable(audioIndex) }
@@ -525,6 +528,7 @@ final class PlayerModel: NSObject, ObservableObject {
                     if let s = seekTo, s > 5 { await p.seek(to: CMTime(seconds: s, preferredTimescale: 600)) }
                     self.loading = false
                     p.play()
+                    self.preferEnglishAudio(it)
                     self.report(event: "start")
                 } else if it.status == .failed {
                     if self.fallBackToPlainSound() { return }
@@ -732,6 +736,20 @@ final class PlayerModel: NSObject, ObservableObject {
         askStillWatchingNow = true
     }
     func keepWatching() { askStillWatchingNow = false; autoInARow = 0; playNext() }
+
+    /// When the video itself carries several sound tracks (and the server didn't already pick one),
+    /// play the English one.
+    private func preferEnglishAudio(_ it: AVPlayerItem) {
+        guard (info?.audio?.count ?? 0) <= 1 else { return } // the server's Audio menu handles those
+        Task {
+            guard let group = try? await it.asset.loadMediaSelectionGroup(for: .audible), group.options.count > 1 else { return }
+            let english = group.options.first { o in
+                o.extendedLanguageTag?.lowercased().hasPrefix("en") == true || o.locale?.language.languageCode?.identifier == "en"
+                    || o.displayName.localizedCaseInsensitiveContains("english")
+            }
+            if let english, it.currentMediaSelection.selectedMediaOption(in: group) != english { it.select(english, in: group) }
+        }
+    }
 
     // MARK: Watch Party
 
@@ -1140,7 +1158,7 @@ final class PlayerModel: NSObject, ObservableObject {
                     UIAction(title: a.title ?? a.language ?? "Track \(a.index)", state: (selectedAudio ?? audio.first(where: { $0.isDefault == true })?.index) == a.index ? .on : .off) { [weak self] _ in
                         guard let self, let item = self.item else { return }
                         self.selectedAudio = a.index
-                        self.load(item, audioIndex: a.index, burnSubtitle: nil, seekTo: self.position)
+                        self.load(item, stream: self.stream, audioIndex: a.index, burnSubtitle: nil, seekTo: self.position)
                     }
                 }))
             }

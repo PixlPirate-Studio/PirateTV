@@ -20,6 +20,7 @@ final class VLCPlayback: ObservableObject {
     var onTick: ((Double) -> Void)?
     private var timer: Timer?
     private var endedSent = false
+    private var pickedAudio = false
     private var startedAt = Date()
 
     init() {
@@ -48,6 +49,7 @@ final class VLCPlayback: ObservableObject {
         failed = false
         buffering = true
         endedSent = false
+        pickedAudio = false
         startedAt = Date()
         player.play()
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
@@ -62,6 +64,13 @@ final class VLCPlayback: ObservableObject {
         let len = Double(player.media?.length.intValue ?? 0) / 1000
         if len > 0 { length = len }
         playing = player.isPlaying
+        // Several sound tracks: play the English one (once, as soon as VLC knows the tracks).
+        if !pickedAudio && playing {
+            pickedAudio = true
+            let tracks = audioTracks
+            if tracks.count > 1, let eng = tracks.first(where: { $0.1.localizedCaseInsensitiveContains("english") || $0.1.lowercased().contains("[en") || $0.1.lowercased().hasSuffix("eng") }),
+               eng.0 != player.currentAudioTrackIndex { player.currentAudioTrackIndex = eng.0 }
+        }
         buffering = state == .opening || state == .buffering && !player.isPlaying || (time == 0 && Date().timeIntervalSince(startedAt) < 30 && !player.isPlaying)
         if state == .ended, !endedSent { endedSent = true; onEnd?() }
         if state == .error, !failed { failed = true; onFail?() }
