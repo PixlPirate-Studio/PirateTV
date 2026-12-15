@@ -45,12 +45,44 @@ export function audioFilter({ night = false, boost = 0, delayMs = 0, dialogue = 
   return f.join(',');
 }
 
-export async function start(url, { seconds = 0, audioUrl = null, userAgent = '', headers = '', nightMode = false, audio = null } = {}) {
+// ---- sound tracks ---------------------------------------------------------------
+const isEnglish = (t) => /^(en|eng|english)$/i.test(t.language || '') || /\benglish\b/i.test(t.title || '');
+const LANGS = { eng: 'English', en: 'English', spa: 'Spanish', es: 'Spanish', fre: 'French', fra: 'French', fr: 'French', ger: 'German', deu: 'German', de: 'German',
+  ita: 'Italian', it: 'Italian', por: 'Portuguese', pt: 'Portuguese', rus: 'Russian', ru: 'Russian', jpn: 'Japanese', ja: 'Japanese', kor: 'Korean', ko: 'Korean',
+  chi: 'Chinese', zho: 'Chinese', zh: 'Chinese', hin: 'Hindi', hi: 'Hindi', ara: 'Arabic', ar: 'Arabic', tur: 'Turkish', tr: 'Turkish', pol: 'Polish', pl: 'Polish',
+  dut: 'Dutch', nld: 'Dutch', nl: 'Dutch', swe: 'Swedish', sv: 'Swedish', tha: 'Thai', th: 'Thai', vie: 'Vietnamese', vi: 'Vietnamese', ukr: 'Ukrainian', uk: 'Ukrainian' };
+/** The video's sound tracks, with readable names ("English · 5.1 · AC3"), in file order. */
+export function probeAudio(url, headers = '') {
+  return new Promise((resolve) => {
+    execFile('ffprobe', ['-v', 'error', ...(headers ? ['-headers', headers] : []), '-select_streams', 'a',
+      '-show_entries', 'stream=codec_name,channels:stream_tags=language,title', '-of', 'json', url], { timeout: 15000 }, (err, out) => {
+      if (err) return resolve([]);
+      try {
+        const list = (JSON.parse(out).streams || []).map((st, n) => {
+          const language = st.tags?.language && st.tags.language !== 'und' ? st.tags.language : '';
+          const name = LANGS[language.toLowerCase()] || (language ? language.toUpperCase() : '');
+          const ch = st.channels >= 8 ? '7.1' : st.channels >= 6 ? '5.1' : st.channels === 2 ? 'Stereo' : st.channels === 1 ? 'Mono' : '';
+          const title = [st.tags?.title || name || `Track ${n + 1}`, ch, (st.codec_name || '').toUpperCase()].filter(Boolean).join(' · ');
+          return { index: n, language, title };
+        });
+        resolve(list);
+      } catch { resolve([]); }
+    });
+  });
+}
+/** Which track to play: the one asked for, otherwise English, otherwise the first. */
+export function pickAudio(list, wanted = null) {
+  if (wanted != null && list.some((t) => t.index === Number(wanted))) return Number(wanted);
+  return (list.find(isEnglish) || list[0])?.index ?? 0;
+}
+
+export async function start(url, { seconds = 0, audioUrl = null, userAgent = '', headers = '', nightMode = false, audio = null, audioTrack = null } = {}) {
   const af = audioFilter(audio || { night: nightMode });
   const id = crypto.randomBytes(6).toString('hex');
   const dir = path.join(ROOT, id);
   fs.mkdirSync(dir, { recursive: true });
-  const codec = await probe(url, headers);
+  const [codec, tracks] = await Promise.all([probe(url, headers), audioUrl ? [] : probeAudio(url, headers)]);
+  const pick = pickAudio(tracks, audioTrack);
   const mode = getSettings().iptv.videoMode;
   let video = ['-c:v', 'copy'];
   if (!['h264', 'hevc'].includes(codec)) {
@@ -64,7 +96,7 @@ export async function start(url, { seconds = 0, audioUrl = null, userAgent = '',
     ...inputArgs(url, userAgent),
     // A second input when video and sound come as separate files (YouTube trailers).
     ...(audioUrl ? ['-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5', '-i', audioUrl] : []),
-    '-map', '0:v:0?', '-map', audioUrl ? '1:a:0' : '0:a:0?', ...video,
+    '-map', '0:v:0?', '-map', audioUrl ? '1:a:0' : `0:a:${pick}?`, ...video,
     ...(codec === 'hevc' ? ['-tag:v', 'hvc1'] : []),
     ...(af ? ['-af', af] : []),
     '-c:a', 'aac', '-b:a', '256k', '-ac', '2',
@@ -75,7 +107,8 @@ export async function start(url, { seconds = 0, audioUrl = null, userAgent = '',
     path.join(dir, 'index.m3u8'),
   ];
   const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
-  const s = { id, dir, proc, last: Date.now(), error: '' };
+  // The sound tracks go back to the app for its Audio menu (the one playing is marked).
+  const s = { id, dir, proc, last: Date.now(), error: '', audio: tracks.map((t) => ({ ...t, isDefault: t.index === pick })) };
   proc.stderr.on('data', (d) => { s.error = String(d).slice(-500); });
   sessions.set(id, s);
   // Wait for the first piece so the player has something to start with.

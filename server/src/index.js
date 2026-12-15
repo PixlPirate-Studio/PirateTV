@@ -596,8 +596,8 @@ app.post('/api/play', wrap(async (req, res) => {
         src = selfUrl(`/api/torrent/${f.infoHash}/${f.fileIdx}`, req);
       }
       const hdr = s.kind === 'url' ? Object.entries(streamHeaders(s)).map(([k, v]) => `${k}: ${v}\r\n`).join('') : '';
-      const sess = await sessions.start(src, { audio: audioFx(b), seconds: from, headers: hdr });
-      return res.json(await extras({ url: `/api/session/${sess.id}/index.m3u8`, session: sess.id, offset: from, nightMode: true }));
+      const sess = await sessions.start(src, { audio: audioFx(b), seconds: from, headers: hdr, audioTrack: b.audioIndex ?? null });
+      return res.json(await extras({ url: `/api/session/${sess.id}/index.m3u8`, session: sess.id, offset: from, nightMode: true, audio: sess.audio }));
     }
     if (s.kind === 'url') {
       // Many video sites refuse a link unless the request looks like it came from their own page,
@@ -610,31 +610,50 @@ app.post('/api/play', wrap(async (req, res) => {
       const peek = await peekStream(s.url, hdrs);
       if (peek.refused) return res.status(502).json({ error: peek.refused });
       if (peek.kind === 'mp4') {
-        return res.json(await extras({ url: `/api/addonproxy?u=${encodeURIComponent(peek.url)}&raw=1&h=${encodeURIComponent(JSON.stringify(peek.headers || hdrs))}` }));
+        const h = peek.headers || hdrs;
+        const direct = `/api/addonproxy?u=${encodeURIComponent(peek.url)}&raw=1&h=${encodeURIComponent(JSON.stringify(h))}`;
+        // More than one sound track: play English (or the one you picked) — through the server
+        // when that isn't the file's first track, since Apple's player would pick the first.
+        const tracks = await sessions.probeAudio(peek.url, Object.entries(h).map(([k, v]) => `${k}: ${v}\r\n`).join(''));
+        const pick = sessions.pickAudio(tracks, b.audioIndex ?? null);
+        if (tracks.length > 1 && pick !== tracks[0].index) {
+          const sess = await sessions.start(selfUrl(direct, req), { audioTrack: pick, seconds: from });
+          return res.json(await extras({ url: `/api/session/${sess.id}/index.m3u8`, session: sess.id, offset: from, audio: sess.audio }));
+        }
+        return res.json(await extras({ url: direct, audio: tracks.length > 1 ? tracks.map((t) => ({ ...t, isDefault: t.index === pick })) : undefined }));
       }
       s.url = peek.url || s.url;
       if (peek.kind === 'hls') {
         // Playlists go through the cleaner (see /api/hlsfix), which also adds the site's headers.
         const clean = `/api/hlsfix/list.m3u8?${hq(s.url, peek.headers || hdrs)}`;
         if (b.vlc) return res.json(await extras({ url: clean, vlc: { url: clean } })); // VLC plays it as-is
-        const sess = await sessions.start(selfUrl(`/api/hlsfix/list.m3u8?${hq(s.url, peek.headers || hdrs)}`, req));
-        return res.json(await extras({ url: `/api/session/${sess.id}/index.m3u8`, session: sess.id }));
+        const sess = await sessions.start(selfUrl(`/api/hlsfix/list.m3u8?${hq(s.url, peek.headers || hdrs)}`, req), { audioTrack: b.audioIndex ?? null });
+        return res.json(await extras({ url: `/api/session/${sess.id}/index.m3u8`, session: sess.id, audio: sess.audio }));
       }
       // A format the Apple TV can't play (MKV, WebM, FLV, AVI…): VLC plays the original instead of converting.
       if (b.vlc) {
         const raw = `/api/addonproxy?u=${encodeURIComponent(s.url)}&raw=1&h=${encodeURIComponent(JSON.stringify(peek.headers || hdrs))}`;
         return res.json(await extras({ url: raw, vlc: { url: raw } }));
       }
-      const sess = await sessions.start(s.url, { headers: Object.entries(peek.headers || hdrs).map(([k, v]) => `${k}: ${v}\r\n`).join('') });
-      return res.json(await extras({ url: `/api/session/${sess.id}/index.m3u8`, session: sess.id }));
+      const sess = await sessions.start(s.url, { headers: Object.entries(peek.headers || hdrs).map(([k, v]) => `${k}: ${v}\r\n`).join(''), audioTrack: b.audioIndex ?? null });
+      return res.json(await extras({ url: `/api/session/${sess.id}/index.m3u8`, session: sess.id, audio: sess.audio }));
     }
     if (s.kind === 'torrent') {
       const f = await torrent.prepare(s.infoHash, { fileIdx: s.fileIdx, sources: s.sources, filename: s.filename });
       const raw = `/api/torrent/${f.infoHash}/${f.fileIdx}`;
-      if (f.mp4) return res.json(await extras({ url: raw, name: f.name }));
+      if (f.mp4) {
+        // Several sound tracks and English isn't the first (or you picked another): through the server.
+        const tracks = await sessions.probeAudio(selfUrl(raw, req));
+        const pick = sessions.pickAudio(tracks, b.audioIndex ?? null);
+        if (tracks.length > 1 && pick !== tracks[0].index) {
+          const sess = await sessions.start(selfUrl(raw, req), { audioTrack: pick, seconds: from });
+          return res.json(await extras({ url: `/api/session/${sess.id}/index.m3u8`, session: sess.id, offset: from, name: f.name, audio: sess.audio }));
+        }
+        return res.json(await extras({ url: raw, name: f.name, audio: tracks.length > 1 ? tracks.map((t) => ({ ...t, isDefault: t.index === pick })) : undefined }));
+      }
       if (b.vlc) return res.json(await extras({ url: raw, name: f.name, vlc: { url: raw } })); // MKV etc. straight to VLC
-      const sess = await sessions.start(selfUrl(raw, req));
-      return res.json(await extras({ url: `/api/session/${sess.id}/index.m3u8`, session: sess.id, name: f.name }));
+      const sess = await sessions.start(selfUrl(raw, req), { audioTrack: b.audioIndex ?? null });
+      return res.json(await extras({ url: `/api/session/${sess.id}/index.m3u8`, session: sess.id, name: f.name, audio: sess.audio }));
     }
   }
   res.status(400).json({ error: 'Unknown thing to play' });

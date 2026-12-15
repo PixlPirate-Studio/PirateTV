@@ -724,6 +724,13 @@ export async function playInfo(id, { audioIndex = null, burnSubtitleIndex = null
     'hevc-profile': 'main,main10', 'hevc-rangetype': ranges, 'hevc-videorangetype': ranges,
     'h264-rangetype': 'SDR', 'h264-videorangetype': 'SDR',
   });
+  // Several sound tracks and nothing picked: English, if the file's default isn't already English.
+  if (audioIndex == null) {
+    const tracks = streams.filter((s) => s.Type === 'Audio');
+    const eng = (s) => /^(en|eng|english)$/i.test(s.Language || '') || /\benglish\b/i.test(s.DisplayTitle || s.Title || '');
+    const def = tracks.find((s) => s.Index === src.DefaultAudioStreamIndex) || tracks[0];
+    if (tracks.length > 1 && def && !eng(def)) { const e = tracks.find(eng); if (e) audioIndex = e.Index; }
+  }
   if (audioIndex != null) params.set('AudioStreamIndex', String(audioIndex));
   if (burnSubtitleIndex != null) { params.set('SubtitleStreamIndex', String(burnSubtitleIndex)); params.set('SubtitleMethod', 'Encode'); }
   if (startTicks) params.set('StartTimeTicks', String(Math.round(startTicks)));
