@@ -314,6 +314,7 @@ struct Recording: Codable, Identifiable, Hashable {
     var size: Double?
     var watched: Bool?
     var error: String?
+    var channelLogo: String?
 }
 
 struct Schedule: Codable, Identifiable, Hashable {
@@ -325,6 +326,7 @@ struct Schedule: Codable, Identifiable, Hashable {
     var end: Double
     var status: String
     var ruleId: String?
+    var channelLogo: String?
 }
 
 struct RecordRule: Codable, Identifiable, Hashable {
@@ -335,12 +337,21 @@ struct RecordRule: Codable, Identifiable, Hashable {
     var title: String?
     var startTime: String?
     var keep: Int?
+    var channelLogo: String?
 }
 
 struct DVRResponse: Codable {
     var schedules: [Schedule]
     var rules: [RecordRule]
     var recordings: [Recording]
+    var storage: DVRStorage?
+}
+
+/// How full the recordings drive is.
+struct DVRStorage: Codable {
+    var path: String?
+    var total: Double
+    var used: Double
 }
 
 struct SearchResponse: Codable {

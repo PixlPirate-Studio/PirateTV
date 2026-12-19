@@ -1,12 +1,14 @@
 import SwiftUI
 
-/// DVR: rows like the Home screen (Recording Now, Recorded, Coming Up, Series).
-/// Pressing any tile opens a menu with what you can do with it.
+/// DVR: a title with Recorded / Coming Up / Series pills, a bar showing how full the recordings
+/// drive is, then one tidy card per recording. Press a card for its main action (Play, Watch from
+/// the Start); the ••• button (or holding the clickpad) has the rest.
 struct DVRView: View {
     @EnvironmentObject var app: AppState
     @State private var data: DVRResponse?
     @State private var error: String?
     @State private var chosen: Choice?
+    @State private var section = "recorded"
 
     /// What you pressed, so the menu knows which buttons to show.
     enum Choice: Identifiable {
@@ -31,26 +33,26 @@ struct DVRView: View {
 
     var body: some View {
         ScrollView(.vertical) {
-            LazyVStack(alignment: .leading, spacing: 40) {
+            VStack(alignment: .leading, spacing: 26) {
+                header
                 if let data {
-                    let now = data.recordings.filter { $0.status == "recording" }
-                    let done = data.recordings.filter { $0.status == "done" }
-                    let failed = data.recordings.filter { $0.status == "failed" }
-                    let upcoming = data.schedules.filter { $0.status == "scheduled" }
-                    if now.isEmpty && done.isEmpty && failed.isEmpty && upcoming.isEmpty && data.rules.isEmpty {
-                        MessageView(icon: "record.circle", title: "Nothing recorded yet", message: "While watching live TV, press up and choose Record. In the guide, hold the clickpad on a show to record it or every episode.")
+                    if let s = data.storage, s.total > 0 { storageBar(s) }
+                    let cards = cards(for: data)
+                    if cards.isEmpty {
+                        emptyMessage
+                    } else {
+                        LazyVStack(alignment: .leading, spacing: 14) {
+                            ForEach(cards, id: \.id) { c in card(c) }
+                        }
+                        .focusSection()
                     }
-                    if !now.isEmpty { row("Recording Now", now.map(item)) { pick($0, in: data) } }
-                    if !done.isEmpty { row("Recorded", done.map(item)) { pick($0, in: data) } }
-                    if !upcoming.isEmpty { row("Coming Up", upcoming.map(item)) { pick($0, in: data) } }
-                    if !data.rules.isEmpty { row("Series Recordings", data.rules.map(item)) { pick($0, in: data) } }
-                    if !failed.isEmpty { row("Didn't Record", failed.map(item)) { pick($0, in: data) } }
                 } else if let error {
                     MessageView(icon: "exclamationmark.triangle", title: "Can't load the DVR", message: error) { Task { await load() } }
                 } else {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 500)
                 }
             }
+            .padding(.horizontal, 80)
             .padding(.vertical, 20)
         }
         .ignoresSafeArea(edges: .horizontal)
@@ -74,53 +76,173 @@ struct DVRView: View {
         catch { if data == nil { self.error = error.localizedDescription } }
     }
 
-    // MARK: rows
+    // MARK: top
 
-    private func row(_ title: String, _ items: [MediaItem], _ onSelect: @escaping (MediaItem) -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text(title).font(Theme.rowTitle).padding(.leading, 80)
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 40) {
-                    ForEach(items) { it in
-                        VStack(alignment: .leading, spacing: 8) {
-                            MediaCard(item: it, style: .wide) { onSelect(it) }
-                            Text(it.overview ?? "").font(.caption).foregroundStyle(Theme.dim).lineLimit(2).frame(width: 400, alignment: .leading)
-                        }
-                    }
-                }
-                .padding(.horizontal, 80)
-                .padding(.vertical, 30)
+    private var header: some View {
+        HStack(spacing: 16) {
+            Text("DVR").font(.system(size: 46, weight: .bold)).padding(.trailing, 20)
+            ForEach(sections, id: \.id) { s in
+                Button(s.count > 0 ? "\(s.title)  \(s.count)" : s.title) { section = s.id }
+                    .buttonStyle(GuidePillStyle(selected: section == s.id))
             }
-            .scrollClipDisabled()
+            Spacer()
         }
         .focusSection()
     }
 
+    private var sections: [(id: String, title: String, count: Int)] {
+        let d = data
+        let recorded = d?.recordings.filter { $0.status != "failed" }.count ?? 0
+        let failed = d?.recordings.filter { $0.status == "failed" }.count ?? 0
+        var out: [(String, String, Int)] = [
+            ("recorded", "Recorded", recorded),
+            ("upcoming", "Coming Up", d?.schedules.filter { $0.status == "scheduled" }.count ?? 0),
+            ("series", "Series", d?.rules.count ?? 0),
+        ]
+        if failed > 0 { out.append(("failed", "Didn't Record", failed)) }
+        return out.map { (id: $0.0, title: $0.1, count: $0.2) }
+    }
+
+    private func storageBar(_ s: DVRStorage) -> some View {
+        let frac = min(1, max(0, s.used / s.total))
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Recording storage\(s.path.map { " · \($0)" } ?? "")")
+                Spacer()
+                Text("\(size(s.used)) of \(size(s.total)) used")
+            }
+            .font(.system(size: 22, weight: .medium)).foregroundStyle(Theme.soft)
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Theme.panelRing)
+                    Capsule().fill(frac > 0.9 ? Theme.recRed : Theme.violet).frame(width: max(10, g.size.width * frac))
+                }
+            }
+            .frame(height: 10)
+        }
+        .padding(.horizontal, 26).padding(.vertical, 20)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.panel))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.panelLine, lineWidth: 1.5))
+    }
+
+    private func size(_ bytes: Double) -> String {
+        bytes >= 1e12 ? String(format: "%.1f TB", bytes / 1e12) : String(format: "%.0f GB", bytes / 1e9)
+    }
+
+    @ViewBuilder private var emptyMessage: some View {
+        switch section {
+        case "upcoming": MessageView(icon: "calendar", title: "Nothing coming up", message: "In the Live TV guide, press a show that hasn't started yet to record it.")
+        case "series": MessageView(icon: "repeat", title: "No series recordings", message: "In the Live TV guide, hold the clickpad on a show and choose Record Every Episode.")
+        case "failed": MessageView(icon: "checkmark.circle", title: "Nothing failed", message: "Every recording worked.")
+        default: MessageView(icon: "record.circle", title: "Nothing recorded yet", message: "While watching live TV, press up and choose Record. In the guide, hold the clickpad on a show to record it or every episode.")
+        }
+    }
+
+    // MARK: cards
+
+    struct Card {
+        let id: String
+        let title: String
+        let sub: String
+        let logo: String?
+        let badge: String?
+        let badgeColor: Color
+        let action: String
+        let choice: Choice
+    }
+
     private func when(_ ms: Double) -> String { Date(timeIntervalSince1970: ms / 1000).formatted(date: .abbreviated, time: .shortened) }
+    private func time(_ ms: Double) -> String { Date(timeIntervalSince1970: ms / 1000).formatted(date: .omitted, time: .shortened) }
 
-    private func item(_ r: Recording) -> MediaItem {
-        var sub = "\(r.channelName ?? "") · \(when(r.start))"
-        if let size = r.size, size > 0 { sub += String(format: " · %.1f GB", size / 1e9) }
-        if r.status == "failed", let e = r.error { sub = e }
-        return MediaItem(id: "r:" + r.id, source: "dvr", type: "recording", title: r.title, overview: sub, recording: r.status == "recording", watched: r.watched)
-    }
-    private func item(_ s: Schedule) -> MediaItem {
-        MediaItem(id: "s:" + s.id, source: "dvr", type: "schedule", title: s.title,
-                  overview: "\(s.channelName ?? "") · \(when(s.start)) – \(Date(timeIntervalSince1970: s.end / 1000).formatted(date: .omitted, time: .shortened))")
-    }
-    private func item(_ r: RecordRule) -> MediaItem {
-        let how = r.kind == "series" ? "Every airing" : "Every day at \(r.startTime ?? "")"
-        let keep = (r.keep ?? 0) > 0 ? " · keeps newest \(r.keep ?? 0)" : ""
-        return MediaItem(id: "u:" + r.id, source: "dvr", type: "rule", title: r.title ?? r.channelName ?? "Series",
-                         overview: "\(how) · \(r.channelName ?? "Any channel")\(keep)")
+    private func cards(for d: DVRResponse) -> [Card] {
+        switch section {
+        case "upcoming":
+            return d.schedules.filter { $0.status == "scheduled" }.map { s in
+                Card(id: "s" + s.id, title: s.title, sub: "\(when(s.start)) – \(time(s.end)) · \(s.channelName ?? "")",
+                     logo: s.channelLogo, badge: s.ruleId != nil ? "SERIES" : "ONCE",
+                     badgeColor: s.ruleId != nil ? Theme.purple : Theme.panelRing, action: "Options", choice: .schedule(s))
+            }
+        case "series":
+            return d.rules.map { r in
+                let how = r.kind == "series" ? "Every airing" : "Every day at \(r.startTime ?? "")"
+                let keep = (r.keep ?? 0) > 0 ? " · keeps newest \(r.keep ?? 0)" : ""
+                return Card(id: "u" + r.id, title: r.title ?? r.channelName ?? "Series", sub: "\(how) · \(r.channelName ?? "Any channel")\(keep)",
+                            logo: r.channelLogo, badge: "SERIES", badgeColor: Theme.purple, action: "Options", choice: .rule(r))
+            }
+        case "failed":
+            return d.recordings.filter { $0.status == "failed" }.map { r in
+                Card(id: "r" + r.id, title: r.title, sub: r.error ?? "This recording didn't work", logo: r.channelLogo,
+                     badge: "FAILED", badgeColor: Theme.recRed, action: "Options", choice: .recording(r))
+            }
+        default:
+            // Recording now first, then newest first.
+            let list = d.recordings.filter { $0.status != "failed" }
+                .sorted { ($0.status == "recording" ? 1 : 0, $0.start) > ($1.status == "recording" ? 1 : 0, $1.start) }
+            return list.map { r in
+                let live = r.status == "recording"
+                var sub: String
+                if live {
+                    sub = "Recording now · \(r.channelName ?? "")" + (r.end.map { " · ends \(time($0))" } ?? "")
+                } else {
+                    sub = "\(when(r.start))"
+                    if let e = r.end, e > r.start { sub += " · \(Int((e - r.start) / 60_000)) min" }
+                    sub += " · \(r.channelName ?? "")"
+                    if let size = r.size, size > 0 { sub += String(format: " · %.1f GB", size / 1e9) }
+                }
+                return Card(id: "r" + r.id, title: r.title, sub: sub, logo: r.channelLogo,
+                            badge: live ? "● REC" : (r.watched == true ? "Watched" : "NEW"),
+                            badgeColor: live ? Theme.recRed : Theme.panelRing,
+                            action: live ? "Watch from Start" : "Play", choice: .recording(r))
+            }
+        }
     }
 
-    private func pick(_ it: MediaItem, in data: DVRResponse) {
-        let raw = String(it.id.dropFirst(2))
-        switch it.id.prefix(2) {
-        case "r:": if let r = data.recordings.first(where: { $0.id == raw }) { chosen = .recording(r) }
-        case "s:": if let s = data.schedules.first(where: { $0.id == raw }) { chosen = .schedule(s) }
-        default: if let r = data.rules.first(where: { $0.id == raw }) { chosen = .rule(r) }
+    private func card(_ c: Card) -> some View {
+        HStack(spacing: 16) {
+            Button { primary(c.choice) } label: {
+                HStack(spacing: 24) {
+                    ZStack(alignment: .topLeading) {
+                        ZStack {
+                            Theme.chip
+                            RemoteImage(path: c.logo, width: 300, contentMode: .fit, placeholder: String(c.title.prefix(2)).uppercased(), transparentWhileMissing: c.logo != nil)
+                                .padding(18)
+                        }
+                        .frame(width: 192, height: 108)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        if let b = c.badge {
+                            Text(b).font(.system(size: 15, weight: .heavy))
+                                .padding(.horizontal, 9).padding(.vertical, 3)
+                                .background(c.badgeColor, in: RoundedRectangle(cornerRadius: 6))
+                                .foregroundStyle(.white)
+                                .padding(8)
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(c.title).font(.system(size: 27, weight: .semibold)).lineLimit(1)
+                        Text(c.sub).font(.system(size: 21)).opacity(0.7).lineLimit(1)
+                    }
+                    Spacer(minLength: 20)
+                    Text(c.action).font(.system(size: 21, weight: .semibold))
+                        .padding(.horizontal, 22).frame(height: 50)
+                        .overlay(Capsule().strokeBorder(.secondary, lineWidth: 1.5))
+                }
+                .padding(14)
+            }
+            .buttonStyle(PanelRowStyle())
+            .contextMenu { actions(for: c.choice) }
+
+            Button { chosen = c.choice } label: { Image(systemName: "ellipsis").font(.system(size: 26, weight: .bold)) }
+                .buttonStyle(GuidePillStyle(selected: false))
+                .accessibilityLabel("More")
+        }
+    }
+
+    private func primary(_ c: Choice) {
+        switch c {
+        case .recording(let r) where r.status != "failed":
+            app.play(MediaItem(id: r.id, source: "recording", type: "recording", title: r.title, recording: r.status == "recording"))
+        default:
+            chosen = c
         }
     }
 
@@ -172,6 +294,24 @@ struct DVRView: View {
                 app.homeVersion += 1
                 await load()
             } catch { app.show(error.localizedDescription) }
+        }
+    }
+}
+
+/// A dark card with a thin outline (DVR rows); it lifts and turns white when you land on it.
+struct PanelRowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration) }
+    private struct Face: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.isFocused) private var focused
+        var body: some View {
+            configuration.label
+                .foregroundStyle(focused ? Color.black : Theme.text)
+                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(focused ? Color.white : Theme.panel))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(focused ? Color.clear : Theme.panelLine, lineWidth: 1.5))
+                .scaleEffect(focused ? 1.02 : (configuration.isPressed ? 0.98 : 1))
+                .shadow(color: .black.opacity(focused ? 0.45 : 0), radius: 20, y: 10)
+                .animation(.easeOut(duration: 0.15), value: focused)
         }
     }
 }

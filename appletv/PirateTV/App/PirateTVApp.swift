@@ -129,6 +129,16 @@ enum Theme {
     static let purple = Color(red: 0.42, green: 0.22, blue: 0.78)
     static let deepPurple = Color(red: 0.16, green: 0.06, blue: 0.3)
     static let live = Color(red: 0.9, green: 0.28, blue: 0.3)
+    // Panels on the Live TV and DVR pages (dark cards with thin outlines).
+    static let panel = Color(red: 0.067, green: 0.078, blue: 0.11)      // #11141C
+    static let panelLine = Color(red: 0.11, green: 0.13, blue: 0.19)    // #1C2130
+    static let panelRing = Color(red: 0.15, green: 0.17, blue: 0.24)    // #262C3D
+    static let chip = Color(red: 0.08, green: 0.094, blue: 0.13)        // #141821
+    static let cellNow = Color(red: 0.1, green: 0.12, blue: 0.17)       // #1A1F2C
+    static let violet = Color(red: 0.65, green: 0.55, blue: 0.98)       // #A78BFA
+    static let violetDeep = Color(red: 0.18, green: 0.12, blue: 0.37)   // #2E1F5E
+    static let recRed = Color(red: 0.9, green: 0.28, blue: 0.3)         // #E5484D
+    static let muted = Color(red: 0.54, green: 0.57, blue: 0.65)        // #8A91A6
     /// Netflix's red, for how-far-you-got bars.
     static let progress = Color(red: 0.9, green: 0.04, blue: 0.08)
     static let text = Color(white: 0.9)                 // off-white, easier on the eyes than pure white
