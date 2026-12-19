@@ -36,7 +36,6 @@ struct GuideView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             previewPanel
-            lists
             filters
             VStack(alignment: .leading, spacing: 0) {
             timeHeader
@@ -73,13 +72,13 @@ struct GuideView: View {
             }
             }
             // The guide grid sits in one dark rounded panel, like the mockup.
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(red: 0.055, green: 0.067, blue: 0.094)))
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(red: 0.055, green: 0.067, blue: 0.094))) // #0E1118
             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Theme.panelLine, lineWidth: 1.5))
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             .padding(.horizontal, 80)
             .padding(.bottom, 30)
         }
-        .background(Theme.bg.ignoresSafeArea())
+        .background(Theme.page.ignoresSafeArea())
         .task { await load() }
         .onDisappear { zoomTask?.cancel(); preview.stop(); previewChannel = nil }
         // The little preview stops while a channel plays full screen, and comes back afterwards.
@@ -141,7 +140,7 @@ struct GuideView: View {
                     RemoteImage(path: ch.logo, width: 600, contentMode: .fit, placeholder: ch.name).padding(60).opacity(0.5)
                 }
                 if let p = preview.player, preview.isPlaying { PreviewPlayer(player: p) }
-                Text("●  LIVE PREVIEW").font(.system(size: 16, weight: .heavy))
+                Text("●  LIVE PREVIEW").font(Theme.ui(16, .bold)).foregroundStyle(.white)
                     .padding(.horizontal, 12).padding(.vertical, 5)
                     .background(Theme.recRed, in: RoundedRectangle(cornerRadius: 7))
                     .padding(16)
@@ -159,13 +158,13 @@ struct GuideView: View {
                 if let s = selected {
                     let p = s.programme
                     Text(["Ch \(s.channel.num)", s.channel.name, p.map { "\($0.startDate.formatted(date: .omitted, time: .shortened)) – \($0.stopDate.formatted(date: .omitted, time: .shortened))" }].compactMap { $0 }.joined(separator: "  ·  ") + (s.channel.favorite ? "  ★" : ""))
-                        .font(.system(size: 21, weight: .medium)).foregroundStyle(Theme.muted).lineLimit(1)
-                    Text(p?.title ?? "No guide information").font(.system(size: 46, weight: .bold)).lineLimit(1).minimumScaleFactor(0.7)
+                        .font(Theme.ui(19)).foregroundStyle(Theme.muted).lineLimit(1)
+                    Text(p?.title ?? "No guide information").font(Theme.display(48)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
                     if let p {
                         if p.isOnNow { ProgressLine(value: p.progress, color: Theme.violet).frame(width: 300) }
                         let line = [p.subtitle, p.category].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "  ·  ")
-                        if !line.isEmpty { Text(line).font(.system(size: 22, weight: .semibold)).foregroundStyle(Theme.soft).lineLimit(1) }
-                        Text(p.desc ?? "").font(.system(size: 22)).foregroundStyle(Theme.soft).lineLimit(2).frame(maxWidth: 950, alignment: .leading)
+                        if !line.isEmpty { Text(line).font(Theme.ui(19, .semibold)).foregroundStyle(Theme.soft2).lineLimit(1) }
+                        Text(p.desc ?? "").font(Theme.ui(20)).foregroundStyle(Theme.soft2).lineSpacing(4).lineLimit(2).frame(maxWidth: 950, alignment: .leading)
                     }
                     actionButtons(s.channel, p)
                 }
@@ -180,19 +179,19 @@ struct GuideView: View {
 
     /// Watch, Record this, Record series and Favorite, right under the show's details.
     private func actionButtons(_ ch: Channel, _ p: Programme?) -> some View {
-        HStack(spacing: 16) {
-            Button { app.play(ch.asItem) } label: { Label("Watch", systemImage: "play.fill") }
+        HStack(spacing: 14) {
+            Button { app.play(ch.asItem) } label: { Text("▶  Watch") }
                 .buttonStyle(GuideActionStyle(kind: .primary))
             if let p, p.stop > Date().timeIntervalSince1970 * 1000 {
-                Button { record(ch, p, series: false) } label: { Label(p.isOnNow ? "Record Now" : "Record This", systemImage: "record.circle") }
+                Button { record(ch, p, series: false) } label: { Text(p.isOnNow ? "●  Record now" : "●  Record this") }
                     .buttonStyle(GuideActionStyle(kind: .record))
-                Button { record(ch, p, series: true) } label: { Label("Record Series", systemImage: "record.circle.fill") }
+                Button { record(ch, p, series: true) } label: { Text("●●  Record series") }
                     .buttonStyle(GuideActionStyle(kind: .recordOutline))
             }
-            Button { toggleFavorite(ch) } label: { Label(ch.favorite ? "Favorited" : "Favorite", systemImage: ch.favorite ? "star.fill" : "star") }
+            Button { toggleFavorite(ch) } label: { Text(ch.favorite ? "★  Favorite" : "☆  Favorite") }
                 .buttonStyle(GuideActionStyle(kind: .plain))
         }
-        .padding(.top, 6)
+        .padding(.top, 8)
         .focusSection()
     }
 
@@ -221,7 +220,7 @@ struct GuideView: View {
             HStack(spacing: 16) {
                 if selecting {
                     let shown = visibleChannels(guide?.channels ?? [])
-                    Text(chosen.isEmpty ? "Press channels to pick them" : "\(chosen.count) picked").font(.system(size: 21, weight: .semibold)).foregroundStyle(Theme.dim)
+                    Text(chosen.isEmpty ? "Press channels to pick them" : "\(chosen.count) picked").font(Theme.ui(19, .semibold)).foregroundStyle(Theme.dim)
                     Button(filter == "Hidden" ? "Show \(chosen.count) Again" : "Hide \(chosen.count)") { hideChosen(show: filter == "Hidden") }
                         .buttonStyle(GuidePillStyle(selected: true)).disabled(chosen.isEmpty)
                     Button(chosen.count == shown.count ? "Pick None" : "Pick All \(shown.count)") {
@@ -229,8 +228,17 @@ struct GuideView: View {
                     }.buttonStyle(GuidePillStyle(selected: false))
                     Button("Done") { selecting = false; chosen = [] }.buttonStyle(GuidePillStyle(selected: false))
                 } else {
+                    if let sources = guide?.sources, sources.count > 1 {
+                        Button("All Lists") { list = "all"; filter = "All" }
+                            .buttonStyle(GuidePillStyle(selected: list == "all"))
+                        ForEach(sources) { src in
+                            Button(src.name) { list = src.id; filter = "All" }
+                                .buttonStyle(GuidePillStyle(selected: list == src.id))
+                        }
+                        Rectangle().fill(Theme.panelRing).frame(width: 2, height: 34).padding(.horizontal, 6)
+                    }
                     ForEach(["All", "Favorites"] + Array(groups.prefix(12)) + ["Hidden"], id: \.self) { f in
-                        Button(f == "Hidden" ? "Hidden Channels" : f) { filter = f }
+                        Button(f == "Hidden" ? "Hidden channels" : f) { filter = f }
                             .buttonStyle(GuidePillStyle(selected: filter == f))
                     }
                     Button { selecting = true; chosen = []; zoomTask?.cancel() } label: { Label("Pick Channels", systemImage: "checklist") }
@@ -242,7 +250,7 @@ struct GuideView: View {
         .focusSection()
             let hiddenCount = (guide?.channels ?? []).filter { $0.hidden && (list == "all" || ($0.source ?? "main") == list) }.count
             Text("\(hiddenCount) hidden  ·  \(Date(timeIntervalSince1970: windowStart / 1000).formatted(date: .abbreviated, time: .omitted))")
-                .font(.system(size: 19, weight: .medium)).foregroundStyle(Theme.muted)
+                .font(Theme.ui(17)).foregroundStyle(Theme.muted)
                 .fixedSize()
                 .padding(.trailing, 80)
         }
@@ -257,21 +265,21 @@ struct GuideView: View {
                 Button { windowStart += 2 * 3_600_000 } label: { Image(systemName: "chevron.right") }
                     .disabled(windowEnd >= (guide?.end ?? 0))
             }
-            .buttonStyle(GuidePillStyle(selected: false))
+            .buttonStyle(GuidePillStyle(selected: false, small: true))
             .padding(.leading, 12)
             .frame(width: GuideView.channelWidth + 12, alignment: .leading)
             ForEach(0..<Int(GuideView.hours * 2), id: \.self) { i in
                 HStack(spacing: 0) {
                     Rectangle().fill(Theme.panelLine).frame(width: 1.5)
                     Text(Date(timeIntervalSince1970: (windowStart + Double(i) * 1_800_000) / 1000).formatted(date: .omitted, time: .shortened))
-                        .font(.system(size: 20, weight: .semibold)).foregroundStyle(Theme.soft)
+                        .font(Theme.ui(17, .semibold)).foregroundStyle(Theme.soft2)
                         .padding(.leading, 14)
                     Spacer(minLength: 0)
                 }
                 .frame(width: GuideView.gridWidth / CGFloat(GuideView.hours * 2), alignment: .leading)
             }
         }
-        .frame(height: 74)
+        .frame(height: 66)
         .background(Theme.panel)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.panelLine).frame(height: 1.5) }
         .focusSection()
@@ -289,18 +297,18 @@ struct GuideView: View {
                     }
                     RemoteImage(path: ch.logo, width: 200, contentMode: .fit, placeholder: String(ch.name.prefix(3)))
                         .padding(4)
-                        .frame(width: 76, height: 50).background(Theme.chip).clipShape(RoundedRectangle(cornerRadius: 8))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(ch.num).font(.system(size: 17, weight: .medium)).opacity(0.6)
-                        Text(ch.name).font(.system(size: 22, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                        .frame(width: 64, height: 45).background(Theme.chip).clipShape(RoundedRectangle(cornerRadius: 8))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(ch.num).font(Theme.ui(16)).opacity(0.6)
+                        Text(ch.name).font(Theme.ui(19, .semibold)).lineLimit(1).minimumScaleFactor(0.75)
                     }
                     Spacer(minLength: 0)
-                    Image(systemName: "star.fill").font(.system(size: 20)).foregroundStyle(ch.favorite ? Color.yellow : Color.white.opacity(0.15))
-                    if ch.hidden { Image(systemName: "eye.slash").font(.system(size: 18)).opacity(0.6) }
+                    Text("★").font(Theme.ui(22)).foregroundStyle(ch.favorite ? Color(red: 0.98, green: 0.8, blue: 0.08) : Color(red: 0.29, green: 0.32, blue: 0.4))
+                    Image(systemName: ch.hidden ? "eye.slash" : "eye").font(.system(size: 18)).foregroundStyle(Theme.muted)
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 10)
-                .frame(width: GuideView.channelWidth - 14, height: 64, alignment: .leading)
+                .frame(width: GuideView.channelWidth - 14, height: 72, alignment: .leading)
             }
             .buttonStyle(GuideCellStyle(onNow: false, progress: 0, channel: true))
             .focused($channelFocus, equals: ch.id)
@@ -321,7 +329,7 @@ struct GuideView: View {
             .frame(width: GuideView.gridWidth, alignment: .leading)
             .clipped()
         }
-        .frame(height: 80)
+        .frame(height: 88)
         .focusSection()
     }
 
@@ -355,13 +363,13 @@ struct GuideView: View {
             }
         } label: {
             VStack(alignment: .leading, spacing: 4) {
-                Text(p?.title ?? ch.name).font(.system(size: 21, weight: .semibold)).lineLimit(1)
+                Text(p?.title ?? ch.name).font(Theme.ui(19, .semibold)).lineLimit(1)
                 if let p {
-                    Text("\(p.startDate.formatted(date: .omitted, time: .shortened)) – \(p.stopDate.formatted(date: .omitted, time: .shortened))").font(.system(size: 17)).opacity(0.6).lineLimit(1)
+                    Text("\(p.startDate.formatted(date: .omitted, time: .shortened))–\(p.stopDate.formatted(date: .omitted, time: .shortened))").font(Theme.ui(16)).opacity(0.6).lineLimit(1)
                 }
             }
-            .padding(.horizontal, 14)
-            .frame(width: width, height: 64, alignment: .leading)
+            .padding(.horizontal, 16)
+            .frame(width: width, height: 72, alignment: .leading)
         }
         .buttonStyle(GuideCellStyle(onNow: p?.isOnNow ?? true, progress: p?.isOnNow == true ? p!.progress : 0))
         .onFocusChange { focused in cellFocus(focused, "p" + ch.id + "\(p?.start ?? 0)") { select(ch, p, fromGrid: true) } }
@@ -511,21 +519,23 @@ struct GuideView: View {
 /// Small pill buttons for the guide's filters and time controls (smaller than the system ones).
 struct GuidePillStyle: ButtonStyle {
     var selected: Bool
-    func makeBody(configuration: Configuration) -> some View { Pill(configuration: configuration, selected: selected) }
+    var small = false
+    func makeBody(configuration: Configuration) -> some View { Pill(configuration: configuration, selected: selected, small: small) }
     private struct Pill: View {
         let configuration: ButtonStyleConfiguration
         let selected: Bool
+        let small: Bool
         @Environment(\.isFocused) private var focused
         @Environment(\.isEnabled) private var enabled
         var body: some View {
             configuration.label
-                .font(.system(size: 21, weight: .semibold))
-                .padding(.horizontal, 20).frame(height: 44)
-                .foregroundStyle(focused || selected ? Color.black : .white)
-                .background(Capsule().fill(focused ? Color.white : selected ? Color(white: 0.9) : Theme.chip))
-                .overlay(Capsule().strokeBorder(focused ? Theme.violet : selected ? Color.clear : Theme.panelRing, lineWidth: focused ? 3 : 1.5))
+                .font(Theme.ui(small ? 17 : 19, .semibold))
+                .padding(.horizontal, small ? 18 : 22).frame(height: small ? 46 : 52)
+                .foregroundStyle(focused || selected ? Theme.page : Theme.paper)
+                .background(Capsule().fill(focused ? Color.white : selected ? Theme.paper : Theme.chip))
+                .overlay(Capsule().strokeBorder(focused ? Theme.violet : selected ? Theme.paper : Theme.panelRing, lineWidth: focused ? 3 : 1.5))
                 .opacity(enabled ? 1 : 0.4)
-                .scaleEffect(focused ? 1.06 : 1)
+                .scaleEffect(focused ? 1.08 : 1)
                 .animation(.easeOut(duration: 0.15), value: focused)
         }
     }
@@ -540,6 +550,8 @@ struct GuideCellStyle: ButtonStyle {
         Cell(configuration: configuration, onNow: onNow, progress: progress, channel: channel)
     }
 
+    /// Like the mockup: dark blocks with a thin outline; the one you're on turns deep violet
+    /// with a violet outline (the mockup's "picked" look).
     private struct Cell: View {
         let configuration: ButtonStyleConfiguration
         let onNow: Bool
@@ -549,23 +561,22 @@ struct GuideCellStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .foregroundStyle(focused ? Color.black : Color.white)
+                .foregroundStyle(Color.white)
                 .background(
                     ZStack(alignment: .bottomLeading) {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(focused ? Color.white : channel ? Color.clear : (onNow ? Theme.cellNow : Theme.chip))
-                        if !channel && !focused {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.panelRing, lineWidth: 1.5)
-                        }
+                            .fill(focused ? Theme.violetDeep : channel ? Color.clear : (onNow ? Theme.cellNow : Theme.chip))
                         if progress > 0 {
                             Rectangle().fill(Theme.violet).frame(height: 4).frame(maxWidth: .infinity, alignment: .leading)
                                 .scaleEffect(x: progress, y: 1, anchor: .leading)
                                 .clipShape(RoundedRectangle(cornerRadius: 10))
                         }
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(focused ? Theme.violet : channel ? Color.clear : Theme.panelRing, lineWidth: focused ? 3 : 1.5)
                     }
                 )
-                .scaleEffect(focused ? 1.04 : 1)
-                .shadow(color: .black.opacity(focused ? 0.45 : 0), radius: 14, y: 8)
+                .scaleEffect(focused ? 1.03 : 1)
+                .shadow(color: .black.opacity(focused ? 0.5 : 0), radius: 14, y: 8)
                 .animation(.easeOut(duration: 0.15), value: focused)
         }
     }
@@ -581,21 +592,22 @@ struct GuideActionStyle: ButtonStyle {
         let kind: Kind
         @Environment(\.isFocused) private var focused
         var body: some View {
-            let pink = Color(red: 1, green: 0.71, blue: 0.71)
+            let pink = Color(red: 1, green: 0.71, blue: 0.71)        // #FFB4B6
+            let gray = Color(red: 0.23, green: 0.25, blue: 0.34)     // #3A4156
             configuration.label
-                .font(.system(size: 22, weight: .semibold))
-                .padding(.horizontal, 24).frame(height: 56)
-                .foregroundStyle(focused || kind == .primary ? Color.black : (kind == .plain ? Color.white : pink))
+                .font(Theme.ui(20, kind == .primary ? .bold : .semibold))
+                .padding(.horizontal, 26).frame(height: 60)
+                .foregroundStyle(focused || kind == .primary ? Theme.page : (kind == .plain ? Color.white : pink))
                 .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(focused ? Color.white : kind == .primary ? Color(white: 0.92) : kind == .record ? Theme.recRed.opacity(0.18) : Color.clear)
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .fill(focused || kind == .primary ? Color.white : kind == .record ? Theme.recRed.opacity(0.15) : Color.clear)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(focused || kind == .primary ? Color.clear : (kind == .plain ? Color(white: 0.3) : Theme.recRed), lineWidth: 1.5)
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .strokeBorder(focused ? Theme.violet : kind == .primary ? Color.clear : (kind == .plain ? gray : Theme.recRed), lineWidth: focused ? 3 : 1.5)
                 )
-                .scaleEffect(focused ? 1.07 : 1)
-                .shadow(color: .black.opacity(focused ? 0.45 : 0), radius: 14, y: 8)
+                .scaleEffect(focused ? 1.08 : 1)
+                .shadow(color: .black.opacity(focused ? 0.5 : 0), radius: 16, y: 8)
                 .animation(.easeOut(duration: 0.15), value: focused)
         }
     }

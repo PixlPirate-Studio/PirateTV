@@ -141,6 +141,23 @@ enum Theme {
     static let violetDeep = Color(red: 0.18, green: 0.12, blue: 0.37)   // #2E1F5E
     static let recRed = Color(red: 0.9, green: 0.28, blue: 0.3)         // #E5484D
     static let muted = Color(red: 0.54, green: 0.57, blue: 0.65)        // #8A91A6
+    static let page = Color(red: 0.039, green: 0.047, blue: 0.063)      // #0A0C10, the mockup's page
+    static let soft2 = Color(red: 0.65, green: 0.67, blue: 0.74)        // #A5ABBD
+    static let paper = Color(red: 0.91, green: 0.92, blue: 0.94)        // #E8EAF0
+
+    /// The mockup's fonts: Inter for everything, Space Grotesk for big titles.
+    static func ui(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
+        let name: String
+        switch weight {
+        case .bold, .heavy, .black: name = "Inter-Bold"
+        case .semibold: name = "Inter-SemiBold"
+        case .medium: name = "Inter-Medium"
+        default: name = "Inter-Regular"
+        }
+        return Font.custom(name, fixedSize: size)
+    }
+    static func display(_ size: CGFloat) -> Font { Font.custom("SpaceGrotesk-Bold", fixedSize: size) }
+
     /// Netflix's red, for how-far-you-got bars.
     static let progress = Color(red: 0.9, green: 0.04, blue: 0.08)
     static let text = Color(white: 0.9)                 // off-white, easier on the eyes than pure white

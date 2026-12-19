@@ -56,7 +56,7 @@ struct DVRView: View {
             .padding(.vertical, 20)
         }
         .ignoresSafeArea(edges: .horizontal)
-        .background(Theme.bg.ignoresSafeArea())
+        .background(Theme.page.ignoresSafeArea())
         .task {
             // Keep it fresh while you're looking at it (recordings finish, new ones start).
             while !Task.isCancelled {
@@ -80,7 +80,7 @@ struct DVRView: View {
 
     private var header: some View {
         HStack(spacing: 16) {
-            Text("DVR").font(.system(size: 46, weight: .bold)).padding(.trailing, 20)
+            Text("DVR").font(Theme.display(44)).foregroundStyle(.white).padding(.trailing, 20)
             ForEach(sections, id: \.id) { s in
                 Button(s.count > 0 ? "\(s.title)  \(s.count)" : s.title) { section = s.id }
                     .buttonStyle(GuidePillStyle(selected: section == s.id))
@@ -111,7 +111,7 @@ struct DVRView: View {
                 Spacer()
                 Text("\(size(s.used)) of \(size(s.total)) used")
             }
-            .font(.system(size: 22, weight: .medium)).foregroundStyle(Theme.soft)
+            .font(Theme.ui(22, .medium)).foregroundStyle(Theme.soft2)
             GeometryReader { g in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Theme.panelRing)
@@ -210,7 +210,7 @@ struct DVRView: View {
                         .frame(width: 192, height: 108)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         if let b = c.badge {
-                            Text(b).font(.system(size: 15, weight: .heavy))
+                            Text(b).font(Theme.ui(15, .bold))
                                 .padding(.horizontal, 9).padding(.vertical, 3)
                                 .background(c.badgeColor, in: RoundedRectangle(cornerRadius: 6))
                                 .foregroundStyle(.white)
@@ -218,11 +218,11 @@ struct DVRView: View {
                         }
                     }
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(c.title).font(.system(size: 27, weight: .semibold)).lineLimit(1)
-                        Text(c.sub).font(.system(size: 21)).opacity(0.7).lineLimit(1)
+                        Text(c.title).font(Theme.ui(27, .semibold)).lineLimit(1)
+                        Text(c.sub).font(Theme.ui(21)).opacity(0.7).lineLimit(1)
                     }
                     Spacer(minLength: 20)
-                    Text(c.action).font(.system(size: 21, weight: .semibold))
+                    Text(c.action).font(Theme.ui(21, .semibold))
                         .padding(.horizontal, 22).frame(height: 50)
                         .overlay(Capsule().strokeBorder(.secondary, lineWidth: 1.5))
                 }
