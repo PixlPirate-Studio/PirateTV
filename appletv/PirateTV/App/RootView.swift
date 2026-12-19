@@ -32,6 +32,11 @@ struct RootView: View {
                 .animation(.easeInOut(duration: 0.2), value: app.detailDepth)
                 .animation(.easeInOut(duration: 0.25), value: app.barHidden)
                 .fullScreenCover(isPresented: $app.showDice) { DiceView().environmentObject(app) }
+                .onChange(of: app.goToTab) { _, t in
+                    guard let t else { return }
+                    tab = t
+                    app.goToTab = nil
+                }
                 .onChange(of: tab) { _, _ in
                     // A new tab starts at its main page.
                     app.navDepth = 0; app.pageDepth = 0; app.detailDepth = 0; app.barHidden = false

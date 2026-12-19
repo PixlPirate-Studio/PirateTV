@@ -21,6 +21,8 @@ struct BrowseView: View {
 
     private var pageTitle: String? { kind == "movies" ? "Movies" : kind == "shows" ? "TV Shows" : kind == "addons" ? "Add-ons" : nil }
 
+    /// What's at the top of Home: "live" (a live channel preview with Quick Flip) or "banner" (movies and shows).
+    @AppStorage("homeTop") private var homeTop = "live"
     @State private var ambient: String?
     @State private var categories: [GenreArt] = []
 
@@ -31,7 +33,13 @@ struct BrowseView: View {
                 VStack(alignment: .leading, spacing: 40) {
                     Color.clear.frame(height: 0).id("top")
                     if let page {
-                        if !page.billboard.isEmpty {
+                        if kind == "home" && homeTop == "live" {
+                            // Like the mockup: a live channel preview with Quick Flip beside it.
+                            LiveHomeHero(openGuide: { app.goToTab = "live" }, onFocus: {
+                                if app.barHidden { app.barHidden = false }
+                                withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo("top", anchor: .top) }
+                            })
+                        } else if !page.billboard.isEmpty {
                             BillboardView(slides: page.billboard, pageTitle: pageTitle, genreMenu: genreMenu,
                                           onSlide: { ambient = $0.backdrop ?? $0.thumb },
                                           onFocus: {
@@ -51,7 +59,8 @@ struct BrowseView: View {
                             }
                             ItemRow(title: row.title, subtitle: row.subtitle, items: row.items,
                                     style: CardStyle(rawValue: row.style ?? "wide") ?? .wide,
-                                    captions: row.id == "continue" || row.id == "nextup",
+                                    captions: ["continue", "nextup", "fav-live", "recordings"].contains(row.id),
+                                    tag: RowTag.for(row.id),
                                     onRowFocus: { slide(proxy, to: row.id) }) { open($0) }
                                 .id(row.id)
                         }
@@ -102,7 +111,7 @@ struct BrowseView: View {
     /// Tucks the tabs away while you browse the rows. Scrolling itself is left to the Apple TV, so
     /// holding up or down glides smoothly (a second, competing scroll made it jump).
     private func slide(_ proxy: ScrollViewProxy, to id: String) {
-        if page?.billboard.isEmpty == false, !app.barHidden { app.barHidden = true }
+        if (page?.billboard.isEmpty == false || (kind == "home" && homeTop == "live")), !app.barHidden { app.barHidden = true }
     }
 
     func load() async {
@@ -177,9 +186,10 @@ struct BillboardView: View {
     @FocusState private var focusedButton: Int?
     @AppStorage("bannerTrailerSound") private var trailerSound = false
 
-    static let width: CGFloat = 1760
-    static let height: CGFloat = 780
-    /// The banner's top edge, just under the tabs.
+    /// Full screen wide, like the Netflix app: the picture runs edge to edge, behind the tabs.
+    static let width: CGFloat = 1920
+    static let height: CGFloat = 900
+    /// The banner's top edge (only pages with a title above the banner leave room for the tabs).
     static let top: CGFloat = 128
 
     var body: some View {
@@ -195,9 +205,8 @@ struct BillboardView: View {
                 .focusSection()
             }
             card
-                .padding(.horizontal, 80)
         }
-        .padding(.top, BillboardView.top)
+        .padding(.top, pageTitle == nil ? 0 : BillboardView.top)
         .animation(.easeInOut(duration: 0.6), value: index)
         .onAppear {
             preview.onFinished = { step(1) }
@@ -231,8 +240,9 @@ struct BillboardView: View {
             }
             .frame(width: BillboardView.width, height: BillboardView.height)
             .clipped()
-            .overlay(LinearGradient(stops: [.init(color: .black.opacity(0.75), location: 0), .init(color: .black.opacity(0.3), location: 0.38), .init(color: .clear, location: 0.6)], startPoint: .leading, endPoint: .trailing))
-            .overlay(LinearGradient(stops: [.init(color: .clear, location: 0.5), .init(color: .black.opacity(0.55), location: 1)], startPoint: .top, endPoint: .bottom))
+            // Dark on the left for the words, fading into the page at the bottom.
+            .overlay(LinearGradient(stops: [.init(color: Theme.bg.opacity(0.95), location: 0), .init(color: Theme.bg.opacity(0.6), location: 0.4), .init(color: .clear, location: 0.7)], startPoint: .leading, endPoint: .trailing))
+            .overlay(LinearGradient(stops: [.init(color: Theme.bg.opacity(0.55), location: 0), .init(color: .clear, location: 0.18), .init(color: .clear, location: 0.62), .init(color: Theme.bg, location: 1)], startPoint: .top, endPoint: .bottom))
 
             VStack(alignment: .leading, spacing: 22) {
                 // A small label and dots showing which banner you're on (the wide dot is this one).
@@ -253,14 +263,15 @@ struct BillboardView: View {
                 }
                 if let logo = slide.logo {
                     RemoteImage(path: logo, width: 900, contentMode: .fit, transparentWhileMissing: true)
-                        .frame(maxWidth: 560, maxHeight: 190, alignment: .bottomLeading)
+                        .frame(maxWidth: 640, maxHeight: 220, alignment: .bottomLeading)
                         .shadow(color: .black.opacity(0.4), radius: 10)
                 } else {
                     Text(slide.displayTitle)
-                        .font(.system(size: 60, weight: .bold))
+                        .font(.system(size: 88, weight: .bold))
+                        .tracking(-1.5)
                         .lineLimit(2)
-                        .minimumScaleFactor(0.6)
-                        .frame(maxWidth: 800, alignment: .leading)
+                        .minimumScaleFactor(0.5)
+                        .frame(maxWidth: 900, alignment: .leading)
                         .shadow(color: .black.opacity(0.5), radius: 10)
                 }
                 InfoLine(item: slide).font(Theme.meta).foregroundStyle(Theme.text)
@@ -276,19 +287,17 @@ struct BillboardView: View {
                     }
                     .buttonStyle(BannerButtonStyle(primary: true))
                     .focused($focusedButton, equals: 0)
+                    Button { open(slide) } label: { Label("More Info", systemImage: "info.circle") }
+                        .buttonStyle(BannerButtonStyle(primary: false))
+                        .focused($focusedButton, equals: 1)
                     // + My List, right on the banner (for titles on your server).
                     if slide.source == "jellyfin" && (slide.type == "movie" || slide.type == "series") {
                         let on = listed[slide.id] ?? (slide.favorite == true)
-                        Button { toggleList(slide, on: on) } label: {
-                            Label("My List", systemImage: on ? "checkmark" : "plus").padding(.horizontal, 4)
-                        }
-                        .buttonStyle(BannerButtonStyle(primary: false))
-                        .focused($focusedButton, equals: 5)
+                        Button { toggleList(slide, on: on) } label: { Image(systemName: on ? "checkmark" : "plus") }
+                            .buttonStyle(BannerButtonStyle(primary: false, round: true))
+                            .focused($focusedButton, equals: 5)
+                            .accessibilityLabel(on ? "Remove from My List" : "Add to My List")
                     }
-                    Button { open(slide) } label: { Image(systemName: "info.circle") }
-                        .buttonStyle(BannerButtonStyle(primary: false, round: true))
-                        .focused($focusedButton, equals: 1)
-                        .accessibilityLabel("More Info")
                     if slides.count > 1 {
                         Button { step(-1) } label: { Image(systemName: "chevron.left") }
                             .buttonStyle(BannerButtonStyle(primary: false, round: true))
@@ -309,28 +318,21 @@ struct BillboardView: View {
                         .accessibilityLabel(trailerSound ? "Mute trailer" : "Trailer sound")
                 }
             }
-            .padding(.leading, 56)
-            .padding(.bottom, 52)
+            .padding(.leading, 100)
+            .padding(.bottom, 130)
             .focusSection()
 
             if let badges = slide.badges, !badges.isEmpty {
                 BadgeStrip(badges: badges)
                     .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.trailing, 40)
-                    .padding(.bottom, 52)
+                    .padding(.trailing, 80)
+                    .padding(.bottom, 130)
                     .allowsHitTesting(false)
             }
         }
         .frame(width: BillboardView.width, height: BillboardView.height)
         // The whole banner catches Down from any tab above it, not just the strip under its buttons.
         .focusSection()
-        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .strokeBorder(Color.white.opacity(focusedButton != nil ? 0.55 : 0.08), lineWidth: 2)
-        )
-        .shadow(color: .black.opacity(0.35), radius: 30, y: 16)
-        .animation(.easeOut(duration: 0.2), value: focusedButton)
     }
 
     /// Titles you added or removed from the banner this time (until the page reloads).
@@ -391,11 +393,21 @@ struct BannerButtonStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .font(.system(size: 26, weight: .semibold))
-                .padding(.horizontal, round ? 0 : 34)
-                .frame(width: round ? 66 : nil, height: 66)
+                .padding(.horizontal, round ? 0 : 38)
+                .frame(width: round ? 72 : nil, height: 72)
                 .foregroundStyle(primary || focused ? Color.black : Theme.text)
-                .background(Capsule().fill(focused ? Color.white : primary ? Theme.accent : Theme.purple.opacity(0.45)))
-                .scaleEffect(focused ? 1.06 : 1)
+                .background(
+                    Group {
+                        if round {
+                            Circle().fill(focused ? Color.white : Color.black.opacity(0.3))
+                                .overlay(Circle().strokeBorder(.white.opacity(focused ? 0 : 0.6), lineWidth: 2))
+                        } else {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(focused ? Color.white : primary ? Color(white: 0.92) : Color(red: 0.43, green: 0.45, blue: 0.51).opacity(0.55))
+                        }
+                    }
+                )
+                .scaleEffect(focused ? 1.08 : 1)
                 .shadow(color: .black.opacity(focused ? 0.4 : 0), radius: 14, y: 6)
                 .animation(.easeOut(duration: 0.15), value: focused)
         }

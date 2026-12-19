@@ -208,6 +208,8 @@ struct ItemRow: View {
     let style: CardStyle
     /// Continue Watching and Next Up show each title's name and episode (or time left) under it.
     var captions = false
+    /// A little colored label beside the row's name, like "From Jellyfin" or "Live now".
+    var tag: RowTag? = nil
     /// Called when you move onto this row, so the page can slide it up under the tabs.
     var onRowFocus: (() -> Void)? = nil
     var onSelect: (MediaItem) -> Void
@@ -218,6 +220,12 @@ struct ItemRow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 14) {
                 Text(title).font(Theme.rowTitle).foregroundStyle(Theme.text)
+                if let tag {
+                    Text(tag.text).font(.system(size: 17, weight: .semibold)).foregroundStyle(tag.color)
+                        .padding(.horizontal, 12).padding(.vertical, 4)
+                        .overlay(Capsule().strokeBorder(tag.color, lineWidth: 1.5))
+                        .alignmentGuide(.firstTextBaseline) { $0[.firstTextBaseline] }
+                }
                 if let subtitle { Text(subtitle).font(Theme.small).foregroundStyle(Theme.dim) }
             }
             .padding(.leading, 80)
@@ -544,6 +552,28 @@ struct LiftCardStyle: ButtonStyle {
                 .scaleEffect(focused ? 1.07 : (configuration.isPressed ? 0.97 : 1))
                 .shadow(color: .black.opacity(focused ? 0.5 : 0.25), radius: focused ? 22 : 8, y: focused ? 14 : 5)
                 .animation(.easeOut(duration: 0.18), value: focused)
+        }
+    }
+}
+
+
+/// The little outlined labels beside row names (from the mockup).
+struct RowTag {
+    let text: String
+    let color: Color
+
+    static func `for`(_ rowId: String) -> RowTag? {
+        let pink = Color(red: 1, green: 0.54, blue: 0.55), sky = Color(red: 0.49, green: 0.83, blue: 0.99)
+        let lilac = Color(red: 0.77, green: 0.71, blue: 0.99), green = Color(red: 0.53, green: 0.94, blue: 0.67)
+        switch rowId {
+        case "continue", "nextup", "mylist", "new", "again", "acclaimed": return RowTag(text: "From Jellyfin", color: sky)
+        case "fav-live": return RowTag(text: "Live now", color: pink)
+        case "recordings": return RowTag(text: "DVR", color: pink)
+        case "music": return RowTag(text: "Your music", color: green)
+        case "downloads": return RowTag(text: "Coming soon", color: lilac)
+        default:
+            if rowId.hasPrefix("addon") || rowId.hasPrefix("top-addon") || rowId.hasPrefix("cinemeta") { return RowTag(text: "From your add-ons", color: lilac) }
+            return nil
         }
     }
 }

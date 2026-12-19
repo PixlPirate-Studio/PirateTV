@@ -39,6 +39,8 @@ final class AppState: ObservableObject {
     @Published var navDepth = 0      // pages opened on top of a browse tab (counted from the navigation itself)
     @Published var barHidden = false // the tabs tuck away while you browse the rows
     @Published var popToRoot = 0
+    /// Set to a tab id to jump to that tab (like Home's "Full Guide" button going to Live TV).
+    @Published var goToTab: String?
     @Published var showDice = false  // the "pick something random" screen     // bump to go back to a tab's main page
 
     func play(_ item: MediaItem, stream: StreamOption? = nil, queue: [MediaItem] = []) {

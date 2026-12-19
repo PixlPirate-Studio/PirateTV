@@ -137,6 +137,7 @@ struct SettingsView: View {
     @AppStorage("stillWatching") private var stillWatching = true
     @AppStorage("useVLC") private var useVLC = true
     @AppStorage("showCoverRatings") private var showCoverRatings = true
+    @AppStorage("homeTop") private var homeTop = "live"
     @FocusState private var focus: String?
 
     @State private var genres: [String] = []
@@ -202,6 +203,7 @@ struct SettingsView: View {
             toggle("evenvol", "Even Out Music Volume", $evenMusicVolume)
 
             SettingsHeader(text: "Home")
+            choice("homeTop", "Top of Home", options: [("live", "Live TV Preview"), ("banner", "Movie & Show Banner")], selected: homeTop) { homeTop = $0 }
             choice("banner", "Banner Shows", options: bannerSources, selected: app.prefs.bannerSource ?? "mix") { app.prefs.bannerSource = $0; save(home: true) }
             if app.prefs.bannerSource == "genre" {
                 choice("bannerGenre", "Banner Genre", options: genres.map { ($0, $0) }, selected: app.prefs.bannerGenre ?? "") { app.prefs.bannerGenre = $0; save(home: true) }
