@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import { PORT, getSettings, saveSettings, getState, saveState } from './store.js';
+import { PORT, DIRS, getSettings, saveSettings, getState, saveState } from './store.js';
 import * as iptv from './iptv.js';
 import * as nuvio from './nuvio.js';
 import * as prefetch from './prefetch.js';
@@ -216,15 +216,24 @@ app.get('/api/live/:id/:piece', (req, res) => {
 
 // ---- DVR ---------------------------------------------------------------
 
-app.get('/api/dvr', (req, res) => {
+app.get('/api/dvr', wrap(async (req, res) => {
   const o = dvr.overview();
   const name = (id) => iptv.getChannel(id)?.name || '';
+  const logo = (id) => (id && iptv.getChannel(id)?.logo) || null;
+  // How full the recordings drive is (for the bar at the top of the DVR page).
+  let storage = null;
+  try {
+    const st = await fs.promises.statfs(DIRS.recordings);
+    const total = st.blocks * st.bsize;
+    storage = { path: DIRS.recordings, total, used: total - st.bavail * st.bsize };
+  } catch {}
   res.json({
-    schedules: o.schedules.map((s) => ({ ...s, channelName: name(s.channelId) })).sort((a, b) => a.start - b.start),
-    rules: o.rules.map((r) => ({ ...r, channelName: r.channelId ? name(r.channelId) : 'Any channel' })),
-    recordings: o.recordings,
+    schedules: o.schedules.map((s) => ({ ...s, channelName: name(s.channelId), channelLogo: logo(s.channelId) })).sort((a, b) => a.start - b.start),
+    rules: o.rules.map((r) => ({ ...r, channelName: r.channelId ? name(r.channelId) : 'Any channel', channelLogo: logo(r.channelId) })),
+    recordings: o.recordings.map((r) => ({ ...r, channelLogo: logo(r.channelId) })),
+    storage,
   });
-});
+}));
 app.post('/api/dvr/record', wrap(async (req, res) => {
   const { channelId, start } = req.body || {};
   if (start && Number(start) > Date.now()) {
