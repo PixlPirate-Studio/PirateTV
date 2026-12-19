@@ -24,7 +24,7 @@ struct EpisodesPanel: View {
                                         .padding(12)
                                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                                 }
-                                if let p = ep.progress, p > 0.01 { ProgressLine(value: p, color: Theme.accent) }
+                                if let p = ep.progress, p > 0.01 { ProgressLine(value: p, inset: true) }
                             }
                             .frame(width: 400, height: 225)
                         }

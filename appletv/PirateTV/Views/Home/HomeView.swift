@@ -51,6 +51,7 @@ struct BrowseView: View {
                             }
                             ItemRow(title: row.title, subtitle: row.subtitle, items: row.items,
                                     style: CardStyle(rawValue: row.style ?? "wide") ?? .wide,
+                                    captions: row.id == "continue" || row.id == "nextup",
                                     onRowFocus: { slide(proxy, to: row.id) }) { open($0) }
                                 .id(row.id)
                         }
@@ -234,8 +235,21 @@ struct BillboardView: View {
             .overlay(LinearGradient(stops: [.init(color: .clear, location: 0.5), .init(color: .black.opacity(0.55), location: 1)], startPoint: .top, endPoint: .bottom))
 
             VStack(alignment: .leading, spacing: 22) {
-                if slide.source == "addon" {
-                    Text("FROM YOUR ADD-ONS").font(.system(size: 18, weight: .bold)).tracking(5).foregroundStyle(Theme.soft)
+                // A small label and dots showing which banner you're on (the wide dot is this one).
+                HStack(spacing: 18) {
+                    if slide.source == "addon" {
+                        Text("FROM YOUR ADD-ONS").font(.system(size: 18, weight: .bold)).tracking(5).foregroundStyle(Theme.soft)
+                    } else if slide.type == "series" || slide.type == "movie" {
+                        Text(slide.type == "series" ? "SERIES" : "FILM").font(.system(size: 18, weight: .heavy)).tracking(6).foregroundStyle(Theme.progress)
+                    }
+                    if slides.count > 1 {
+                        HStack(spacing: 7) {
+                            ForEach(0..<min(slides.count, 12), id: \.self) { i in
+                                Capsule().fill(.white.opacity(i == index % 12 ? 0.95 : 0.35))
+                                    .frame(width: i == index % 12 ? 26 : 8, height: 8)
+                            }
+                        }
+                    }
                 }
                 if let logo = slide.logo {
                     RemoteImage(path: logo, width: 900, contentMode: .fit, transparentWhileMissing: true)
@@ -250,15 +264,31 @@ struct BillboardView: View {
                         .shadow(color: .black.opacity(0.5), radius: 10)
                 }
                 InfoLine(item: slide).font(Theme.meta).foregroundStyle(Theme.text)
+                if let o = slide.overview, !o.isEmpty {
+                    Text(o).font(.system(size: 25, weight: .regular)).foregroundStyle(Theme.text.opacity(0.92))
+                        .lineLimit(2).lineSpacing(3)
+                        .frame(maxWidth: 760, alignment: .leading)
+                        .shadow(color: .black.opacity(0.6), radius: 8)
+                }
                 HStack(spacing: 20) {
                     Button { primary() } label: {
                         Label((slide.progress ?? 0) > 0.01 ? "Resume" : "Play", systemImage: "play.fill").padding(.horizontal, 10)
                     }
                     .buttonStyle(BannerButtonStyle(primary: true))
                     .focused($focusedButton, equals: 0)
-                    Button { open(slide) } label: { Text("More Info") }
+                    // + My List, right on the banner (for titles on your server).
+                    if slide.source == "jellyfin" && (slide.type == "movie" || slide.type == "series") {
+                        let on = listed[slide.id] ?? (slide.favorite == true)
+                        Button { toggleList(slide, on: on) } label: {
+                            Label("My List", systemImage: on ? "checkmark" : "plus").padding(.horizontal, 4)
+                        }
                         .buttonStyle(BannerButtonStyle(primary: false))
+                        .focused($focusedButton, equals: 5)
+                    }
+                    Button { open(slide) } label: { Image(systemName: "info.circle") }
+                        .buttonStyle(BannerButtonStyle(primary: false, round: true))
                         .focused($focusedButton, equals: 1)
+                        .accessibilityLabel("More Info")
                     if slides.count > 1 {
                         Button { step(-1) } label: { Image(systemName: "chevron.left") }
                             .buttonStyle(BannerButtonStyle(primary: false, round: true))
@@ -301,6 +331,22 @@ struct BillboardView: View {
         )
         .shadow(color: .black.opacity(0.35), radius: 30, y: 16)
         .animation(.easeOut(duration: 0.2), value: focusedButton)
+    }
+
+    /// Titles you added or removed from the banner this time (until the page reloads).
+    @State private var listed: [String: Bool] = [:]
+
+    private func toggleList(_ item: MediaItem, on: Bool) {
+        listed[item.id] = !on
+        Task {
+            do {
+                try await API.shared.send("/api/jf/favorite", ["id": AnyCodable(item.id), "favorite": AnyCodable(!on)])
+                app.show(on ? "Removed from My List" : "Added to My List")
+            } catch {
+                listed[item.id] = on
+                app.show("Couldn't change My List")
+            }
+        }
     }
 
     private func primary() {

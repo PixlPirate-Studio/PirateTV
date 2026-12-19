@@ -162,6 +162,10 @@ struct TopBar: View {
                         .focused(focus, equals: t.id)
                 }
             }
+            // The tabs sit together on one soft frosted pill, like Netflix on the Apple TV.
+            .padding(6)
+            .background(Capsule().fill(.ultraThinMaterial).opacity(0.85))
+            .overlay(Capsule().strokeBorder(.white.opacity(0.08), lineWidth: 1))
             Spacer()
             // The dice: pick a genre and PirateTV picks something to watch.
             Button { app.showDice = true } label: { Image(systemName: "dice.fill").font(.system(size: 26, weight: .medium)) }

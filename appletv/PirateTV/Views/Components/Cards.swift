@@ -34,17 +34,22 @@ struct RemoteImage: View {
     }
 }
 
+/// How far you got: a thin rounded bar inside the bottom of the picture, Netflix red.
 struct ProgressLine: View {
     let value: Double
-    var color: Color = Theme.accent
+    var color: Color = Theme.progress
+    /// Inside a picture: sits a little in from the edges.
+    var inset = false
     var body: some View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
-                Rectangle().fill(.white.opacity(0.25))
-                Rectangle().fill(color).frame(width: g.size.width * min(1, max(0, value)))
+                Capsule().fill(.white.opacity(0.3))
+                Capsule().fill(color).frame(width: max(6, g.size.width * min(1, max(0, value))))
             }
         }
-        .frame(height: 6)
+        .frame(height: inset ? 5 : 6)
+        .padding(.horizontal, inset ? 14 : 0)
+        .padding(.bottom, inset ? 12 : 0)
     }
 }
 
@@ -66,6 +71,8 @@ struct MediaCard: View {
     let item: MediaItem
     let style: CardStyle
     var rank: Int? = nil
+    /// Continue Watching: the name and "S1 E3 · Title" or "40 min left" under the picture, like Netflix.
+    var caption = false
     var onFocus: ((Bool) -> Void)? = nil
     var action: () -> Void
 
@@ -83,7 +90,7 @@ struct MediaCard: View {
                             titleOverlay.padding(.horizontal, 16).padding(.bottom, 16)
                         }
                         if let p = progress, p > 0.01 {
-                            ProgressLine(value: p, color: item.isLive ? Theme.live : Theme.accent)
+                            ProgressLine(value: p, color: item.isLive ? Theme.live : Theme.progress, inset: true)
                         }
                     }
                     .frame(width: style.size.width, height: style.size.height)
@@ -97,11 +104,33 @@ struct MediaCard: View {
                 if style == .poster || style == .square {
                     Text(item.displayTitle).font(.caption).lineLimit(1).foregroundStyle(Theme.dim).frame(width: style.size.width, alignment: .leading)
                 }
+                if caption {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.seriesTitle ?? item.displayTitle).font(.system(size: 23, weight: .semibold)).foregroundStyle(Theme.text)
+                        if let line = captionLine { Text(line).font(.system(size: 20, weight: .medium)).foregroundStyle(Theme.dim) }
+                    }
+                    .lineLimit(1)
+                    .frame(width: style.size.width, alignment: .leading)
+                    .padding(.leading, 4)
+                }
             }
         }
     }
 
-    private var showsTitleOverlay: Bool { style == .wide || style == .live || style == .download }
+    private var showsTitleOverlay: Bool { (style == .wide || style == .live || style == .download) && !caption }
+
+    private var captionLine: String? {
+        if item.type == "episode" {
+            let label = item.episodeLabel ?? ""
+            return item.seriesTitle == nil ? label : [label, item.displayTitle].filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+        if let r = item.runtimeMin, r > 0, let p = item.progress, p > 0.01 {
+            let left = max(1, Int((Double(r) * (1 - p)).rounded()))
+            return left >= 60 ? "\(left / 60)h \(left % 60)m left" : "\(left) min left"
+        }
+        if let y = item.year { return String(y) }
+        return nil
+    }
 
     @ViewBuilder private var titleOverlay: some View {
         if item.isLive || item.source == "recording" || item.source == "download" || item.source == "dvr" {
@@ -177,6 +206,8 @@ struct ItemRow: View {
     var subtitle: String? = nil
     let items: [MediaItem]
     let style: CardStyle
+    /// Continue Watching and Next Up show each title's name and episode (or time left) under it.
+    var captions = false
     /// Called when you move onto this row, so the page can slide it up under the tabs.
     var onRowFocus: (() -> Void)? = nil
     var onSelect: (MediaItem) -> Void
@@ -246,12 +277,12 @@ struct ItemRow: View {
                 ExpandingCard(item: item, height: 340, onFocus: onFocus) { onSelect(item) }
             }
         default:
-            MediaCard(item: item, style: style, onFocus: onFocus) { onSelect(item) }
+            MediaCard(item: item, style: style, caption: captions && style == .wide, onFocus: onFocus) { onSelect(item) }
         }
     }
 
     /// Rows of movies and shows have an info area under them.
-    private var hasInfo: Bool { items.contains(where: showsInfo) && [.expand, .top10, .wide, .poster].contains(style) }
+    private var hasInfo: Bool { !(captions && style == .wide) && items.contains(where: showsInfo) && [.expand, .top10, .wide, .poster].contains(style) }
 
     private func showsInfo(_ item: MediaItem) -> Bool {
         item.source == "jellyfin" || item.source == "addon"
@@ -322,7 +353,7 @@ struct ExpandingCardStyle: ButtonStyle {
                     }
                 }
                 if let p = item.progress, p > 0.01, p < 0.97 {
-                    ProgressLine(value: p, color: Theme.accent)
+                    ProgressLine(value: p, inset: true)
                 }
             }
             .frame(width: focused ? height * 16 / 9 : height * 2 / 3, height: height)

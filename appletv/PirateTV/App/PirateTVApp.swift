@@ -129,6 +129,8 @@ enum Theme {
     static let purple = Color(red: 0.42, green: 0.22, blue: 0.78)
     static let deepPurple = Color(red: 0.16, green: 0.06, blue: 0.3)
     static let live = Color(red: 0.9, green: 0.28, blue: 0.3)
+    /// Netflix's red, for how-far-you-got bars.
+    static let progress = Color(red: 0.9, green: 0.04, blue: 0.08)
     static let text = Color(white: 0.9)                 // off-white, easier on the eyes than pure white
     static let soft = Color(white: 0.74)                // info lines and descriptions
     static let dim = Color(white: 0.55)                 // the quietest text
