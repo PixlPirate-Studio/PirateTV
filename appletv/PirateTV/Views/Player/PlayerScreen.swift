@@ -127,6 +127,8 @@ final class PlayerModel: NSObject, ObservableObject {
     var vlc: VLCPlayback { if let v = _vlc { return v }; let v = VLCPlayback(); _vlc = v; return v }
     /// Set when you pick "Use Apple's Player Instead", for the video you're on.
     private var appleOnlyFor: String?
+    /// Apple's player couldn't decode this video, so VLC was asked to try it (once per video).
+    private var vlcRetriedFor: String?
 
     weak var app: AppState?
     var close: (() -> Void)?
@@ -457,7 +459,30 @@ final class PlayerModel: NSObject, ObservableObject {
         }
     }
 
-    private func fetchInfo(_ item: MediaItem, stream: StreamOption?, audioIndex: Int?, burnSubtitle: Int?, startAt: Double = 0) async throws -> PlayInfo {
+    /// Apple's player gave up ("Cannot Decode" and the like): hand the same video to VLC, which
+    /// plays far more kinds of video. Only once per video, and not for live TV (it has its own way).
+    private func retryInVLC(after it: AVPlayerItem) -> Bool {
+        guard let item, !item.isLive, item.type != "trailer", vlcRetriedFor != item.id, appleOnlyFor != item.id,
+              UserDefaults.standard.object(forKey: "useVLC") as? Bool ?? true else { return false }
+        vlcRetriedFor = item.id
+        let at = max(0, player?.currentTime().seconds.isFinite == true ? (player?.currentTime().seconds ?? 0) : 0)
+        loading = true
+        loadingText = "Trying VLC's player…"
+        Task {
+            do {
+                let info = try await fetchInfo(item, stream: stream, audioIndex: nil, burnSubtitle: nil, startAt: max(at, lastStart), forceVLC: true)
+                guard let v = info.vlc, let vu = API.shared.url(v.url) else { throw APIError.notSetUp }
+                self.info = info
+                self.startVLC(vu, headers: v.headers ?? [:], start: max(at, lastStart))
+            } catch {
+                self.error = PlayerModel.describe(it)
+                self.loading = false
+            }
+        }
+        return true
+    }
+
+    private func fetchInfo(_ item: MediaItem, stream: StreamOption?, audioIndex: Int?, burnSubtitle: Int?, startAt: Double = 0, forceVLC: Bool = false) async throws -> PlayInfo {
         if item.source == "catchup" {
             // Start Over: the show from its beginning, from the provider's catch-up.
             return try await API.shared.play(["source": "catchup", "id": AnyCodable(item.channel?.id ?? item.id), "start": AnyCodable(item.now?.start ?? 0),
@@ -467,6 +492,7 @@ final class PlayerModel: NSObject, ObservableObject {
             ? ["nightMode": AnyCodable(nightMode), "dialogue": AnyCodable(dialogueBoost), "boost": AnyCodable(audioBoost), "delayMs": AnyCodable(audioDelay), "startSeconds": AnyCodable(startAt)] : [:]
         // Lets the server hand videos the Apple TV can't play as they are to VLC's player instead.
         if UserDefaults.standard.object(forKey: "useVLC") as? Bool ?? true, appleOnlyFor != item.id { night["vlc"] = AnyCodable(true) }
+        if forceVLC { night["vlc"] = AnyCodable(true); night["forceVlc"] = AnyCodable(true); night["startSeconds"] = AnyCodable(startAt) }
         if item.type == "trailer" {
             var body: [String: AnyCodable] = ["source": AnyCodable(item.source ?? ""), "id": AnyCodable(item.id)]
             if let yt = item.trailerYt { body["trailerYt"] = AnyCodable(yt) }
@@ -536,6 +562,7 @@ final class PlayerModel: NSObject, ObservableObject {
                     self.report(event: "start")
                 } else if it.status == .failed {
                     if self.fallBackToPlainSound() { return }
+                    if self.retryInVLC(after: it) { return }
                     self.error = PlayerModel.describe(it)
                     self.loading = false
                 }
