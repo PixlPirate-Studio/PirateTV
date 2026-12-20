@@ -290,7 +290,16 @@ struct KodiTile: View {
             ZStack {
                 Theme.card
                 if let t = item.thumb {
-                    RemoteImage(path: t, width: 600, contentMode: .fill, placeholder: item.label)
+                    if item.folder {
+                        // Site logos and menu pictures: the whole logo, fitted inside the tile, over a
+                        // soft blurred copy of itself (instead of zoomed in and cut off at the edges).
+                        RemoteImage(path: t, width: 300, contentMode: .fill, transparentWhileMissing: true)
+                            .blur(radius: 24).opacity(0.35)
+                        RemoteImage(path: t, width: 600, contentMode: .fit, placeholder: item.label)
+                            .padding(.horizontal, 18).padding(.vertical, 14)
+                    } else {
+                        RemoteImage(path: t, width: 600, contentMode: .fill, placeholder: item.label)
+                    }
                 } else {
                     Image(systemName: item.folder ? "folder.fill" : "play.rectangle.fill").font(.system(size: 54)).foregroundStyle(Theme.dim)
                 }
