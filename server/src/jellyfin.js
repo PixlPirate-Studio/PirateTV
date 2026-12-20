@@ -468,6 +468,20 @@ export async function random({ kind = 'any', genre = '' } = {}) {
   const g = genre ? `&Genres=${encodeURIComponent(genre)}` : '';
   // Everything on the server counts (watched or not); it just won't repeat your last 30 picks.
   let list = await inLibs(`IncludeItemTypes=${type}${g}&SortBy=Random`, 60);
+  if (genre) {
+    // Only titles really tagged with that genre (some Jellyfin versions loosen the genre filter
+    // or ignore it on some libraries). If that leaves nothing, ask again by the genre's id.
+    const want = genre.toLowerCase();
+    const isIt = (x) => (x.genres || []).some((n) => String(n).toLowerCase() === want);
+    let ok = list.filter(isIt);
+    if (!ok.length) {
+      const u = await userId();
+      const found = await jf(`/Genres?UserId=${u}&SearchTerm=${encodeURIComponent(genre)}&Limit=20`).catch(() => ({ Items: [] }));
+      const id = (found.Items || []).find((x) => String(x.Name).toLowerCase() === want)?.Id;
+      if (id) ok = (await inLibs(`IncludeItemTypes=${type}&GenreIds=${id}&SortBy=Random`, 60)).filter(isIt);
+    }
+    list = ok;
+  }
   if (!list.length) throw new Error(genre ? `Nothing in ${genre} to pick from.` : 'Nothing to pick from.');
   list = list.map((x) => [Math.random(), x]).sort((a, b) => a[0] - b[0]).map((x) => x[1]); // mix the libraries together
   const pick = list.find((x) => !recentPicks.includes(x.id)) || list[0];
