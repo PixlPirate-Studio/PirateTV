@@ -821,6 +821,16 @@ app.get('/api/hlsfix/seg.ts', wrap(async (req, res) => {
 }));
 
 // Passes an add-on's video file through the server with the right headers (seeking works too).
+app.get('/api/kodi/img', wrap(async (req, res) => {
+  let extra = {};
+  try { extra = JSON.parse(String(req.query.h || '{}')) || {}; } catch {}
+  const img = await kodi.image(String(req.query.u || ''), extra);
+  if (!img) return res.status(404).end();
+  res.setHeader('Content-Type', img.type);
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.end(img.buf);
+}));
+
 app.get('/api/addonproxy', wrap(async (req, res) => {
   const u = String(req.query.u || '');
   if (!/^https?:\/\//i.test(u)) return res.status(400).end();

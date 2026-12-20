@@ -182,7 +182,17 @@ export function filePath(rel) {
 }
 function art(v) {
   if (!v || typeof v !== 'string') return null;
-  if (/^https?:\/\//i.test(v)) return v.split('|')[0];
+  if (/^https?:\/\//i.test(v)) {
+    // Through the server, like Kodi fetches it: many sites only hand out their pictures with the
+    // headers the add-on gave (after "|") or with their own site as the Referer.
+    const [u, extra] = v.split('|');
+    const h = {};
+    if (extra) for (const part of extra.split('&')) {
+      const i = part.indexOf('=');
+      if (i > 0) try { h[decodeURIComponent(part.slice(0, i))] = decodeURIComponent(part.slice(i + 1)); } catch {}
+    }
+    return `/api/kodi/img?u=${encodeURIComponent(u)}${Object.keys(h).length ? `&h=${encodeURIComponent(JSON.stringify(h))}` : ''}`;
+  }
   if (v.startsWith(HOME)) return fileUrl(v);
   if (v.startsWith('special://home/')) return fileUrl(path.join(HOME, v.slice('special://home/'.length)));
   return null; // Kodi's built-in pictures like DefaultFolder.png
@@ -263,4 +273,35 @@ export function addRepo(link) {
   const list = getSettings().kodi?.repos || [];
   if (!list.some((r) => r.info === info)) list.push({ name: new URL(info).hostname, info, datadir });
   saveSettings({ kodi: { ...(getSettings().kodi || {}), repos: list } });
+}
+
+
+// ---- add-on pictures (fetched by the server with the right headers, kept in memory for a while) ----
+const IMG_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15';
+const imgCache = new Map(); // url -> { type, buf }
+let imgBytes = 0;
+export async function image(u, extra = {}) {
+  if (!/^https?:\/\//i.test(u)) return null;
+  const hit = imgCache.get(u);
+  if (hit) { imgCache.delete(u); imgCache.set(u, hit); return hit; }
+  let origin = '';
+  try { origin = new URL(u).origin + '/'; } catch { return null; }
+  const tries = [
+    { 'User-Agent': IMG_UA, Accept: 'image/avif,image/webp,image/*,*/*;q=0.8', Referer: origin, ...extra },
+    { 'User-Agent': IMG_UA, Accept: 'image/*,*/*;q=0.8', ...extra },
+    { 'User-Agent': 'Kodi/21.0 (Linux; Android 12) App_Bitness/64', ...extra },
+  ];
+  for (const headers of tries) {
+    try {
+      const r = await fetch(u, { headers, redirect: 'follow', signal: AbortSignal.timeout(12000) });
+      const type = r.headers.get('content-type') || '';
+      if (!r.ok || !/^image\//i.test(type)) continue;
+      const buf = Buffer.from(await r.arrayBuffer());
+      const entry = { type, buf };
+      imgCache.set(u, entry); imgBytes += buf.length;
+      while (imgBytes > 80e6 && imgCache.size) { const [k, e] = imgCache.entries().next().value; imgCache.delete(k); imgBytes -= e.buf.length; }
+      return entry;
+    } catch {}
+  }
+  return null;
 }
