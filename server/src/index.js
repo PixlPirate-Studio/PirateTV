@@ -526,9 +526,9 @@ const canDirect = (ch) => /^https?:\/\//i.test(ch.url) && /\.m3u8?(\?|$)/i.test(
 app.post('/api/play', wrap(async (req, res) => {
   const b = req.body || {};
   if (b.source === 'jellyfin') {
-    const info = await jelly.playInfo(b.id, { audioIndex: b.audioIndex ?? null, burnSubtitleIndex: b.burnSubtitleIndex ?? null, startTicks: b.startTicks || 0 });
+    const info = await jelly.playInfo(b.id, { audioIndex: b.audioIndex ?? null, burnSubtitleIndex: b.burnSubtitleIndex ?? null, startTicks: b.startTicks || 0, forceVlc: !!b.forceVlc });
     if (!info.isAudio) trick.prepare(b.id, info.mediaSourceId); // scrubbing thumbnails, ready by the time the video loads
-    if (!b.vlc || wantsFx(b) || b.burnSubtitleIndex != null) delete info.vlc;
+    if (!b.vlc || (!b.forceVlc && (wantsFx(b) || b.burnSubtitleIndex != null))) delete info.vlc;
     if (wantsFx(b) && !info.isAudio) {
       // Night mode: PirateTV evens out the sound itself, starting where you are in the movie.
       const { url, auth } = jelly.connection();
@@ -598,7 +598,8 @@ app.post('/api/play', wrap(async (req, res) => {
       return { ...info, subtitles: subs.localTracks(b.key), segments: ids ? await intros.lookup(ids) : [] };
     };
     const from = Math.max(0, Number(b.startSeconds) || 0);
-    if (wantsFx(b) && (s.kind === 'url' || s.kind === 'torrent')) {
+    // forceVlc: the app's own player couldn't decode this video, so VLC gets the original.
+    if (wantsFx(b) && !b.forceVlc && (s.kind === 'url' || s.kind === 'torrent')) {
       let src = s.url;
       if (s.kind === 'torrent') {
         const f = await torrent.prepare(s.infoHash, { fileIdx: s.fileIdx, sources: s.sources, filename: s.filename });
@@ -614,10 +615,15 @@ app.post('/api/play', wrap(async (req, res) => {
       const hdrs = streamHeaders(s);
       // Playlists (HLS) with no special headers can go straight to the Apple TV, except Kodi add-on
       // links, which often only work from the server's own connection.
-      if (/\.m3u8(\?|$)/i.test(s.url) && !s.headers && !/^plugin\./.test(s.addon || "")) return res.json(await extras({ url: s.url }));
+      if (/\.m3u8(\?|$)/i.test(s.url) && !s.headers && !/^plugin\./.test(s.addon || "") && !b.forceVlc) return res.json(await extras({ url: s.url }));
       // Peek at the start of the link first: is it really a video, and what kind?
       const peek = await peekStream(s.url, hdrs);
       if (peek.refused) return res.status(502).json({ error: peek.refused });
+      if (b.forceVlc) {
+        const h = peek.headers || hdrs, u = peek.url || s.url;
+        const via = peek.kind === 'hls' ? `/api/hlsfix/list.m3u8?${hq(u, h)}` : `/api/addonproxy?u=${encodeURIComponent(u)}&raw=1&h=${encodeURIComponent(JSON.stringify(h))}`;
+        return res.json(await extras({ url: via, vlc: { url: via } }));
+      }
       if (peek.kind === 'mp4') {
         const h = peek.headers || hdrs;
         const direct = `/api/addonproxy?u=${encodeURIComponent(peek.url)}&raw=1&h=${encodeURIComponent(JSON.stringify(h))}`;
@@ -650,6 +656,7 @@ app.post('/api/play', wrap(async (req, res) => {
     if (s.kind === 'torrent') {
       const f = await torrent.prepare(s.infoHash, { fileIdx: s.fileIdx, sources: s.sources, filename: s.filename });
       const raw = `/api/torrent/${f.infoHash}/${f.fileIdx}`;
+      if (b.forceVlc) return res.json(await extras({ url: raw, name: f.name, vlc: { url: raw } }));
       if (f.mp4) {
         // Several sound tracks and English isn't the first (or you picked another): through the server.
         const tracks = await sessions.probeAudio(selfUrl(raw, req));

@@ -702,7 +702,7 @@ export async function search(q) {
 
 // Returns a playable address on PirateTV that forwards to Jellyfin's HLS stream,
 // plus the audio/subtitle tracks and the intro/credits times for "Skip Intro".
-export async function playInfo(id, { audioIndex = null, burnSubtitleIndex = null, startTicks = 0 } = {}) {
+export async function playInfo(id, { audioIndex = null, burnSubtitleIndex = null, startTicks = 0, forceVlc = false } = {}) {
   const u = await userId();
   const info = await jf(`/Items/${id}/PlaybackInfo?UserId=${u}`, { method: 'POST', body: JSON.stringify({ UserId: u }) });
   const src = info.MediaSources?.[0];
@@ -766,7 +766,7 @@ export async function playInfo(id, { audioIndex = null, burnSubtitleIndex = null
   const needsConvert = !isAudio && (
     (vcodec && !['h264', 'hevc'].includes(vcodec)) || dv7
     || (acodec && !['eac3', 'ac3', 'aac', 'alac', 'flac', 'mp3'].includes(acodec)));
-  const vlc = needsConvert
+  const vlc = needsConvert || (forceVlc && !isAudio)
     ? { url: `/api/jf/proxy/Videos/${id}/stream?${new URLSearchParams({ static: 'true', MediaSourceId: src.Id, PlaySessionId: playSession, DeviceId: DEVICE_ID })}`, why: `${vcodec}${dv7 ? ' (Dolby Vision 7)' : ''} / ${acodec}` }
     : null;
   return {
