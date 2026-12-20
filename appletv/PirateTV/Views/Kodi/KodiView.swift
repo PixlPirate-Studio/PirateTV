@@ -19,6 +19,9 @@ struct KodiView: View {
     @State private var hiddenCount = 0
     @State private var picking = false
     @State private var picked: Set<String> = []
+    /// The tile you're on (so Play/Pause can open its menu, and the menu can say its name).
+    @FocusState private var focusedURL: String?
+    @State private var menuFor: KodiItem?
 
     struct Pending { var item: KodiItem?; var url: String; var answers: [AnyCodable]; var ask: KodiAsk }
 
@@ -55,20 +58,9 @@ struct KodiView: View {
                                             }
                                     }
                                     .buttonStyle(LiftCardStyle(corner: 16))
-                                    .contextMenu {
-                                        if !picking {
-                                            if it.favorite == true {
-                                                Button { favorite(it, on: false) } label: { Label("Remove from Favorites", systemImage: "heart.slash") }
-                                            } else {
-                                                Button { favorite(it, on: true) } label: { Label("Save to Favorites", systemImage: "heart") }
-                                            }
-                                            if it.hidden == true {
-                                                Button { hide([it.url], on: false) } label: { Label("Show Again", systemImage: "eye") }
-                                            } else {
-                                                Button(role: .destructive) { hide([it.url], on: true) } label: { Label("Hide", systemImage: "eye.slash") }
-                                            }
-                                        }
-                                    }
+                                    .focused($focusedURL, equals: it.url)
+                                    // Holding the clickpad: the menu names the site, so you can see it's the right one.
+                                    .contextMenu { if !picking { menuButtons(it) } }
                                 }
                             }
                             .padding(.horizontal, 80)
@@ -86,6 +78,16 @@ struct KodiView: View {
         .task { if items == nil { await load() } }
         // Like a details page: the top bar steps aside, so focus can't jump up to it while a site
         // loads (and Back always goes back a page instead of asking to close the app).
+        // Play/Pause opens the same menu for the tile you're on — no holding, so it can't slip
+        // onto the next tile the way a hold sometimes does.
+        .onPlayPauseCommand {
+            guard !picking, let u = focusedURL, let it = items?.first(where: { $0.url == u }) else { return }
+            menuFor = it
+        }
+        .confirmationDialog(menuFor?.label ?? "", isPresented: Binding(get: { menuFor != nil }, set: { if !$0 { menuFor = nil } }), titleVisibility: .visible) {
+            if let it = menuFor { menuButtons(it) }
+            Button("Cancel", role: .cancel) { menuFor = nil }
+        }
         .onAppear { app.detailDepth += 1 }
         .onDisappear { app.detailDepth = max(0, app.detailDepth - 1) }
         .navigationDestination(item: $next) { KodiView(route: $0) }
@@ -117,6 +119,20 @@ struct KodiView: View {
         }
         .onChange(of: pending?.ask) { _, a in
             if a?.kind == "keyboard" { typed = a?.default ?? ""; askText = true }
+        }
+    }
+
+    @ViewBuilder private func menuButtons(_ it: KodiItem) -> some View {
+        let name = it.label.count > 28 ? String(it.label.prefix(26)) + "…" : it.label
+        if it.favorite == true {
+            Button { favorite(it, on: false) } label: { Label("Remove \(name) from Favorites", systemImage: "heart.slash") }
+        } else {
+            Button { favorite(it, on: true) } label: { Label("Save \(name) to Favorites", systemImage: "heart") }
+        }
+        if it.hidden == true {
+            Button { hide([it.url], on: false) } label: { Label("Show \(name) Again", systemImage: "eye") }
+        } else {
+            Button(role: .destructive) { hide([it.url], on: true) } label: { Label("Hide \(name)", systemImage: "eye.slash") }
         }
     }
 
