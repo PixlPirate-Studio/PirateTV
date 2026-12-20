@@ -244,7 +244,9 @@ export async function run(addon, url, answers = [], context = {}) {
     ask: raw.ask || null,
     notes: [...new Set(raw.notes || [])].filter(Boolean).slice(0, 3),
     // The add-on's own error (shortened), so it can be passed on if something needs fixing.
-    error: raw.error ? `The add-on had a problem with this page (${String(raw.error).slice(0, 160)})` : null,
+    // When the page still came back with videos, the add-on only tripped near the end (usually
+    // looking for a "Next page" link that isn't there), like Kodi, show the videos without the warning.
+    error: raw.error && !(raw.items || []).length && !raw.resolved ? `The add-on had a problem with this page (${String(raw.error).slice(0, 160)})` : null,
     title: raw.category || null,
   };
   if (result.items.length && !result.ask) {
