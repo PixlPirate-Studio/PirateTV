@@ -84,6 +84,10 @@ struct KodiView: View {
         }
         .background(Theme.bg.ignoresSafeArea())
         .task { if items == nil { await load() } }
+        // Like a details page: the top bar steps aside, so focus can't jump up to it while a site
+        // loads (and Back always goes back a page instead of asking to close the app).
+        .onAppear { app.detailDepth += 1 }
+        .onDisappear { app.detailDepth = max(0, app.detailDepth - 1) }
         .navigationDestination(item: $next) { KodiView(route: $0) }
         // "Pick one" questions (quality, server, category…)
         .confirmationDialog(pending?.ask.heading?.isEmpty == false ? pending!.ask.heading! : "Choose", isPresented: Binding(
