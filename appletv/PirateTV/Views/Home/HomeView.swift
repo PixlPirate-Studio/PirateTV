@@ -179,7 +179,7 @@ struct BillboardView: View {
     @AppStorage("bannerTrailerSound") private var trailerSound = false
 
     static let width: CGFloat = 1760
-    static let height: CGFloat = 780
+    static let height: CGFloat = 600
     /// The banner's top edge, just under the tabs.
     static let top: CGFloat = 128
 
@@ -218,35 +218,21 @@ struct BillboardView: View {
         }
     }
 
-    /// Netflix's banner: a big rounded picture with the title's logo, a short info line,
-    /// Play and More Info, and little labels in the bottom-right corner.
+    /// The Tide banner: the words on the left (a label, the title, little info chips, the story and
+    /// the buttons) and the picture (or its trailer) in a big rounded card on the right.
     private var card: some View {
-        ZStack(alignment: .bottomLeading) {
-            ZStack {
-                RemoteImage(path: slide.backdrop ?? slide.thumb ?? slide.poster, width: 1920)
-                    .id(slide.id)
-                    .transition(.opacity)
-                if let p = preview.player, preview.isPlaying {
-                    PreviewPlayer(player: p).transition(.opacity)
-                }
-            }
-            .frame(width: BillboardView.width, height: BillboardView.height)
-            .clipped()
-            .overlay(LinearGradient(stops: [.init(color: .black.opacity(0.75), location: 0), .init(color: .black.opacity(0.3), location: 0.38), .init(color: .clear, location: 0.6)], startPoint: .leading, endPoint: .trailing))
-            .overlay(LinearGradient(stops: [.init(color: .clear, location: 0.5), .init(color: .black.opacity(0.55), location: 1)], startPoint: .top, endPoint: .bottom))
-
+        HStack(alignment: .center, spacing: 56) {
             VStack(alignment: .leading, spacing: 22) {
                 // A small label and dots showing which banner you're on (the wide dot is this one).
-                HStack(spacing: 18) {
-                    if slide.source == "addon" {
-                        Text("FROM YOUR ADD-ONS").font(.system(size: 18, weight: .bold)).tracking(5).foregroundStyle(Theme.soft)
-                    } else if slide.type == "series" || slide.type == "movie" {
-                        Text(slide.type == "series" ? "SERIES" : "FILM").font(.system(size: 18, weight: .heavy)).tracking(6).foregroundStyle(Theme.progress)
-                    }
+                HStack(spacing: 16) {
+                    Text(sourceLabel)
+                        .font(Theme.ui(18, .semibold)).foregroundStyle(Theme.accent)
+                        .padding(.horizontal, 16).padding(.vertical, 7)
+                        .background(Capsule().fill(Theme.accent.opacity(0.14)))
                     if slides.count > 1 {
                         HStack(spacing: 7) {
                             ForEach(0..<min(slides.count, 12), id: \.self) { i in
-                                Capsule().fill(.white.opacity(i == index % 12 ? 0.95 : 0.35))
+                                Capsule().fill(.white.opacity(i == index % 12 ? 0.95 : 0.3))
                                     .frame(width: i == index % 12 ? 26 : 8, height: 8)
                             }
                         }
@@ -254,26 +240,32 @@ struct BillboardView: View {
                 }
                 if let logo = slide.logo {
                     RemoteImage(path: logo, width: 900, contentMode: .fit, transparentWhileMissing: true)
-                        .frame(maxWidth: 560, maxHeight: 190, alignment: .bottomLeading)
-                        .shadow(color: .black.opacity(0.4), radius: 10)
+                        .frame(maxWidth: 560, maxHeight: 170, alignment: .leading)
                 } else {
                     Text(slide.displayTitle)
-                        .font(.system(size: 60, weight: .bold))
+                        .font(Theme.display(84))
+                        .tracking(-2)
+                        .foregroundStyle(.white)
                         .lineLimit(2)
-                        .minimumScaleFactor(0.6)
-                        .frame(maxWidth: 800, alignment: .leading)
-                        .shadow(color: .black.opacity(0.5), radius: 10)
-                }
-                InfoLine(item: slide).font(Theme.meta).foregroundStyle(Theme.text)
-                if let o = slide.overview, !o.isEmpty {
-                    Text(o).font(.system(size: 25, weight: .regular)).foregroundStyle(Theme.text.opacity(0.92))
-                        .lineLimit(2).lineSpacing(3)
+                        .minimumScaleFactor(0.55)
                         .frame(maxWidth: 760, alignment: .leading)
-                        .shadow(color: .black.opacity(0.6), radius: 8)
                 }
-                HStack(spacing: 20) {
+                // Little rounded info chips: Movie · Drama · 2024 · 2h 14m · PG-13
+                HStack(spacing: 10) {
+                    ForEach(chips, id: \.self) { c in
+                        Text(c).font(Theme.ui(20, .medium)).foregroundStyle(Theme.text)
+                            .padding(.horizontal, 14).padding(.vertical, 7)
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.08)))
+                    }
+                }
+                if let o = slide.overview, !o.isEmpty {
+                    Text(o).font(Theme.ui(23)).foregroundStyle(Theme.soft)
+                        .lineLimit(3).lineSpacing(4)
+                        .frame(maxWidth: 740, alignment: .leading)
+                }
+                HStack(spacing: 16) {
                     Button { primary() } label: {
-                        Label((slide.progress ?? 0) > 0.01 ? "Resume" : "Play", systemImage: "play.fill").padding(.horizontal, 10)
+                        Label((slide.progress ?? 0) > 0.01 ? "Resume" : "Play", systemImage: "play.fill")
                     }
                     .buttonStyle(BannerButtonStyle(primary: true))
                     .focused($focusedButton, equals: 0)
@@ -281,15 +273,14 @@ struct BillboardView: View {
                     if slide.source == "jellyfin" && (slide.type == "movie" || slide.type == "series") {
                         let on = listed[slide.id] ?? (slide.favorite == true)
                         Button { toggleList(slide, on: on) } label: {
-                            Label("My List", systemImage: on ? "checkmark" : "plus").padding(.horizontal, 4)
+                            Label("My List", systemImage: on ? "checkmark" : "plus")
                         }
                         .buttonStyle(BannerButtonStyle(primary: false))
                         .focused($focusedButton, equals: 5)
                     }
-                    Button { open(slide) } label: { Image(systemName: "info.circle") }
-                        .buttonStyle(BannerButtonStyle(primary: false, round: true))
+                    Button { open(slide) } label: { Text("More Info") }
+                        .buttonStyle(BannerButtonStyle(primary: false))
                         .focused($focusedButton, equals: 1)
-                        .accessibilityLabel("More Info")
                     if slides.count > 1 {
                         Button { step(-1) } label: { Image(systemName: "chevron.left") }
                             .buttonStyle(BannerButtonStyle(primary: false, round: true))
@@ -309,29 +300,70 @@ struct BillboardView: View {
                         .focused($focusedButton, equals: 4)
                         .accessibilityLabel(trailerSound ? "Mute trailer" : "Trailer sound")
                 }
+                .padding(.top, 4)
             }
-            .padding(.leading, 56)
-            .padding(.bottom, 52)
+            .frame(width: 800, alignment: .leading)
             .focusSection()
 
-            if let badges = slide.badges, !badges.isEmpty {
-                BadgeStrip(badges: badges)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.trailing, 40)
-                    .padding(.bottom, 52)
-                    .allowsHitTesting(false)
+            // The picture card (the trailer plays in it).
+            ZStack(alignment: .bottom) {
+                RemoteImage(path: slide.backdrop ?? slide.thumb ?? slide.poster, width: 1280)
+                    .id(slide.id)
+                    .transition(.opacity)
+                if let p = preview.player, preview.isPlaying {
+                    PreviewPlayer(player: p).transition(.opacity)
+                }
+                if let p = slide.progress, p > 0.01, !slide.isLive {
+                    HStack(spacing: 16) {
+                        Text("Resume").font(Theme.ui(19, .semibold))
+                        GeometryReader { g in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(.white.opacity(0.2))
+                                Capsule().fill(Theme.accent).frame(width: g.size.width * min(1, p))
+                            }
+                        }
+                        .frame(height: 6)
+                        if let r = slide.runtimeMin, r > 0 {
+                            let left = max(1, Int(Double(r) * (1 - p)))
+                            Text(left >= 60 ? "\(left / 60)h \(left % 60)m left" : "\(left)m left").font(Theme.ui(18)).foregroundStyle(Theme.soft)
+                        }
+                    }
+                    .padding(.horizontal, 22).padding(.vertical, 14)
+                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.ultraThinMaterial))
+                    .padding(24)
+                } else if let badges = slide.badges, !badges.isEmpty {
+                    BadgeStrip(badges: badges)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(24)
+                        .allowsHitTesting(false)
+                }
             }
+            .frame(width: 904, height: 508)
+            .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 32, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+            .shadow(color: .black.opacity(0.5), radius: 40, y: 20)
         }
-        .frame(width: BillboardView.width, height: BillboardView.height)
+        .frame(width: BillboardView.width, height: BillboardView.height, alignment: .leading)
         // The whole banner catches Down from any tab above it, not just the strip under its buttons.
         .focusSection()
-        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .strokeBorder(Color.white.opacity(focusedButton != nil ? 0.55 : 0.08), lineWidth: 2)
-        )
-        .shadow(color: .black.opacity(0.35), radius: 30, y: 16)
-        .animation(.easeOut(duration: 0.2), value: focusedButton)
+    }
+
+    private var sourceLabel: String {
+        switch slide.source {
+        case "addon": return "From your add-ons"
+        case "recording": return "Recorded"
+        default: return slide.type == "series" ? "Show · Jellyfin" : slide.type == "movie" ? "Movie · Jellyfin" : "Featured"
+        }
+    }
+
+    private var chips: [String] {
+        var p: [String] = []
+        if let g = slide.genres?.first { p.append(g) }
+        if let y = slide.year { p.append(String(y)) }
+        if slide.type == "series", let n = slide.childCount, n > 0 { p.append(n == 1 ? "1 Season" : "\(n) Seasons") }
+        else if let r = slide.runtimeMin, r > 0 { p.append(r >= 60 ? "\(r / 60)h \(r % 60)m" : "\(r)m") }
+        if let r = slide.rating, !r.isEmpty { p.append(r) }
+        return p
     }
 
     /// Titles you added or removed from the banner this time (until the page reloads).
@@ -384,6 +416,8 @@ struct BannerButtonStyle: ButtonStyle {
     var round = false
     func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, primary: primary, round: round) }
 
+    /// Tide buttons: rounded squares (white for the main one), round for the little icon ones;
+    /// the one you're on turns teal and lifts.
     private struct Face: View {
         let configuration: ButtonStyleConfiguration
         let primary: Bool
@@ -391,13 +425,22 @@ struct BannerButtonStyle: ButtonStyle {
         @Environment(\.isFocused) private var focused
         var body: some View {
             configuration.label
-                .font(.system(size: 26, weight: .semibold))
-                .padding(.horizontal, round ? 0 : 34)
-                .frame(width: round ? 66 : nil, height: 66)
-                .foregroundStyle(primary || focused ? Color.black : Theme.text)
-                .background(Capsule().fill(focused ? Color.white : primary ? Theme.accent : Theme.purple.opacity(0.45)))
-                .scaleEffect(focused ? 1.06 : 1)
-                .shadow(color: .black.opacity(focused ? 0.4 : 0), radius: 14, y: 6)
+                .font(Theme.ui(24, primary ? .bold : .semibold))
+                .padding(.horizontal, round ? 0 : (primary ? 38 : 30))
+                .frame(width: round ? 70 : nil, height: 70)
+                .foregroundStyle(primary || focused ? Theme.bg : Theme.text)
+                .background(
+                    Group {
+                        if round {
+                            Circle().fill(focused ? Theme.accent : Color.white.opacity(0.08))
+                        } else {
+                            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                .fill(focused ? Theme.accent : primary ? Color.white : Color.white.opacity(0.08))
+                        }
+                    }
+                )
+                .scaleEffect(focused ? 1.08 : 1)
+                .shadow(color: .black.opacity(focused ? 0.45 : 0), radius: 16, y: 8)
                 .animation(.easeOut(duration: 0.15), value: focused)
         }
     }

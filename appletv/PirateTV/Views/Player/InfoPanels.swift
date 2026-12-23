@@ -18,7 +18,7 @@ struct EpisodesPanel: View {
                                 RemoteImage(path: ep.thumb ?? ep.backdrop, width: 600, placeholder: ep.episodeLabel)
                                     .frame(width: 400, height: 225).clipped()
                                 if ep.id == currentId {
-                                    Text("NOW PLAYING").font(.system(size: 16, weight: .heavy)).tracking(2)
+                                    Text("NOW PLAYING").font(Theme.ui(16, .heavy)).tracking(2)
                                         .padding(.horizontal, 10).padding(.vertical, 5)
                                         .background(Color(red: 0.9, green: 0.1, blue: 0.15), in: RoundedRectangle(cornerRadius: 5))
                                         .padding(12)
@@ -31,7 +31,7 @@ struct EpisodesPanel: View {
                         .buttonStyle(.card)
                         .overlay(alignment: .topLeading) {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("\(ep.episode.map { "\($0). " } ?? "")\(ep.displayTitle)").font(.system(size: 23, weight: .semibold)).lineLimit(1)
+                                Text("\(ep.episode.map { "\($0). " } ?? "")\(ep.displayTitle)").font(Theme.ui(23, .semibold)).lineLimit(1)
                                 if let r = ep.runtimeMin, r > 0 { Text("\(r)m").font(Theme.small).foregroundStyle(Theme.dim) }
                             }
                             .frame(width: 400, alignment: .leading)
@@ -64,7 +64,7 @@ struct MoreLikeThisPanel: View {
                                     RemoteImage(path: logo, width: 400, contentMode: .fit, transparentWhileMissing: true)
                                         .frame(maxWidth: 200, maxHeight: 70, alignment: .bottomLeading).padding(14)
                                 } else {
-                                    Text(m.displayTitle).font(.system(size: 24, weight: .bold)).lineLimit(2)
+                                    Text(m.displayTitle).font(Theme.ui(24, .bold)).lineLimit(2)
                                         .shadow(color: .black.opacity(0.8), radius: 6).padding(14)
                                 }
                             }
@@ -89,7 +89,7 @@ struct CastPanel: View {
                         VStack(spacing: 10) {
                             RemoteImage(path: p.photo, width: 300, placeholder: String(p.name.prefix(1)))
                                 .frame(width: 170, height: 170).clipShape(Circle())
-                            Text(p.name).font(.system(size: 22, weight: .semibold)).lineLimit(1)
+                            Text(p.name).font(Theme.ui(22, .semibold)).lineLimit(1)
                             Text(p.role ?? "").font(Theme.small).foregroundStyle(Theme.dim).lineLimit(1)
                         }
                         .frame(width: 200)

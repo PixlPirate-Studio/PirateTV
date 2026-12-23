@@ -262,7 +262,7 @@ private struct LetterStyle: ButtonStyle {
         @Environment(\.isFocused) private var focused
         var body: some View {
             configuration.label
-                .font(.system(size: 22, weight: .bold))
+                .font(Theme.ui(22, .bold))
                 .foregroundStyle(focused ? Color.black : .white)
                 .frame(width: 54, height: 32)
                 .background(Circle().fill(focused ? Color.white : .clear).frame(width: 42, height: 42))

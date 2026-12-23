@@ -1497,7 +1497,7 @@ struct AudioArtwork: View {
                         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                         .shadow(color: .black.opacity(0.5), radius: 40, y: 20)
                     Text(item.displayTitle).font(.system(size: lyrics.showing ? 40 : 54, weight: .bold)).lineLimit(2)
-                    if let a = item.artist { Text(a).font(.system(size: 28)).foregroundStyle(Theme.soft) }
+                    if let a = item.artist { Text(a).font(Theme.ui(28)).foregroundStyle(Theme.soft) }
                 }
                 .frame(width: lyrics.showing ? 460 : 600, alignment: .leading)
                 if lyrics.showing { LyricsView(lyrics: lyrics).frame(width: 980, height: 860) }
@@ -1540,7 +1540,7 @@ struct LyricsView: View {
                             Spacer().frame(height: 300)
                             ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { i, line in
                                 Text(line.text.isEmpty ? "♪" : line.text)
-                                    .font(.system(size: 44, weight: .bold))
+                                    .font(Theme.ui(44, .bold))
                                     .foregroundStyle(.white.opacity(i == lyrics.current ? 1 : (i < lyrics.current ? 0.32 : 0.45)))
                                     .scaleEffect(i == lyrics.current ? 1.0 : 0.96, anchor: .leading)
                                     .blur(radius: abs(i - lyrics.current) > 3 ? 1.2 : 0)
@@ -1558,13 +1558,13 @@ struct LyricsView: View {
                 .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.15), .init(color: .black, location: 0.85), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
             } else if let plain = lyrics.plain {
                 ScrollView(showsIndicators: false) {
-                    Text(plain).font(.system(size: 34, weight: .semibold)).lineSpacing(10).foregroundStyle(.white.opacity(0.85))
+                    Text(plain).font(Theme.ui(34, .semibold)).lineSpacing(10).foregroundStyle(.white.opacity(0.85))
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 60)
                 }
             } else if lyrics.loading {
                 ProgressView()
             } else {
-                Text("No lyrics found for this song.").font(.system(size: 34, weight: .semibold)).foregroundStyle(Theme.soft)
+                Text("No lyrics found for this song.").font(Theme.ui(34, .semibold)).foregroundStyle(Theme.soft)
             }
         }
     }
@@ -1587,7 +1587,7 @@ struct SubtitleSearchView: View {
             Theme.bg.opacity(0.97).ignoresSafeArea()
             VStack(alignment: .leading, spacing: 24) {
                 HStack {
-                    Text("Find Subtitles").font(.system(size: 52, weight: .bold))
+                    Text("Find Subtitles").font(Theme.ui(52, .bold))
                     Spacer()
                     Button("Close") { model.closeSubtitleSearch() }
                 }
@@ -1695,7 +1695,7 @@ struct ResumePrompt: View {
                     RemoteImage(path: logo, width: 800, contentMode: .fit, transparentWhileMissing: true)
                         .frame(maxWidth: 520, maxHeight: 170, alignment: .bottomLeading)
                 } else {
-                    Text(ask.item.seriesTitle ?? ask.item.displayTitle).font(.system(size: 56, weight: .bold))
+                    Text(ask.item.seriesTitle ?? ask.item.displayTitle).font(Theme.ui(56, .bold))
                 }
                 if ask.item.type == "episode" {
                     Text("\(ask.item.episodeLabel ?? "") \(ask.item.displayTitle)").font(Theme.meta).foregroundStyle(Theme.soft)
@@ -1708,7 +1708,7 @@ struct ResumePrompt: View {
                         Label("Start Over", systemImage: "arrow.counterclockwise").frame(width: 520, alignment: .leading)
                     }
                 }
-                .font(.system(size: 28, weight: .semibold))
+                .font(Theme.ui(28, .semibold))
             }
             .padding(.leading, 120).padding(.bottom, 130)
         }
@@ -1915,18 +1915,18 @@ struct LiveControls: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 10) {
                     Circle().fill(Theme.live).frame(width: 10, height: 10)
-                    Text("LIVE").font(.system(size: 20, weight: .heavy)).foregroundStyle(Theme.live)
-                    Text([item?.channel?.num, item?.channel?.name].compactMap { $0 }.joined(separator: "  ")).font(.system(size: 22, weight: .semibold)).foregroundStyle(Theme.soft)
+                    Text("LIVE").font(Theme.ui(20, .heavy)).foregroundStyle(Theme.live)
+                    Text([item?.channel?.num, item?.channel?.name].compactMap { $0 }.joined(separator: "  ")).font(Theme.ui(22, .semibold)).foregroundStyle(Theme.soft)
                 }
-                Text(item?.now?.title ?? item?.channel?.name ?? "Live TV").font(.system(size: 34, weight: .bold)).lineLimit(1)
+                Text(item?.now?.title ?? item?.channel?.name ?? "Live TV").font(Theme.ui(34, .bold)).lineLimit(1)
                 if let d = item?.now?.desc, !d.isEmpty {
-                    Text(d).font(.system(size: 21)).foregroundStyle(Theme.soft).lineLimit(2).frame(maxWidth: 1100, alignment: .leading)
+                    Text(d).font(Theme.ui(21)).foregroundStyle(Theme.soft).lineLimit(2).frame(maxWidth: 1100, alignment: .leading)
                 }
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 6) {
-                Text(clock.formatted(date: .omitted, time: .shortened)).font(.system(size: 30, weight: .semibold))
-                if let next = item?.next?.title { Text("Next: \(next)").font(.system(size: 20)).foregroundStyle(Theme.dim).lineLimit(1) }
+                Text(clock.formatted(date: .omitted, time: .shortened)).font(Theme.ui(30, .semibold))
+                if let next = item?.next?.title { Text("Next: \(next)").font(Theme.ui(20)).foregroundStyle(Theme.dim).lineLimit(1) }
             }
         }
         .padding(.horizontal, 30).padding(.vertical, 20)
@@ -2028,7 +2028,7 @@ struct LiveControls: View {
                 }
                 .frame(height: 8)
                 Text(model.liveBehind > 15 ? "-\(ResumePrompt.clock(model.liveBehind))" : "LIVE")
-                    .font(.system(size: 18, weight: .heavy))
+                    .font(Theme.ui(18, .heavy))
                     .padding(.horizontal, 12).padding(.vertical, 5)
                     .background(Capsule().fill(model.liveBehind > 15 ? Color.white.opacity(0.25) : Theme.live))
             }
@@ -2038,7 +2038,7 @@ struct LiveControls: View {
                     Spacer()
                     Text(Date(timeIntervalSince1970: n.stop / 1000).formatted(date: .omitted, time: .shortened))
                 }
-                .font(.system(size: 18)).foregroundStyle(Theme.dim)
+                .font(Theme.ui(18)).foregroundStyle(Theme.dim)
                 .padding(.trailing, 90)
             }
         }
@@ -2054,9 +2054,9 @@ struct LiveControls: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     if c.id == model.currentChannelId { Image(systemName: "play.fill").font(.system(size: 16)) }
-                    Text(c.name).font(.system(size: 22, weight: .semibold)).lineLimit(1)
+                    Text(c.name).font(Theme.ui(22, .semibold)).lineLimit(1)
                 }
-                Text(c.now?.title ?? "No guide info").font(.system(size: 20)).opacity(0.7).lineLimit(1)
+                Text(c.now?.title ?? "No guide info").font(Theme.ui(20)).opacity(0.7).lineLimit(1)
             }
             .frame(width: 230, alignment: .leading)
         }
@@ -2085,7 +2085,7 @@ struct LivePillStyle: ButtonStyle {
         @Environment(\.isFocused) private var focused
         var body: some View {
             configuration.label
-                .font(.system(size: 22, weight: .semibold))
+                .font(Theme.ui(22, .semibold))
                 .padding(.horizontal, 24).frame(height: 58)
                 .foregroundStyle(focused ? Color.black : .white)
                 .background(Capsule().fill(focused ? Color.white : (tint ?? Color.white).opacity(tint == nil ? 0.14 : 0.85)))

@@ -72,7 +72,7 @@ struct DetailView: View {
                 if let logo = main.logo {
                     RemoteImage(path: logo, width: 900, contentMode: .fit, transparentWhileMissing: true).frame(maxWidth: 700, maxHeight: 220, alignment: .leading)
                 } else {
-                    Text(main.displayTitle).font(.system(size: 60, weight: .bold)).lineLimit(2).minimumScaleFactor(0.6)
+                    Text(main.displayTitle).font(Theme.ui(60, .bold)).lineLimit(2).minimumScaleFactor(0.6)
                 }
                 HStack(spacing: 16) {
                     RatingsLine(ratings: detail?.ratings, fallback: main.score)
@@ -102,12 +102,15 @@ struct DetailView: View {
             if isTmdb {
                 if let own = detail?.inLibrary {
                     // You already have it: open your copy.
-                    Button { open(own) } label: { Label("On Your Server", systemImage: "play.fill").padding(.horizontal, 16) }
+                    Button { open(own) } label: { Label("On Your Server", systemImage: "play.fill") }
+                    .buttonStyle(BannerButtonStyle(primary: true))
                 } else if main.type == "movie", main.providerIds?.imdb != nil {
-                    Button { playMain() } label: { Label("Find Streams", systemImage: "play.fill").padding(.horizontal, 16) }
+                    Button { playMain() } label: { Label("Find Streams", systemImage: "play.fill") }
+                    .buttonStyle(BannerButtonStyle(primary: true))
                 }
             } else {
-                Button { playMain() } label: { Label(playLabel, systemImage: "play.fill").padding(.horizontal, 16) }
+                Button { playMain() } label: { Label(playLabel, systemImage: "play.fill") }
+                    .buttonStyle(BannerButtonStyle(primary: true))
             }
             if main.hasTrailer == true {
                 Button { playTrailer() } label: { Label("Trailer", systemImage: "film") }
@@ -178,6 +181,8 @@ struct DetailView: View {
                     }
             }
         }
+        // Tide buttons (rounded, soft grey; the main one white).
+        .buttonStyle(BannerButtonStyle(primary: false))
     }
 
     private var deleteQuestion: String {
@@ -241,10 +246,8 @@ struct DetailView: View {
                     ForEach(seasons.indices, id: \.self) { i in
                         Button { seasonIndex = i } label: {
                             Text(seasons[i].title ?? "Season \(seasons[i].number ?? i + 1)")
-                                .fontWeight(i == seasonIndex ? .bold : .regular)
                         }
-                        .buttonStyle(.bordered)
-                        .tint(i == seasonIndex ? Theme.accent : nil)
+                        .buttonStyle(GuidePillStyle(selected: i == seasonIndex))
                     }
                     if main.type == "series", isAddon {
                         Button {
@@ -259,7 +262,7 @@ struct DetailView: View {
                                 } catch { app.show(error.localizedDescription) }
                             }
                         } label: { Label("Get This Season", systemImage: "arrow.down.circle") }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(GuidePillStyle(selected: false))
                     }
                 }
                 .padding(.horizontal, 80).padding(.vertical, 20)
@@ -376,7 +379,7 @@ struct RatingsLine: View {
         HStack(spacing: 18) {
             if let i = ratings?.imdb {
                 HStack(spacing: 8) {
-                    Text("IMDb").font(.system(size: 17, weight: .black)).foregroundStyle(.black)
+                    Text("IMDb").font(Theme.ui(17, .black)).foregroundStyle(.black)
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(Color(red: 0.96, green: 0.77, blue: 0.09), in: RoundedRectangle(cornerRadius: 4))
                     Text(i)
@@ -391,7 +394,7 @@ struct RatingsLine: View {
             }
             if let mc = ratings?.metacritic {
                 HStack(spacing: 6) {
-                    Text("MC").font(.system(size: 16, weight: .black)).foregroundStyle(.white)
+                    Text("MC").font(Theme.ui(16, .black)).foregroundStyle(.white)
                         .padding(.horizontal, 5).padding(.vertical, 2)
                         .background((Int(mc) ?? 0) >= 61 ? Color(red: 0.4, green: 0.8, blue: 0.2) : (Int(mc) ?? 0) >= 40 ? Color(red: 0.95, green: 0.75, blue: 0.1) : Color.red, in: RoundedRectangle(cornerRadius: 4))
                     Text(mc)
@@ -449,7 +452,7 @@ struct PersonCircleStyle: ButtonStyle {
             VStack(spacing: 14) {
                 ZStack {
                     Circle().fill(Color(white: 0.32))
-                    Text(initials).font(.system(size: 56, weight: .semibold)).foregroundStyle(.white.opacity(0.85))
+                    Text(initials).font(Theme.ui(56, .semibold)).foregroundStyle(.white.opacity(0.85))
                     if person.photo != nil {
                         RemoteImage(path: person.photo, width: 300, transparentWhileMissing: true)
                     }
@@ -461,7 +464,7 @@ struct PersonCircleStyle: ButtonStyle {
                 .shadow(color: .black.opacity(0.4), radius: 12, y: 8)
                 .scaleEffect(focused ? 1.1 : (pressed ? 0.97 : 1))
                 VStack(spacing: 4) {
-                    Text(person.name).font(.system(size: 24, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+                    Text(person.name).font(Theme.ui(24, .semibold)).foregroundStyle(.white).lineLimit(1)
                     Text(person.role ?? "").font(.system(size: 21, weight: focused ? .semibold : .regular))
                         .foregroundStyle(focused ? Theme.highlight : Theme.soft).lineLimit(1)
                 }

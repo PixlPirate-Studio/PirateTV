@@ -130,29 +130,14 @@ struct TopBar: View {
     private let tabs: [(id: String, title: String)] = [("home", "Home"), ("shows", "Shows"), ("movies", "Movies"), ("mylist", "My List"), ("live", "Live TV"), ("music", "Music"), ("dvr", "DVR")]
 
     var body: some View {
-        HStack(spacing: 0) {
-            Spacer()
-            HStack(spacing: 10) {
-                // Refresh: fetches everything fresh from the server (new movies, Continue Watching…).
-                Button {
-                    spin += 1
-                    Task {
-                        try? await API.shared.send("/api/refresh", [String: AnyCodable]())
-                        app.homeVersion += 1
-                        app.show("Refreshed")
-                    }
-                } label: {
-                    Image(systemName: "arrow.clockwise").font(.system(size: 24, weight: .medium))
-                        .rotationEffect(.degrees(Double(spin) * 360))
-                        .animation(.easeInOut(duration: 0.6), value: spin)
-                }
-                    .buttonStyle(TopTabStyle(selected: false))
-                    .focused(focus, equals: "refresh")
-                    .accessibilityLabel("Refresh")
-                Button { tab = "search" } label: { Image(systemName: "magnifyingglass").font(.system(size: 26, weight: .medium)) }
-                    .buttonStyle(TopTabStyle(selected: tab == "search"))
-                    .focused(focus, equals: "search")
-                    .accessibilityLabel("Search")
+        HStack(spacing: 28) {
+            // Tide look: the name on the left, the sections on one soft pill, round buttons on the right.
+            HStack(spacing: 0) {
+                Text("Pirate").foregroundStyle(.white)
+                Text("TV").foregroundStyle(Theme.accent)
+            }
+            .font(Theme.display(34))
+            HStack(spacing: 4) {
                 ForEach(tabs, id: \.id) { t in
                     Button(t.title) {
                         if tab == t.id {
@@ -167,34 +152,55 @@ struct TopBar: View {
                         .focused(focus, equals: t.id)
                 }
             }
-            // The tabs sit together on one soft frosted pill, like Netflix on the Apple TV.
             .padding(6)
-            .background(Capsule().fill(.ultraThinMaterial).opacity(0.85))
-            .overlay(Capsule().strokeBorder(.white.opacity(0.08), lineWidth: 1))
-            Spacer()
-            // The dice: pick a genre and PirateTV picks something to watch.
-            Button { app.showDice = true } label: { Image(systemName: "dice.fill").font(.system(size: 26, weight: .medium)) }
-                .buttonStyle(TopTabStyle(selected: false))
-                .focused(focus, equals: "dice")
-                .accessibilityLabel("Pick something random")
-            Button { tab = "settings" } label: { Image(systemName: "gearshape.fill").font(.system(size: 26, weight: .medium)) }
-                .buttonStyle(TopTabStyle(selected: tab == "settings"))
-                .focused(focus, equals: "settings")
-                .accessibilityLabel("Settings")
-            // The locked page (Kodi add-ons).
-            Button { tab = "vault" } label: { Image(systemName: "lock.fill").font(.system(size: 26, weight: .medium)) }
-                .buttonStyle(TopTabStyle(selected: tab == "vault"))
-                .focused(focus, equals: "vault")
-                .accessibilityLabel("Locked")
+            .background(Capsule().fill(Color.white.opacity(0.06)))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+            Spacer(minLength: 0)
+            HStack(spacing: 14) {
+                // Refresh: fetches everything fresh from the server (new movies, Continue Watching…).
+                Button {
+                    spin += 1
+                    Task {
+                        try? await API.shared.send("/api/refresh", [String: AnyCodable]())
+                        app.homeVersion += 1
+                        app.show("Refreshed")
+                    }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .rotationEffect(.degrees(Double(spin) * 360))
+                        .animation(.easeInOut(duration: 0.6), value: spin)
+                }
+                    .buttonStyle(RoundIconStyle())
+                    .focused(focus, equals: "refresh")
+                    .accessibilityLabel("Refresh")
+                Button { tab = "search" } label: { Image(systemName: "magnifyingglass") }
+                    .buttonStyle(RoundIconStyle(selected: tab == "search"))
+                    .focused(focus, equals: "search")
+                    .accessibilityLabel("Search")
+                // The dice: pick a genre and PirateTV picks something to watch.
+                Button { app.showDice = true } label: { Image(systemName: "dice") }
+                    .buttonStyle(RoundIconStyle())
+                    .focused(focus, equals: "dice")
+                    .accessibilityLabel("Pick something random")
+                Button { tab = "settings" } label: { Image(systemName: "gearshape") }
+                    .buttonStyle(RoundIconStyle(selected: tab == "settings"))
+                    .focused(focus, equals: "settings")
+                    .accessibilityLabel("Settings")
+                // The locked page (Kodi add-ons and the adult lists).
+                Button { tab = "vault" } label: { Image(systemName: "lock") }
+                    .buttonStyle(RoundIconStyle(selected: tab == "vault"))
+                    .focused(focus, equals: "vault")
+                    .accessibilityLabel("Locked")
+            }
         }
-        .padding(.horizontal, 90)
-        .padding(.top, 26)
+        .padding(.horizontal, 80)
+        .padding(.top, 30)
         .frame(height: TopBar.height, alignment: .top)
         .frame(maxWidth: .infinity)
         .background(
             LinearGradient(stops: [.init(color: Theme.bg.opacity(0.97), location: 0), .init(color: Theme.bg.opacity(0.85), location: 0.6), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
         )
-        .ignoresSafeArea(edges: .top) // sits right at the top of the screen, like Netflix
+        .ignoresSafeArea(edges: .top) // sits right at the top of the screen
         .focusSection()
         // The app always starts on Home (not the search button).
         .defaultFocus(focus, "home")
@@ -203,7 +209,7 @@ struct TopBar: View {
     }
 }
 
-/// A tab in the top bar: plain text, a soft pill when it's the open tab, white when highlighted.
+/// A section on the top bar's pill: white when it's the open one, teal when you're on it.
 struct TopTabStyle: ButtonStyle {
     let selected: Bool
     func makeBody(configuration: Configuration) -> some View { Pill(configuration: configuration, selected: selected) }
@@ -215,12 +221,35 @@ struct TopTabStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .font(.system(size: 25, weight: selected ? .semibold : .medium))
-                .foregroundStyle(focused ? Color.black : (selected ? Theme.text : Theme.dim))
+                .font(Theme.ui(23, .semibold))
+                .foregroundStyle(focused || selected ? Theme.bg : Theme.soft)
                 .padding(.horizontal, 26)
-                .padding(.vertical, 12)
-                .background(Capsule().fill(focused ? Color.white : (selected ? Theme.accent.opacity(0.22) : Color.clear)))
-                .scaleEffect(focused ? 1.06 : 1)
+                .frame(height: 58)
+                .background(Capsule().fill(focused ? Theme.accent : (selected ? Color.white : Color.clear)))
+                .scaleEffect(focused ? 1.08 : 1)
+                .shadow(color: .black.opacity(focused ? 0.4 : 0), radius: 12, y: 6)
+                .animation(.easeOut(duration: 0.15), value: focused)
+        }
+    }
+}
+
+/// The round buttons on the right of the top bar (refresh, search, dice, settings, lock).
+struct RoundIconStyle: ButtonStyle {
+    var selected = false
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, selected: selected) }
+    private struct Face: View {
+        let configuration: ButtonStyleConfiguration
+        let selected: Bool
+        @Environment(\.isFocused) private var focused
+        var body: some View {
+            configuration.label
+                .font(Theme.ui(24, .semibold))
+                .foregroundStyle(focused || selected ? Theme.bg : Color.white)
+                .frame(width: 66, height: 66)
+                .background(Circle().fill(focused ? Color.white : selected ? Theme.accent : Color.white.opacity(0.07)))
+                .overlay(Circle().strokeBorder(Color.white.opacity(focused || selected ? 0 : 0.12), lineWidth: 1))
+                .scaleEffect(focused ? 1.12 : 1)
+                .shadow(color: .black.opacity(focused ? 0.4 : 0), radius: 12, y: 6)
                 .animation(.easeOut(duration: 0.15), value: focused)
         }
     }
@@ -237,7 +266,7 @@ struct ConnectView: View {
 
     var body: some View {
         VStack(spacing: 30) {
-            Text("Pirate").font(.system(size: 90, weight: .heavy)) + Text("TV").font(.system(size: 90, weight: .heavy)).foregroundColor(Theme.accent)
+            Text("Pirate").font(Theme.ui(90, .heavy)) + Text("TV").font(Theme.ui(90, .heavy)).foregroundColor(Theme.accent)
             Text("Connect to your PirateTV server").font(.title3).foregroundStyle(Theme.dim)
             TextField("Server address", text: $address)
                 .keyboardType(.URL)
@@ -421,8 +450,8 @@ struct CloseAppDialog: View {
         ZStack {
             Color.black.opacity(0.45).ignoresSafeArea()
             VStack(alignment: .leading, spacing: 18) {
-                Text("Close PirateTV?").font(.system(size: 36, weight: .bold))
-                Text("You're about to leave PirateTV and return to the Home Screen.").font(.system(size: 24)).foregroundStyle(Theme.soft)
+                Text("Close PirateTV?").font(Theme.ui(36, .bold))
+                Text("You're about to leave PirateTV and return to the Home Screen.").font(Theme.ui(24)).foregroundStyle(Theme.soft)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 20) {
                     Button { app.confirmClose = false } label: { Text("Keep Watching") }
@@ -461,7 +490,7 @@ struct DialogButtonStyle: ButtonStyle {
         var body: some View {
             let pink = Color(red: 0.93, green: 0.27, blue: 0.47)
             configuration.label
-                .font(.system(size: 26, weight: .semibold))
+                .font(Theme.ui(26, .semibold))
                 .padding(.horizontal, 34).frame(height: 64)
                 .foregroundStyle(kind == .primary ? (focused ? Color.black : .white) : .white)
                 .background(Capsule().fill(kind == .primary ? (focused ? Color.white : Color.white.opacity(0.16)) : (focused ? pink : pink.opacity(0.55))))

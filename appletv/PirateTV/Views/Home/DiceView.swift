@@ -27,11 +27,11 @@ struct DiceView: View {
             } else if rolling {
                 VStack(spacing: 34) {
                     Image(systemName: "dice.fill")
-                        .font(.system(size: 150, weight: .regular))
+                        .font(Theme.ui(150, .regular))
                         .foregroundStyle(.white.opacity(0.9))
                         .rotationEffect(.degrees(spin))
                         .shadow(color: .white.opacity(0.25), radius: 30)
-                    Text("Rolling…").font(.system(size: 30, weight: .medium)).foregroundStyle(Theme.soft)
+                    Text("Rolling…").font(Theme.ui(30, .medium)).foregroundStyle(Theme.soft)
                 }
                 .transition(.opacity)
             } else {
@@ -47,7 +47,7 @@ struct DiceView: View {
     private var background: some View {
         ZStack {
             Theme.bg
-            RadialGradient(colors: [Color(red: 0.28, green: 0.22, blue: 0.45).opacity(0.45), .clear], center: .top, startRadius: 0, endRadius: 1100)
+            RadialGradient(colors: [Color(red: 0.23, green: 0.16, blue: 0.42).opacity(0.6), .clear], center: .top, startRadius: 0, endRadius: 1000)
         }
         .ignoresSafeArea()
     }
@@ -67,12 +67,12 @@ struct DiceView: View {
             VStack(spacing: 44) {
                 VStack(spacing: 18) {
                     ZStack {
-                        Circle().fill(Color.white.opacity(0.08)).frame(width: 120, height: 120)
-                            .overlay(Circle().strokeBorder(Color.white.opacity(0.15), lineWidth: 1))
-                        Image(systemName: "dice.fill").font(.system(size: 54)).foregroundStyle(.white)
+                        RoundedRectangle(cornerRadius: 30, style: .continuous).fill(Color.white).frame(width: 110, height: 110)
+                            .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
+                        Image(systemName: "dice").font(.system(size: 56, weight: .semibold)).foregroundStyle(Theme.bg)
                     }
-                    Text("What should we watch?").font(.system(size: 52, weight: .bold))
-                    Text("Pick a genre and let the dice decide.").font(.system(size: 26)).foregroundStyle(Theme.soft)
+                    Text("What should we watch?").font(Theme.display(64)).tracking(-1.5)
+                    Text("Pick a genre and let the dice decide.").font(Theme.ui(26)).foregroundStyle(Theme.soft)
                 }
                 SegmentedChoice(options: [("any", "Movies & Shows"), ("movie", "Movies"), ("series", "Shows")], selection: $kind)
                 if let error {
@@ -107,15 +107,19 @@ struct DiceView: View {
             var body: some View {
                 VStack(spacing: 10) {
                     Image(systemName: "sparkles").font(.system(size: 40, weight: .semibold))
-                    Text("Surprise Me").font(.system(size: 28, weight: .semibold))
+                    Text("Surprise Me").font(Theme.ui(28, .semibold))
                 }
-                .foregroundStyle(focused ? Color.black : .white)
+                .foregroundStyle(.white)
                 .frame(width: width, height: width * 9 / 16)
                 .background(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(focused ? AnyShapeStyle(Color.white) : AnyShapeStyle(LinearGradient(colors: [Color(red: 0.55, green: 0.36, blue: 0.95), Color(red: 0.3, green: 0.2, blue: 0.62)], startPoint: .topLeading, endPoint: .bottomTrailing)))
+                    // Tide: a soft purple tile with a glowing circle in the corner.
+                    ZStack(alignment: .topTrailing) {
+                        Color(red: 0.16, green: 0.12, blue: 0.29)
+                        Circle().fill(Color(red: 0.71, green: 0.61, blue: 1).opacity(0.55)).frame(width: 150, height: 150).offset(x: 36, y: -46)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                 )
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(0.15), lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Color.white.opacity(focused ? 1 : 0.06), lineWidth: focused ? 4 : 1))
                 .scaleEffect(focused ? 1.07 : 1)
                 .shadow(color: .black.opacity(focused ? 0.5 : 0.25), radius: focused ? 24 : 10, y: focused ? 14 : 6)
                 .animation(.easeOut(duration: 0.18), value: focused)
@@ -154,12 +158,12 @@ struct DiceView: View {
                     Image(systemName: "dice.fill")
                     Text(genre.map { "Your \($0) pick" } ?? "The dice picked").textCase(.uppercase)
                 }
-                .font(.system(size: 20, weight: .bold)).tracking(3).foregroundStyle(Theme.soft)
+                .font(Theme.ui(20, .bold)).tracking(3).foregroundStyle(Theme.soft)
                 if let logo = show.logo {
                     RemoteImage(path: logo, width: 900, contentMode: .fit, transparentWhileMissing: true)
                         .frame(maxWidth: 600, maxHeight: 200, alignment: .bottomLeading)
                 } else {
-                    Text(show.displayTitle).font(.system(size: 64, weight: .bold)).lineLimit(2).frame(maxWidth: 900, alignment: .leading)
+                    Text(show.displayTitle).font(Theme.ui(64, .bold)).lineLimit(2).frame(maxWidth: 900, alignment: .leading)
                 }
                 InfoLine(item: show).font(Theme.meta)
                 if r.play.type == "episode" {

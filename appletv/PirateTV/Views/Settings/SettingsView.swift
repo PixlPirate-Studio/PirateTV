@@ -22,7 +22,7 @@ struct SettingsPage<Rows: View>: View {
     var body: some View {
         HStack(alignment: .top, spacing: 70) {
             VStack(alignment: .leading, spacing: 30) {
-                Text(title).font(.system(size: 46, weight: .bold))
+                Text(title).font(Theme.ui(46, .bold))
                 VStack(alignment: .leading, spacing: 22) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 40, style: .continuous)
@@ -32,8 +32,8 @@ struct SettingsPage<Rows: View>: View {
                         Image(systemName: info.icon).font(.system(size: 88, weight: .medium)).foregroundStyle(.white)
                     }
                     .frame(width: 240, height: 240)
-                    Text(info.title).font(.system(size: 32, weight: .semibold))
-                    Text(info.detail).font(.system(size: 23)).foregroundStyle(Theme.soft).lineSpacing(3)
+                    Text(info.title).font(Theme.ui(32, .semibold))
+                    Text(info.detail).font(Theme.ui(23)).foregroundStyle(Theme.soft).lineSpacing(3)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(width: 440, alignment: .leading)
@@ -61,7 +61,7 @@ struct SettingsPage<Rows: View>: View {
 struct SettingsHeader: View {
     let text: String
     var body: some View {
-        Text(text.uppercased()).font(.system(size: 20, weight: .bold)).tracking(1.5).foregroundStyle(Theme.dim)
+        Text(text.uppercased()).font(Theme.ui(20, .bold)).tracking(1.5).foregroundStyle(Theme.dim)
             .padding(.leading, 22).padding(.top, 22).padding(.bottom, 2)
     }
 }
@@ -76,12 +76,12 @@ struct SettingsRowStyle: ButtonStyle {
         @Environment(\.isFocused) private var focused
         var body: some View {
             configuration.label
-                .font(.system(size: 26, weight: .medium))
+                .font(Theme.ui(26, .medium))
                 .foregroundStyle(focused ? Color.black : destructive ? Color(red: 1, green: 0.5, blue: 0.5) : Theme.text)
                 .padding(.horizontal, 26).padding(.vertical, 12)
                 .frame(minHeight: 70)
                 .frame(maxWidth: .infinity)
-                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(focused ? Color.white : Theme.purple.opacity(0.16)))
+                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(focused ? Color.white : Color.white.opacity(0.06)))
                 .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(focused ? 0 : 0.06), lineWidth: 1))
                 .scaleEffect(focused ? 1.02 : (configuration.isPressed ? 0.99 : 1))
                 .shadow(color: .black.opacity(focused ? 0.35 : 0), radius: 18, y: 8)
@@ -100,7 +100,7 @@ struct RowLabel: View {
             if checked { Image(systemName: "checkmark").font(.system(size: 22, weight: .bold)) }
             Text(title).lineLimit(1)
             Spacer(minLength: 20)
-            if let value { Text(value).font(.system(size: 23)).opacity(0.7).lineLimit(1) }
+            if let value { Text(value).font(Theme.ui(23)).opacity(0.7).lineLimit(1) }
             if chevron { Image(systemName: "chevron.right").font(.system(size: 20, weight: .semibold)).opacity(0.6) }
         }
     }

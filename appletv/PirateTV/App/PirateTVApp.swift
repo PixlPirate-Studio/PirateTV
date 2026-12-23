@@ -125,11 +125,11 @@ struct PlayRequest: Identifiable {
 /// (not pure black), off-white text, and smaller, lighter type than tvOS's defaults.
 enum Theme {
     // The icon's colors: a deep pirate purple with glowing teal.
-    static let bg = Color(red: 0.055, green: 0.03, blue: 0.105)          // deep purple, almost black
-    static let card = Color(red: 0.13, green: 0.08, blue: 0.21)
-    static let accent = Color(red: 0.25, green: 0.84, blue: 0.84)        // the icon's teal
-    static let purple = Color(red: 0.42, green: 0.22, blue: 0.78)
-    static let deepPurple = Color(red: 0.16, green: 0.06, blue: 0.3)
+    static let bg = Color(red: 0.027, green: 0.031, blue: 0.051)          // Tide: near-black #07080D
+    static let card = Color(red: 0.086, green: 0.094, blue: 0.13)          // #161821 soft dark card
+    static let accent = Color(red: 0.5, green: 0.91, blue: 0.89)          // #7FE9E4 soft teal
+    static let purple = Color(red: 0.42, green: 0.36, blue: 0.62)
+    static let deepPurple = Color(red: 0.1, green: 0.09, blue: 0.17)
     static let live = Color(red: 0.9, green: 0.28, blue: 0.3)
     // Panels on the Live TV and DVR pages (dark cards with thin outlines).
     static let panel = Color(red: 0.067, green: 0.078, blue: 0.11)      // #11141C
@@ -141,7 +141,7 @@ enum Theme {
     static let violetDeep = Color(red: 0.18, green: 0.12, blue: 0.37)   // #2E1F5E
     static let recRed = Color(red: 0.9, green: 0.28, blue: 0.3)         // #E5484D
     static let muted = Color(red: 0.54, green: 0.57, blue: 0.65)        // #8A91A6
-    static let page = Color(red: 0.039, green: 0.047, blue: 0.063)      // #0A0C10, the mockup's page
+    static let page = Color(red: 0.027, green: 0.031, blue: 0.051)      // same as bg (Tide)
     static let soft2 = Color(red: 0.65, green: 0.67, blue: 0.74)        // #A5ABBD
     static let paper = Color(red: 0.91, green: 0.92, blue: 0.94)        // #E8EAF0
 
@@ -160,15 +160,15 @@ enum Theme {
 
     /// Netflix's red, for how-far-you-got bars.
     static let progress = Color(red: 0.9, green: 0.04, blue: 0.08)
-    static let text = Color(white: 0.9)                 // off-white, easier on the eyes than pure white
-    static let soft = Color(white: 0.74)                // info lines and descriptions
-    static let dim = Color(white: 0.55)                 // the quietest text
+    static let text = Color(red: 0.93, green: 0.945, blue: 0.965)     // #EEF1F6
+    static let soft = Color(red: 0.667, green: 0.698, blue: 0.75)    // #AAB2BF
+    static let dim = Color(red: 0.54, green: 0.576, blue: 0.64)      // #8A93A3
     static let score = Color(red: 0.27, green: 0.8, blue: 0.45)
-    static let highlight = Color(red: 0.25, green: 0.86, blue: 0.86)  // teal focus glow on people, links
+    static let highlight = Color(red: 0.5, green: 0.91, blue: 0.89)  // teal focus glow on people, links
 
-    static let pageTitle = Font.system(size: 40, weight: .bold)
-    static let rowTitle = Font.system(size: 29, weight: .semibold)
-    static let body = Font.system(size: 25)
-    static let meta = Font.system(size: 23, weight: .medium)
-    static let small = Font.system(size: 20, weight: .medium)
+    static let pageTitle = Font.custom("SpaceGrotesk-Bold", fixedSize: 44)
+    static let rowTitle = Font.custom("SpaceGrotesk-Bold", fixedSize: 30)
+    static let body = Font.custom("Inter-Regular", fixedSize: 25)
+    static let meta = Font.custom("Inter-Medium", fixedSize: 23)
+    static let small = Font.custom("Inter-Medium", fixedSize: 20)
 }

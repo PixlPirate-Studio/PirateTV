@@ -22,7 +22,7 @@ struct RemoteImage: View {
                     Theme.card
                     if let placeholder {
                         Text(placeholder)
-                            .font(.system(size: 26, weight: .bold))
+                            .font(Theme.ui(26, .bold))
                             .multilineTextAlignment(.center)
                             .foregroundStyle(.white.opacity(0.85))
                             .padding(16)
@@ -106,8 +106,8 @@ struct MediaCard: View {
                 }
                 if caption {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(item.seriesTitle ?? item.displayTitle).font(.system(size: 23, weight: .semibold)).foregroundStyle(Theme.text)
-                        if let line = captionLine { Text(line).font(.system(size: 20, weight: .medium)).foregroundStyle(Theme.dim) }
+                        Text(item.seriesTitle ?? item.displayTitle).font(Theme.ui(23, .semibold)).foregroundStyle(Theme.text)
+                        if let line = captionLine { Text(line).font(Theme.ui(20, .medium)).foregroundStyle(Theme.dim) }
                     }
                     .lineLimit(1)
                     .frame(width: style.size.width, alignment: .leading)
@@ -150,7 +150,7 @@ struct MediaCard: View {
         } else if let logo = item.logo {
             RemoteImage(path: logo, width: 500, contentMode: .fit, transparentWhileMissing: true).frame(maxWidth: 260, maxHeight: 80, alignment: .bottomLeading)
         } else {
-            Text(item.displayTitle).font(.system(size: 24, weight: .bold)).lineLimit(2).shadow(color: .black.opacity(0.7), radius: 6)
+            Text(item.displayTitle).font(Theme.ui(24, .bold)).lineLimit(2).shadow(color: .black.opacity(0.7), radius: 6)
         }
     }
 
@@ -185,7 +185,7 @@ struct RankNumber: View {
     static let outline: [CGPoint] = [CGPoint(x: -3, y: 0), CGPoint(x: 3, y: 0), CGPoint(x: 0, y: -3), CGPoint(x: 0, y: 3),
                                      CGPoint(x: -2, y: -2), CGPoint(x: 2, y: 2), CGPoint(x: -2, y: 2), CGPoint(x: 2, y: -2)]
     var body: some View {
-        let text = Text("\(rank)").font(.system(size: 250, weight: .bold))
+        let text = Text("\(rank)").font(Theme.ui(250, .bold))
         ZStack {
             // A light outline made from offset copies, with the dark fill on top.
             ForEach(0..<RankNumber.outline.count, id: \.self) { i in
@@ -221,7 +221,7 @@ struct ItemRow: View {
             HStack(alignment: .firstTextBaseline, spacing: 14) {
                 Text(title).font(Theme.rowTitle).foregroundStyle(Theme.text)
                 if let tag {
-                    Text(tag.text).font(.system(size: 17, weight: .semibold)).foregroundStyle(tag.color)
+                    Text(tag.text).font(Theme.ui(17, .semibold)).foregroundStyle(tag.color)
                         .padding(.horizontal, 12).padding(.vertical, 4)
                         .overlay(Capsule().strokeBorder(tag.color, lineWidth: 1.5))
                         .alignmentGuide(.firstTextBaseline) { $0[.firstTextBaseline] }
@@ -339,7 +339,7 @@ struct ExpandingCardStyle: ButtonStyle {
                                 .frame(maxWidth: 260, maxHeight: 110, alignment: .bottomLeading)
                         } else {
                             Text(item.seriesTitle ?? item.displayTitle)
-                                .font(.system(size: 30, weight: .bold)).lineLimit(2)
+                                .font(Theme.ui(30, .bold)).lineLimit(2)
                                 .frame(maxWidth: 320, alignment: .leading)
                                 .shadow(color: .black.opacity(0.7), radius: 6)
                         }
@@ -353,7 +353,7 @@ struct ExpandingCardStyle: ButtonStyle {
                         .clipped()
                     if let b = item.badges?.first(where: { !$0.hasPrefix("#") }) {
                         Text(b)
-                            .font(.system(size: 19, weight: .bold))
+                            .font(Theme.ui(19, .bold))
                             .padding(.horizontal, 12).padding(.vertical, 5)
                             .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 6))
                             .frame(width: height * 2 / 3)
@@ -365,8 +365,8 @@ struct ExpandingCardStyle: ButtonStyle {
                 }
             }
             .frame(width: focused ? height * 16 / 9 : height * 2 / 3, height: height)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white, lineWidth: focused ? 5 : 0))
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.white, lineWidth: focused ? 4 : 0))
             .shadow(color: .black.opacity(focused ? 0.45 : 0), radius: 18, y: 10)
             .scaleEffect(pressed ? 0.97 : 1)
             .animation(.easeOut(duration: 0.22), value: focused)
@@ -450,7 +450,7 @@ struct GenreTileStyle: ButtonStyle {
                 }
                 LinearGradient(stops: [.init(color: .black.opacity(0.05), location: 0), .init(color: .black.opacity(0.78), location: 1)], startPoint: .top, endPoint: .bottom)
                 Text(art.genre)
-                    .font(.system(size: 28, weight: .semibold))
+                    .font(Theme.ui(28, .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(2)
                     .minimumScaleFactor(0.7)
@@ -458,8 +458,8 @@ struct GenreTileStyle: ButtonStyle {
                     .padding(.horizontal, 22).padding(.bottom, 18)
             }
             .frame(width: width, height: width * 9 / 16)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(focused ? 1 : 0.1), lineWidth: focused ? 4 : 1))
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Color.white.opacity(focused ? 1 : 0.06), lineWidth: focused ? 4 : 1))
             .scaleEffect(focused ? 1.07 : (pressed ? 0.97 : 1))
             .shadow(color: .black.opacity(focused ? 0.5 : 0.25), radius: focused ? 24 : 10, y: focused ? 14 : 6)
             .animation(.easeOut(duration: 0.18), value: focused)
@@ -487,8 +487,8 @@ struct SegmentedChoice: View {
             }
         }
         .padding(6)
-        .background(Capsule().fill(Color.white.opacity(0.08)))
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
+        .background(Capsule().fill(Color.white.opacity(0.06)))
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
         .focusSection()
     }
 }
@@ -502,11 +502,11 @@ struct SegmentStyle: ButtonStyle {
         @Environment(\.isFocused) private var focused
         var body: some View {
             configuration.label
-                .font(.system(size: 24, weight: .semibold))
+                .font(Theme.ui(24, .semibold))
                 .padding(.horizontal, 34).frame(height: 58)
-                .foregroundStyle(focused ? Color.black : selected ? Theme.text : Theme.dim)
-                .background(Capsule().fill(focused ? Color.white : selected ? Theme.purple.opacity(0.55) : Color.clear))
-                .scaleEffect(focused ? 1.05 : 1)
+                .foregroundStyle(focused || selected ? Theme.bg : Theme.soft)
+                .background(Capsule().fill(focused ? Theme.accent : selected ? Color.white : Color.clear))
+                .scaleEffect(focused ? 1.06 : 1)
                 .animation(.easeOut(duration: 0.15), value: focused)
         }
     }
@@ -539,7 +539,7 @@ struct CategoryRow: View {
 /// Like Apple's card buttons (lifts and brightens when you're on it), but leaves holding the
 /// clickpad free for our own menu (Apple's style ate the hold, so Mark Watched never showed up).
 struct LiftCardStyle: ButtonStyle {
-    var corner: CGFloat = 12
+    var corner: CGFloat = 20
     func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, corner: corner) }
     private struct Face: View {
         let configuration: ButtonStyleConfiguration
@@ -548,7 +548,8 @@ struct LiftCardStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: corner, style: .continuous).strokeBorder(Color.white.opacity(focused ? 0.9 : 0), lineWidth: 3))
+                // Tide: a clean white ring around the one you're on.
+                .overlay(RoundedRectangle(cornerRadius: corner, style: .continuous).strokeBorder(Color.white.opacity(focused ? 1 : 0), lineWidth: 4))
                 .scaleEffect(focused ? 1.07 : (configuration.isPressed ? 0.97 : 1))
                 .shadow(color: .black.opacity(focused ? 0.5 : 0.25), radius: focused ? 22 : 8, y: focused ? 14 : 5)
                 .animation(.easeOut(duration: 0.18), value: focused)

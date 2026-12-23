@@ -63,14 +63,14 @@ struct PersonView: View {
                     .frame(width: 600, height: 640).clipped()
                     .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.6), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(person?.name ?? route.name).font(.system(size: 58, weight: .bold)).lineLimit(2).minimumScaleFactor(0.7)
+                    Text(person?.name ?? route.name).font(Theme.ui(58, .bold)).lineLimit(2).minimumScaleFactor(0.7)
                         .shadow(color: .black.opacity(0.5), radius: 10)
                     if let d = person?.departments, !d.isEmpty {
-                        Text(d.joined(separator: " · ")).font(.system(size: 26, weight: .medium)).foregroundStyle(Theme.text)
+                        Text(d.joined(separator: " · ")).font(Theme.ui(26, .medium)).foregroundStyle(Theme.text)
                     }
                     if let role = route.role, !role.isEmpty {
                         Text(role.hasPrefix("as ") || ["Director", "Writer", "Creator", "Producer"].contains(role) ? role : "as \(role)")
-                            .font(.system(size: 24, weight: .semibold)).foregroundStyle(Theme.highlight)
+                            .font(Theme.ui(24, .semibold)).foregroundStyle(Theme.highlight)
                     }
                 }
             }
@@ -97,8 +97,8 @@ struct PersonView: View {
 
                 if let bio = p.overview, !bio.isEmpty {
                     VStack(alignment: .leading, spacing: 14) {
-                        Text("Biography").font(.system(size: 28, weight: .bold))
-                        Text(bio).font(.system(size: 22)).foregroundStyle(Theme.text).lineLimit(8).lineSpacing(4)
+                        Text("Biography").font(Theme.ui(28, .bold))
+                        Text(bio).font(Theme.ui(22)).foregroundStyle(Theme.text).lineLimit(8).lineSpacing(4)
                         Button { showBio = true } label: {
                             HStack(spacing: 8) { Text("Read More"); Image(systemName: "chevron.right") }
                         }
@@ -120,7 +120,7 @@ struct PersonView: View {
             Text(value).fontWeight(.medium).lineLimit(1)
             Spacer(minLength: 0)
         }
-        .font(.system(size: 22))
+        .font(Theme.ui(22))
         .padding(.vertical, 16)
     }
 
@@ -143,7 +143,7 @@ struct PersonView: View {
                 if p.items.isEmpty {
                     Text("Nothing with \(p.name) is in your library yet.").font(Theme.body).foregroundStyle(Theme.soft)
                 } else if tab == "photos", let photos = person?.photos {
-                    Text("Photos").font(.system(size: 32, weight: .bold))
+                    Text("Photos").font(Theme.ui(32, .bold))
                     LazyVGrid(columns: Array(repeating: GridItem(.fixed(230), spacing: 34), count: 4), alignment: .leading, spacing: 34) {
                         ForEach(photos, id: \.self) { ph in
                             Button {} label: { Color.clear }.buttonStyle(PhotoTileStyle(path: ph))
@@ -151,10 +151,10 @@ struct PersonView: View {
                     }
                     .focusSection()
                 } else if tab == "overview" {
-                    Text("Known For").font(.system(size: 32, weight: .bold))
+                    Text("Known For").font(Theme.ui(32, .bold))
                     grid(p.knownFor ?? Array(p.items.prefix(12)), showRole: false)
                 } else {
-                    Text("Filmography").font(.system(size: 32, weight: .bold))
+                    Text("Filmography").font(Theme.ui(32, .bold))
                     grid(p.items, showRole: true)
                 }
             } else {
@@ -172,8 +172,8 @@ struct PersonView: View {
                         .itemMenu(item)
                     if showRole {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text([item.year.map(String.init), item.displayTitle].compactMap { $0 }.joined(separator: " · ")).font(.system(size: 19, weight: .semibold)).lineLimit(1)
-                            if let r = item.role { Text(r).font(.system(size: 18)).foregroundStyle(Theme.soft).lineLimit(1) }
+                            Text([item.year.map(String.init), item.displayTitle].compactMap { $0 }.joined(separator: " · ")).font(Theme.ui(19, .semibold)).lineLimit(1)
+                            if let r = item.role { Text(r).font(Theme.ui(18)).foregroundStyle(Theme.soft).lineLimit(1) }
                         }
                         .frame(width: 230, alignment: .leading)
                     }
@@ -209,7 +209,7 @@ struct PosterTileStyle: ButtonStyle {
                     if showRatings, let s = item.score { Image(systemName: "star.fill").foregroundStyle(.yellow); Text(String(format: "%.1f", s)) }
                     if let g = item.genres?.first { Text(showRatings && item.score != nil ? "· \(g)" : g).lineLimit(1) }
                 }
-                .font(.system(size: 17, weight: .semibold))
+                .font(Theme.ui(17, .semibold))
                 .padding(12)
             }
             .frame(width: width, height: width * 1.5)
@@ -229,7 +229,7 @@ struct PillButtonStyle: ButtonStyle {
         @Environment(\.isFocused) private var focused
         var body: some View {
             configuration.label
-                .font(.system(size: 22, weight: .semibold))
+                .font(Theme.ui(22, .semibold))
                 .padding(.horizontal, 26).frame(height: 54)
                 .foregroundStyle(focused ? Color.black : .white)
                 .background(Capsule().fill(focused ? Color.white : Color.white.opacity(0.16)))
@@ -266,8 +266,8 @@ struct BioDialog: View {
                 VStack(alignment: .leading, spacing: 16) {
                     RemoteImage(path: person.photo, width: 500, placeholder: String(person.name.prefix(1)))
                         .frame(width: 260, height: 260).clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
-                    Text(person.name).font(.system(size: 34, weight: .bold)).lineLimit(2)
-                    if let d = person.departments { Text(d.joined(separator: " · ")).font(.system(size: 22, weight: .medium)).foregroundStyle(Theme.soft) }
+                    Text(person.name).font(Theme.ui(34, .bold)).lineLimit(2)
+                    if let d = person.departments { Text(d.joined(separator: " · ")).font(Theme.ui(22, .medium)).foregroundStyle(Theme.soft) }
                 }
                 .frame(width: 280, alignment: .leading)
                 ScrollViewReader { proxy in
@@ -275,7 +275,7 @@ struct BioDialog: View {
                         VStack(alignment: .leading, spacing: 10) {
                             ForEach(Array(sections.enumerated()), id: \.offset) { i, text in
                                 Text(text)
-                                    .font(.system(size: 26)).lineSpacing(6)
+                                    .font(Theme.ui(26)).lineSpacing(6)
                                     .foregroundStyle(focused == i ? Color.white : Theme.soft)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(.horizontal, 20).padding(.vertical, 14)

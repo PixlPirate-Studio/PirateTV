@@ -34,7 +34,7 @@ struct KodiView: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 30) {
-                    Text(route.title).font(.system(size: 52, weight: .bold)).lineLimit(1).padding(.horizontal, 80).padding(.top, 50)
+                    Text(route.title).font(Theme.ui(52, .bold)).lineLimit(1).padding(.horizontal, 80).padding(.top, 50)
                     if let items, !items.isEmpty || hiddenCount > 0 { toolbar(items) }
                     if let items {
                         if items.isEmpty {
@@ -48,7 +48,7 @@ struct KodiView: View {
                                             .overlay(alignment: .topTrailing) {
                                                 if picking {
                                                     Image(systemName: picked.contains(it.url) ? "checkmark.circle.fill" : "circle")
-                                                        .font(.system(size: 40)).foregroundStyle(picked.contains(it.url) ? Theme.accent : .white)
+                                                        .font(Theme.ui(40)).foregroundStyle(picked.contains(it.url) ? Theme.accent : .white)
                                                         .shadow(radius: 6).padding(12)
                                                 } else if it.hidden == true {
                                                     Image(systemName: "eye.slash.fill").font(.system(size: 30)).padding(12).shadow(radius: 6)
@@ -57,7 +57,7 @@ struct KodiView: View {
                                                 }
                                             }
                                     }
-                                    .buttonStyle(LiftCardStyle(corner: 16))
+                                    .buttonStyle(LiftCardStyle(corner: 20))
                                     .focused($focusedURL, equals: it.url)
                                     // Holding the clickpad: the menu names the site, so you can see it's the right one.
                                     .contextMenu { if !picking { menuButtons(it) } }
@@ -141,7 +141,7 @@ struct KodiView: View {
     @ViewBuilder private func toolbar(_ items: [KodiItem]) -> some View {
         HStack(spacing: 16) {
             if picking {
-                Text(picked.isEmpty ? "Press tiles to pick them" : "\(picked.count) picked").font(.system(size: 21, weight: .semibold)).foregroundStyle(Theme.dim)
+                Text(picked.isEmpty ? "Press tiles to pick them" : "\(picked.count) picked").font(Theme.ui(21, .semibold)).foregroundStyle(Theme.dim)
                 if showHidden {
                     Button("Show \(picked.count) Again") { hide(Array(picked), on: false) }.buttonStyle(GuidePillStyle(selected: true)).disabled(picked.isEmpty)
                 } else {
@@ -306,8 +306,8 @@ struct KodiTile: View {
             .frame(width: 330, height: 186)
             .clipped()
             VStack(alignment: .leading, spacing: 4) {
-                Text(item.label).font(.system(size: 22, weight: .semibold)).lineLimit(2).multilineTextAlignment(.leading)
-                if let d = item.duration, !d.isEmpty { Text(d).font(.system(size: 18)).foregroundStyle(Theme.dim) }
+                Text(item.label).font(Theme.ui(22, .semibold)).lineLimit(2).multilineTextAlignment(.leading)
+                if let d = item.duration, !d.isEmpty { Text(d).font(Theme.ui(18)).foregroundStyle(Theme.dim) }
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
             .frame(width: 330, height: 86, alignment: .topLeading)
@@ -343,7 +343,7 @@ struct KodiAddonsRow: View {
         Group {
             if !addons.isEmpty {
                 VStack(alignment: .leading, spacing: 18) {
-                    Text("Kodi Add-ons").font(.system(size: 30, weight: .bold)).padding(.horizontal, 80)
+                    Text("Kodi Add-ons").font(Theme.ui(30, .bold)).padding(.horizontal, 80)
                     ScrollView(.horizontal) {
                         HStack(spacing: 40) {
                             ForEach(addons) { a in
@@ -355,7 +355,7 @@ struct KodiAddonsRow: View {
                                             if let i = a.icon { RemoteImage(path: i, width: 300, contentMode: .fit).frame(width: 140, height: 140).clipShape(RoundedRectangle(cornerRadius: 20)) }
                                         }
                                         .frame(width: 400, height: 225).clipped()
-                                        Text(a.name).font(.system(size: 24, weight: .semibold)).frame(width: 400, height: 60).background(Theme.card)
+                                        Text(a.name).font(Theme.ui(24, .semibold)).frame(width: 400, height: 60).background(Theme.card)
                                     }
                                 }
                                 .buttonStyle(.card)

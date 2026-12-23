@@ -74,8 +74,10 @@ struct LockGate: View {
     var body: some View {
         ZStack {
             Theme.bg.ignoresSafeArea()
+            // Tide: a soft purple glow behind the lock.
+            Circle().fill(Color(red: 0.23, green: 0.12, blue: 0.37)).frame(width: 1000, height: 900).blur(radius: 160).opacity(0.6).offset(y: 140)
             if kind == "pin" {
-                PinPad(entered: $entered, title: "Enter PIN") { add($0) }
+                PinPad(entered: $entered, title: "Locked") { add($0) }
             } else {
                 ComboCatcher { add($0) } onSelect: { onFail() }
             }
@@ -109,21 +111,26 @@ struct PinPad: View {
     private let keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "⌫"]
 
     var body: some View {
-        VStack(spacing: 40) {
-            Image(systemName: "lock.fill").font(.system(size: 60)).foregroundStyle(Theme.dim)
-            Text(title).font(.system(size: 34, weight: .semibold))
+        VStack(spacing: 34) {
+            Image(systemName: "lock").font(.system(size: 40, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: 110, height: 110)
+                .background(Circle().fill(Color.white.opacity(0.08)))
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+            Text(title).font(Theme.display(52))
             HStack(spacing: 18) {
                 ForEach(0..<max(entered.count, 1), id: \.self) { i in
-                    Circle().fill(i < entered.count ? Theme.accent : Color.white.opacity(0.15)).frame(width: 22, height: 22)
+                    Circle().fill(i < entered.count ? Color.white : Color.clear)
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.5), lineWidth: 2))
+                        .frame(width: 22, height: 22)
                 }
             }
             .frame(height: 24)
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(150), spacing: 26), count: 3), spacing: 26) {
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(150), spacing: 22), count: 3), spacing: 22) {
                 ForEach(Array(keys.enumerated()), id: \.offset) { _, k in
                     if k.isEmpty { Color.clear.frame(width: 150, height: 100) } else {
                         Button { press(k) } label: {
                             Group { if k == "⌫" { Image(systemName: "delete.left") } else { Text(k) } }
-                                .font(.system(size: 40, weight: .semibold)).frame(width: 150, height: 100)
+                                .font(Theme.display(38)).frame(width: 150, height: 100)
                         }
                         .buttonStyle(PinKeyStyle())
                     }
@@ -140,8 +147,8 @@ struct PinKeyStyle: ButtonStyle {
         @Environment(\.isFocused) private var focused
         var body: some View {
             configuration.label
-                .foregroundStyle(focused ? Color.black : Theme.text)
-                .background(RoundedRectangle(cornerRadius: 20).fill(focused ? Color.white : Color.white.opacity(0.08)))
+                .foregroundStyle(focused ? Theme.bg : Theme.text)
+                .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(focused ? Theme.accent : Color.white.opacity(0.07)))
                 .scaleEffect(focused ? 1.08 : 1)
                 .animation(.easeOut(duration: 0.12), value: focused)
         }
@@ -159,10 +166,12 @@ struct ComboCatcher: View {
     var body: some View {
         Button(action: onSelect) {
             VStack(spacing: 30) {
-                Image(systemName: "lock.fill").font(.system(size: 60)).foregroundStyle(Theme.dim)
+                Image(systemName: "lock").font(.system(size: 40, weight: .semibold)).foregroundStyle(.white)
+                    .frame(width: 110, height: 110)
+                    .background(Circle().fill(Color.white.opacity(0.08)))
                 if showPresses {
                     Text(presses.isEmpty ? "Press ↑ ↓ ← → on the remote" : presses.map(String.init).joined(separator: " "))
-                        .font(.system(size: 44, weight: .bold)).foregroundStyle(presses.isEmpty ? Theme.dim : Theme.text)
+                        .font(Theme.ui(44, .bold)).foregroundStyle(presses.isEmpty ? Theme.dim : Theme.text)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
