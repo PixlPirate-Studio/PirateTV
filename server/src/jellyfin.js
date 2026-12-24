@@ -8,6 +8,7 @@ import * as intros from './intros.js';
 import * as ratings from './ratings.js';
 import * as trakt from './trakt.js';
 import * as tmdb from './tmdb.js';
+import * as profiles from './profiles.js';
 
 const DEVICE_ID = 'piratetv-' + crypto.createHash('sha1').update('piratetv').digest('hex').slice(0, 8);
 
@@ -41,6 +42,9 @@ export async function jf(pathAndQuery, opts = {}) {
 // Picks the Jellyfin user: the saved one, else the first administrator.
 let cachedUser = '';
 export async function userId() {
+  // A profile watching (see profiles.js): its own Jellyfin user.
+  const prof = profiles.current();
+  if (prof?.jfUserId) return prof.jfUserId;
   if (cfg().userId) return cfg().userId;
   if (cachedUser) return cachedUser;
   const users = await jf('/Users');
@@ -127,12 +131,13 @@ export function notHidden(list) {
 }
 
 // Your Jellyfin libraries, and whether each one shows in the app.
-let viewsCache = { at: 0, value: null };
+const viewsCache = new Map(); // Jellyfin user -> { at, value }
 export async function libraries() {
   const u = await userId();
   // Every row asks which libraries exist, so remember the answer for a couple of minutes.
-  if (!viewsCache.value || Date.now() - viewsCache.at > 120e3) viewsCache = { at: Date.now(), value: await jf(`/Users/${u}/Views`) };
-  const r = viewsCache.value;
+  let v = viewsCache.get(u);
+  if (!v || Date.now() - v.at > 120e3) { v = { at: Date.now(), value: await jf(`/Users/${u}/Views`) }; viewsCache.set(u, v); }
+  const r = v.value;
   const hidden = new Set(getState().hiddenLibraries);
   // Music and live TV come from PirateTV itself, so those Jellyfin libraries are left out.
   return (r.Items || [])
@@ -188,6 +193,7 @@ function rebuild(key, entry) {
   return entry.pending;
 }
 async function cached(key, ms, fn) {
+  key = `${profiles.key()}|${key}`; // each profile has its own pages
   let entry = cache.get(key);
   if (!entry) { entry = { at: 0, fn, ms, dirty: false, has: false, pending: null }; cache.set(key, entry); }
   entry.fn = fn; entry.ms = ms;
@@ -199,7 +205,7 @@ export function clearBrowseCache() {
   for (const [key, entry] of cache) {
     entry.dirty = true;
     // Start rebuilding the main pages right away, so they're ready when you get back to them.
-    if (key.startsWith('browse:') || key.startsWith('banner:')) rebuild(key, entry).catch(() => {});
+    if (key.includes('|browse:') || key.includes('|banner:')) rebuild(key, entry).catch(() => {});
   }
 }
 // Builds Home, Shows and Movies when the server starts and keeps them ready.

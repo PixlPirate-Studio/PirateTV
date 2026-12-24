@@ -10,6 +10,7 @@ import * as prefetch from './prefetch.js';
 import * as tuner from './tuner.js';
 import * as dvr from './dvr.js';
 import * as jelly from './jellyfin.js';
+import * as profiles from './profiles.js';
 import * as addons from './addons.js';
 import * as torrent from './torrent.js';
 import * as sessions from './sessions.js';
@@ -46,6 +47,9 @@ app.use('/api', (req, res, next) => {
   if (!k || keyOf(req) === k) return next();
   res.status(401).json({ error: 'Wrong or missing access key' });
 });
+
+// Which profile is watching (X-Profile header): everything below uses that person's Jellyfin user.
+app.use('/api', profiles.middleware);
 
 const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((e) => {
   const code = e instanceof tuner.TunerBusyError ? 409 : 500;
@@ -821,6 +825,13 @@ app.get('/api/hlsfix/seg.ts', wrap(async (req, res) => {
 }));
 
 // Passes an add-on's video file through the server with the right headers (seeking works too).
+// Profiles ("Who's watching?").
+app.get('/api/profiles', (req, res) => res.json(profiles.publicList()));
+app.post('/api/profiles', wrap(async (req, res) => { const p = await profiles.create(req.body || {}, jelly.jf); jelly.clearBrowseCache(); res.json({ id: p.id }); }));
+app.post('/api/profiles/:id', wrap(async (req, res) => { profiles.update(req.params.id, req.body || {}); res.json({ ok: true }); }));
+app.delete('/api/profiles/:id', wrap(async (req, res) => { await profiles.remove(req.params.id, jelly.jf); res.json({ ok: true }); }));
+app.post('/api/profiles/:id/check', (req, res) => res.json({ ok: profiles.checkPin(req.params.id, req.body?.pin) }));
+
 app.get('/api/calendar', wrap(async (req, res) => res.json(await jelly.calendar())));
 app.get('/api/ambient', wrap(async (req, res) => res.json(await jelly.ambient().catch(() => []))));
 app.get('/api/suggest/:id', wrap(async (req, res) => res.json({ item: await jelly.suggestAfter(req.params.id).catch(() => null) })));
