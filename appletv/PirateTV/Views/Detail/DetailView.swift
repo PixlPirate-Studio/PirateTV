@@ -83,6 +83,16 @@ struct DetailView: View {
                 if let o = main.overview, !o.isEmpty {
                     Text(o).font(Theme.body).foregroundStyle(Theme.text).lineLimit(4).lineSpacing(3).frame(maxWidth: 950, alignment: .leading)
                 }
+                // The studio: everything it made that's on your server.
+                if let st = detail?.studios?.prefix(3), !st.isEmpty, main.source == "jellyfin" {
+                    HStack(spacing: 12) {
+                        ForEach(Array(st), id: \.self) { name in
+                            NavigationLink(value: CollectionRoute(id: "studio:" + name, name: name)) { Text(name) }
+                                .buttonStyle(GuidePillStyle(selected: false, small: true))
+                        }
+                    }
+                    .focusSection()
+                }
                 if let d = detail?.directors, !d.isEmpty {
                     Text("Director: " + d.joined(separator: ", ")).font(Theme.small).foregroundStyle(Theme.dim)
                 }

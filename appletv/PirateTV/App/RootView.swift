@@ -125,6 +125,7 @@ extension RootView {
         case "mylist": BrowseStack { MyListView() }
         case "music": BrowseStack { LibraryView(kind: "music", title: "Music") }
         case "dvr": BrowseStack { DVRView() }
+        case "calendar": BrowseStack { CalendarView().backGoesToTabs() }
         case "settings": NavigationStack { SettingsView().backGoesToTabs() }
         case "vault": VaultView { tab = "home"; DispatchQueue.main.async { focusedTab = "home" } }
         default: BrowseStack { BrowseView(kind: "home") }
@@ -191,6 +192,10 @@ struct TopBar: View {
                     .buttonStyle(RoundIconStyle(selected: tab == "search"))
                     .focused(focus, equals: "search")
                     .accessibilityLabel("Search")
+                Button { tab = "calendar" } label: { Image(systemName: "calendar") }
+                    .buttonStyle(RoundIconStyle(selected: tab == "calendar"))
+                    .focused(focus, equals: "calendar")
+                    .accessibilityLabel("Coming up")
                 // The dice: pick a genre and PirateTV picks something to watch.
                 Button { app.showDice = true } label: { Image(systemName: "dice") }
                     .buttonStyle(RoundIconStyle())
