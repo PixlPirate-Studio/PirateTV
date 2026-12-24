@@ -39,8 +39,17 @@ struct ItemMenu: ViewModifier {
                 }
                 if item.source == "jellyfin" {
                     let watched = item.played == true
-                    Button { run(watched ? "Marked unwatched" : "Marked watched") { UserDefaults.standard.removeObject(forKey: "resume." + item.id); try await API.shared.send("/api/jf/played", ["id": AnyCodable(item.id), "played": AnyCodable(!watched)]) } } label: {
-                        Label(watched ? "Mark Unwatched" : "Mark Watched", systemImage: watched ? "eye.slash" : "checkmark.circle")
+                    let started = (item.progress ?? 0) > 0.005
+                    // Started (even a rewatch of something already seen): finish it, so it leaves Continue Watching.
+                    if !watched || started {
+                        Button { run("Marked watched") { UserDefaults.standard.removeObject(forKey: "resume." + item.id); try await API.shared.send("/api/jf/played", ["id": AnyCodable(item.id), "played": AnyCodable(true)]) } } label: {
+                            Label("Mark Watched", systemImage: "checkmark.circle")
+                        }
+                    }
+                    if watched {
+                        Button { run("Marked unwatched") { UserDefaults.standard.removeObject(forKey: "resume." + item.id); try await API.shared.send("/api/jf/played", ["id": AnyCodable(item.id), "played": AnyCodable(false)]) } } label: {
+                            Label("Mark Unwatched", systemImage: "eye.slash")
+                        }
                     }
                     let fav = item.favorite == true
                     Button { run(fav ? "Removed from My List" : "Added to My List") { try await API.shared.send("/api/jf/favorite", ["id": AnyCodable(item.id), "favorite": AnyCodable(!fav)]) } } label: {
