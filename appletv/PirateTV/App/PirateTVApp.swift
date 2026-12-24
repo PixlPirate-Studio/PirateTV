@@ -41,6 +41,8 @@ final class AppState: ObservableObject {
     @Published var popToRoot = 0
     /// Set to a tab id to jump to that tab (like Home's "Full Guide" button going to Live TV).
     @Published var goToTab: String?
+    /// Ambient Mode (the backdrop slideshow) is showing.
+    @Published var ambient = false
     @Published var showDice = false  // the "pick something random" screen     // bump to go back to a tab's main page
 
     func play(_ item: MediaItem, stream: StreamOption? = nil, queue: [MediaItem] = []) {

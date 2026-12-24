@@ -216,6 +216,10 @@ struct BillboardView: View {
         .onChange(of: app.playing?.id) { _, now in
             if now != nil { rotation?.cancel(); preview.stop() } else { restart() }
         }
+        // Quiet while Ambient Mode is showing.
+        .onChange(of: app.ambient) { _, on in
+            if on { rotation?.cancel(); preview.stop() } else { restart() }
+        }
     }
 
     /// The Tide banner: the words on the left (a label, the title, little info chips, the story and

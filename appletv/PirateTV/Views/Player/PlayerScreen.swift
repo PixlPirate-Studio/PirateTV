@@ -21,9 +21,10 @@ struct PlayerScreen: View {
                 // Apple's player only appears once there's a video, so there's just one spinner while loading.
                 if model.vlcActive {
                     VLCPlayerView(vlc: model.vlc, model: model).ignoresSafeArea()
+                        .disabled(model.suggestion != nil)
                 } else if model.hasPlayer {
                     PlayerControllerView(model: model).ignoresSafeArea()
-                        .disabled(model.showSubtitleSearch || model.usesLiveControls)
+                        .disabled(model.showSubtitleSearch || model.usesLiveControls || model.suggestion != nil)
                 }
                 if model.loading {
                     VStack(spacing: 20) {
@@ -77,6 +78,10 @@ struct PlayerScreen: View {
                     .onExitCommand { model.closeSubtitleSearch() }
             }
         }
+        .overlay {
+            if let s = model.suggestion { SuggestionCard(item: s, play: { model.playSuggestion() }, close: { model.dismissSuggestion() }).transition(.opacity) }
+        }
+        .animation(.easeInOut(duration: 0.3), value: model.suggestion?.id)
         .alert("Are you still watching?", isPresented: $model.askStillWatchingNow) {
             Button("Keep Watching") { model.keepWatching() }
             Button("Stop", role: .cancel) { model.close?() }
@@ -754,10 +759,31 @@ final class PlayerModel: NSObject, ObservableObject {
             autoInARow += 1
             let ask = UserDefaults.standard.object(forKey: "stillWatching") as? Bool ?? true
             if ask && autoInARow >= 3 && item?.type == "episode" { askStillWatching() } else { playNext() }
+        } else if item?.type == "movie", item?.source == "jellyfin", let id = item?.id,
+                  UserDefaults.standard.object(forKey: "suggestAfterMovie") as? Bool ?? true {
+            // A movie ended: offer one good thing to watch next (closes by itself if ignored).
+            Task {
+                struct S: Decodable { let item: MediaItem? }
+                let s: S? = try? await API.shared.get("/api/suggest/\(id)")
+                guard let next = s?.item else { close?(); return }
+                suggestion = next
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                if suggestion?.id == next.id { suggestion = nil; close?() }
+            }
         } else {
             close?()
         }
     }
+
+    /// What to watch after the movie that just ended (shown over the last frame).
+    @Published var suggestion: MediaItem?
+    func playSuggestion() {
+        guard let s = suggestion else { return }
+        suggestion = nil
+        autoInARow = 0
+        load(s)
+    }
+    func dismissSuggestion() { suggestion = nil; close?() }
 
     /// Like Netflix: after three episodes in a row with nobody touching the remote, check before
     /// carrying on, so a show doesn't play all night to an empty room.
@@ -2111,5 +2137,45 @@ struct ChannelCardStyle: ButtonStyle {
                 .scaleEffect(focused ? 1.05 : 1)
                 .animation(.easeOut(duration: 0.15), value: focused)
         }
+    }
+}
+
+
+/// After a movie: "Up next for you" with one title from your library, Play or Close.
+struct SuggestionCard: View {
+    let item: MediaItem
+    var play: () -> Void
+    var close: () -> Void
+    @FocusState private var onPlay: Bool
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.6).ignoresSafeArea()
+            HStack(spacing: 50) {
+                RemoteImage(path: item.backdrop ?? item.thumb ?? item.poster, width: 900)
+                    .frame(width: 720, height: 405)
+                    .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                VStack(alignment: .leading, spacing: 18) {
+                    Text("Up next for you").font(Theme.ui(22, .semibold)).foregroundStyle(Theme.accent)
+                    Text(item.displayTitle).font(Theme.display(54)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.6)
+                    if let o = item.overview, !o.isEmpty {
+                        Text(o).font(Theme.ui(22)).foregroundStyle(Theme.soft).lineLimit(3)
+                    }
+                    HStack(spacing: 16) {
+                        Button(action: play) { Label("Play", systemImage: "play.fill") }
+                            .buttonStyle(BannerButtonStyle(primary: true))
+                            .focused($onPlay)
+                        Button("Close", action: close)
+                            .buttonStyle(BannerButtonStyle(primary: false))
+                    }
+                    .padding(.top, 8)
+                }
+                .frame(width: 760, alignment: .leading)
+            }
+            .padding(44)
+            .background(RoundedRectangle(cornerRadius: 40, style: .continuous).fill(Color(red: 0.07, green: 0.075, blue: 0.105)))
+        }
+        .onAppear { DispatchQueue.main.async { onPlay = true } }
+        .onExitCommand(perform: close)
     }
 }

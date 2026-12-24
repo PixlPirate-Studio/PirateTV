@@ -75,7 +75,6 @@ struct DetailView: View {
                     Text(main.displayTitle).font(Theme.ui(60, .bold)).lineLimit(2).minimumScaleFactor(0.6)
                 }
                 HStack(spacing: 16) {
-                    RatingsLine(ratings: detail?.ratings, fallback: main.score)
                     if !main.metaLine.isEmpty { Text(main.metaLine) }
                     if let r = main.rating { Text(r).font(Theme.small).padding(.horizontal, 8).padding(.vertical, 1).overlay(RoundedRectangle(cornerRadius: 4).stroke(Theme.dim)) }
                 }
@@ -84,7 +83,6 @@ struct DetailView: View {
                 if let o = main.overview, !o.isEmpty {
                     Text(o).font(Theme.body).foregroundStyle(Theme.text).lineLimit(4).lineSpacing(3).frame(maxWidth: 950, alignment: .leading)
                 }
-                if let a = detail?.ratings?.awards { Text(a).font(Theme.small).foregroundStyle(Color(red: 0.95, green: 0.8, blue: 0.35)).lineLimit(1) }
                 if let d = detail?.directors, !d.isEmpty {
                     Text("Director: " + d.joined(separator: ", ")).font(Theme.small).foregroundStyle(Theme.dim)
                 }

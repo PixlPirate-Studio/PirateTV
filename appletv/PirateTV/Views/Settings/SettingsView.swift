@@ -130,13 +130,14 @@ struct ChoicePage<V: Hashable>: View {
 struct SettingsView: View {
     @EnvironmentObject var app: AppState
     @AppStorage("serverURL") private var serverURL = ""
+    @AppStorage("ambientMode") private var ambientMode = true
+    @AppStorage("ambientAfter") private var ambientAfter = 60
     @AppStorage("accessKey") private var accessKey = ""
     @AppStorage("nightMode") private var nightMode = false
     @AppStorage("backgroundMusic") private var backgroundMusic = true
     @AppStorage("evenMusicVolume") private var evenMusicVolume = true
     @AppStorage("stillWatching") private var stillWatching = true
     @AppStorage("useVLC") private var useVLC = true
-    @AppStorage("showCoverRatings") private var showCoverRatings = true
     @FocusState private var focus: String?
 
     @State private var genres: [String] = []
@@ -169,6 +170,9 @@ struct SettingsView: View {
             "banner": .init(icon: "rectangle.on.rectangle", color: orange, title: "Home Banner", detail: "What the big banner at the top of Home rotates through."),
             "bannerGenre": .init(icon: "theatermasks.fill", color: orange, title: "Banner Genre", detail: "The genre the banner shows."),
             "bannerTime": .init(icon: "timer", color: orange, title: "Change Every", detail: "How long each title stays in the banner. Use ‹ › on the banner to skip."),
+            "ambient": .init(icon: "photo.on.rectangle.angled", color: teal, title: "Ambient Mode", detail: "When nobody's touched the remote for a while on Home, big pictures from your library fade in one after another, with the time. Any press goes back."),
+            "ambientAfter": .init(icon: "timer", color: teal, title: "Start Ambient Mode After", detail: "How long Home sits untouched before the slideshow starts."),
+            "phone": .init(icon: "qrcode", color: teal, title: "Set Up on Your Phone", detail: "Shows a code to scan with your phone's camera. It opens your server's page, so you can type playlists, logins and add-on links on your phone instead of with the remote."),
             "trailers": .init(icon: "film.fill", color: orange, title: "Trailers in the Banner", detail: "Plays a title's trailer in the banner after a few seconds."),
             "addons": .init(icon: "puzzlepiece.extension.fill", color: orange, title: "Add-on Titles", detail: "Lets titles from your Stremio add-ons appear in the banner too."),
             "libraries": .init(icon: "books.vertical.fill", color: green, title: "Libraries", detail: "Choose which Jellyfin libraries appear in PirateTV."),
@@ -208,7 +212,10 @@ struct SettingsView: View {
             }
             choice("bannerTime", "Change Every", options: bannerTimes, selected: app.prefs.bannerSeconds ?? 9) { app.prefs.bannerSeconds = $0; save(home: true) }
             toggle("trailers", "Trailers in the Banner", pref(\.autoPlayTrailers, true))
-            toggle("coverRatings", "Show Ratings on Covers", $showCoverRatings)
+            toggle("ambient", "Ambient Mode", $ambientMode)
+            if ambientMode {
+                choice("ambientAfter", "Start Ambient Mode After", options: [(60, "1 minute"), (180, "3 minutes"), (300, "5 minutes"), (600, "10 minutes")], selected: ambientAfter) { ambientAfter = $0 }
+            }
             toggle("addons", "Include Add-on Titles", Binding(get: { app.prefs.bannerAddons ?? false }, set: { app.prefs.bannerAddons = $0; save(home: true) }))
 
             SettingsHeader(text: "Privacy")
@@ -232,6 +239,7 @@ struct SettingsView: View {
                 .buttonStyle(SettingsRowStyle()).focused($focus, equals: "refresh")
 
             SettingsHeader(text: "About")
+            row("phone", "Set Up on Your Phone") { PhoneSetupView(url: serverURL) }
             row("about", "Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) { EmptyView() }
             Button(role: .destructive) { serverURL = "" } label: { RowLabel(title: "Change Server", chevron: false) }
                 .buttonStyle(SettingsRowStyle(destructive: true)).focused($focus, equals: "change")

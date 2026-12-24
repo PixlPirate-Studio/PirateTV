@@ -32,6 +32,20 @@ struct RootView: View {
                 .animation(.easeInOut(duration: 0.2), value: app.detailDepth)
                 .animation(.easeInOut(duration: 0.25), value: app.barHidden)
                 .fullScreenCover(isPresented: $app.showDice) { DiceView().environmentObject(app) }
+                // Ambient Mode: after a while on Home with nobody touching the remote.
+                .fullScreenCover(isPresented: $app.ambient) { AmbientMode { app.ambient = false }.environmentObject(app) }
+                .task {
+                    RemoteActivity.install()
+                    while !Task.isCancelled {
+                        try? await Task.sleep(nanoseconds: 5_000_000_000)
+                        let on = UserDefaults.standard.object(forKey: "ambientMode") as? Bool ?? true
+                        let wait = Double(UserDefaults.standard.object(forKey: "ambientAfter") as? Int ?? 60)
+                        if on, tab == "home", app.detailDepth == 0, app.playing == nil, !app.showDice, !app.ambient, !app.confirmClose,
+                           Date().timeIntervalSince(RemoteActivity.shared.last) > wait {
+                            app.ambient = true
+                        }
+                    }
+                }
                 .onChange(of: app.goToTab) { _, t in
                     guard let t else { return }
                     tab = t

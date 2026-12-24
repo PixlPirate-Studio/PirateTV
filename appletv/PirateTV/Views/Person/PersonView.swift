@@ -184,7 +184,7 @@ struct PersonView: View {
     }
 }
 
-/// A poster with "★ 7.4 · Drama" along the bottom; lifts and gets a white edge when you're on it.
+/// A poster with its genre along the bottom; lifts and gets a white edge when you're on it.
 struct PosterTileStyle: ButtonStyle {
     let item: MediaItem
     var width: CGFloat = 230
@@ -194,7 +194,6 @@ struct PosterTileStyle: ButtonStyle {
         let width: CGFloat
         let pressed: Bool
         @Environment(\.isFocused) private var focused
-        @AppStorage("showCoverRatings") private var showRatings = true
         var body: some View {
             ZStack(alignment: .bottomLeading) {
                 RemoteImage(path: item.poster ?? item.thumb, width: 400, placeholder: item.displayTitle)
@@ -206,8 +205,7 @@ struct PosterTileStyle: ButtonStyle {
                         .padding(10).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 }
                 HStack(spacing: 6) {
-                    if showRatings, let s = item.score { Image(systemName: "star.fill").foregroundStyle(.yellow); Text(String(format: "%.1f", s)) }
-                    if let g = item.genres?.first { Text(showRatings && item.score != nil ? "· \(g)" : g).lineLimit(1) }
+                    if let g = item.genres?.first { Text(g).lineLimit(1) }
                 }
                 .font(Theme.ui(17, .semibold))
                 .padding(12)

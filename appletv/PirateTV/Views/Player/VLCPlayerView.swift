@@ -1,6 +1,8 @@
 import SwiftUI
 import UIKit
 import TVVLCKit
+import AVKit
+import CoreMedia
 
 /// VLC's player (the same engine iPlayTV's "Advanced Player" and Dusk use). PirateTV switches to it
 /// only for videos the Apple TV's own player can't play as they are: HEVC live channels, MKV/WebM
@@ -70,6 +72,7 @@ final class VLCPlayback: ObservableObject {
             let tracks = audioTracks
             if tracks.count > 1, let eng = tracks.first(where: { $0.1.localizedCaseInsensitiveContains("english") || $0.1.lowercased().contains("[en") || $0.1.lowercased().hasSuffix("eng") }),
                eng.0 != player.currentAudioTrackIndex { player.currentAudioTrackIndex = eng.0 }
+            matchTV()
         }
         buffering = state == .opening || state == .buffering && !player.isPlaying || (time == 0 && Date().timeIntervalSince(startedAt) < 30 && !player.isPlaying)
         if state == .ended, !endedSent { endedSent = true; onEnd?() }
@@ -93,6 +96,28 @@ final class VLCPlayback: ObservableObject {
         timer?.invalidate()
         timer = nil
         if player.media != nil { player.stop() }
+        Self.displayManager?.preferredDisplayCriteria = nil
+    }
+
+    /// Like Apple's player does: ask the TV to switch to the video's frame rate (24p films stop
+    /// juddering). Only happens when "Match Content › Frame Rate" is on in the Apple TV's settings.
+    private func matchTV() {
+        guard let info = player.media?.tracksInformation as? [[String: Any]],
+              let v = info.first(where: { ($0[VLCMediaTracksInformationType] as? String) == VLCMediaTracksInformationTypeVideo }) else { return }
+        let num = (v[VLCMediaTracksInformationFrameRate] as? NSNumber)?.doubleValue ?? 0
+        let den = (v[VLCMediaTracksInformationFrameRateDenominator] as? NSNumber)?.doubleValue ?? 1
+        let fps = den > 0 ? num / den : 0
+        guard fps >= 23, fps <= 61 else { return }
+        let w = (v[VLCMediaTracksInformationVideoWidth] as? NSNumber)?.int32Value ?? 1920
+        let h = (v[VLCMediaTracksInformationVideoHeight] as? NSNumber)?.int32Value ?? 1080
+        var fd: CMVideoFormatDescription?
+        CMVideoFormatDescriptionCreate(allocator: nil, codecType: kCMVideoCodecType_HEVC, width: w, height: h, extensions: nil, formatDescriptionOut: &fd)
+        guard let fd else { return }
+        Self.displayManager?.preferredDisplayCriteria = AVDisplayCriteria(refreshRate: Float(fps), formatDescription: fd)
+    }
+
+    private static var displayManager: AVDisplayManager? {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first?.avDisplayManager
     }
 
     // Tracks, as (VLC's number, name).
