@@ -41,6 +41,10 @@ final class AppState: ObservableObject {
     @Published var popToRoot = 0
     /// Set to a tab id to jump to that tab (like Home's "Full Guide" button going to Live TV).
     @Published var goToTab: String?
+    /// Profiles: who's watching, whether it's a Kids profile, and the "Who's watching?" screen.
+    @Published var kids = UserDefaults.standard.bool(forKey: "profileKids")
+    @Published var profileName = UserDefaults.standard.string(forKey: "profileName") ?? ""
+    @Published var showProfiles = false
     /// Ambient Mode (the backdrop slideshow) is showing.
     @Published var ambient = false
     @Published var showDice = false  // the "pick something random" screen     // bump to go back to a tab's main page

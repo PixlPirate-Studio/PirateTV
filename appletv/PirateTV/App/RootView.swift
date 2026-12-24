@@ -32,6 +32,15 @@ struct RootView: View {
                 .animation(.easeInOut(duration: 0.2), value: app.detailDepth)
                 .animation(.easeInOut(duration: 0.25), value: app.barHidden)
                 .fullScreenCover(isPresented: $app.showDice) { DiceView().environmentObject(app) }
+                // "Who's watching?" (at start when there's more than one profile, or from the top bar).
+                .fullScreenCover(isPresented: $app.showProfiles) {
+                    ProfilesView { app.showProfiles = false; tab = "home" }.environmentObject(app)
+                }
+                .task {
+                    guard UserDefaults.standard.object(forKey: "askWhosWatching") as? Bool ?? true else { return }
+                    let list: [Profile] = (try? await API.shared.get("/api/profiles")) ?? []
+                    if list.count > 1 { app.showProfiles = true }
+                }
                 // Ambient Mode: after a while on Home with nobody touching the remote.
                 .fullScreenCover(isPresented: $app.ambient) { AmbientMode { app.ambient = false }.environmentObject(app) }
                 .task {
@@ -40,7 +49,7 @@ struct RootView: View {
                         try? await Task.sleep(nanoseconds: 5_000_000_000)
                         let on = UserDefaults.standard.object(forKey: "ambientMode") as? Bool ?? true
                         let wait = Double(UserDefaults.standard.object(forKey: "ambientAfter") as? Int ?? 60)
-                        if on, tab == "home", app.detailDepth == 0, app.playing == nil, !app.showDice, !app.ambient, !app.confirmClose,
+                        if on, tab == "home", app.detailDepth == 0, app.playing == nil, !app.showDice, !app.ambient, !app.confirmClose, !app.showProfiles,
                            Date().timeIntervalSince(RemoteActivity.shared.last) > wait {
                             app.ambient = true
                         }
@@ -153,7 +162,7 @@ struct TopBar: View {
             }
             .font(Theme.display(34))
             HStack(spacing: 4) {
-                ForEach(tabs, id: \.id) { t in
+                ForEach(tabs.filter { !app.kids || !["live", "dvr"].contains($0.id) }, id: \.id) { t in
                     Button(t.title) {
                         if tab == t.id {
                             // Clicking the tab you're on goes back to its main page and into it.
@@ -171,7 +180,7 @@ struct TopBar: View {
             .background(Capsule().fill(Color.white.opacity(0.06)))
             .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
             Spacer(minLength: 0)
-            HStack(spacing: 14) {
+            HStack(spacing: 12) {
                 // Refresh: fetches everything fresh from the server (new movies, Continue Watching…).
                 Button {
                     spin += 1
@@ -205,11 +214,20 @@ struct TopBar: View {
                     .buttonStyle(RoundIconStyle(selected: tab == "settings"))
                     .focused(focus, equals: "settings")
                     .accessibilityLabel("Settings")
-                // The locked page (Kodi add-ons and the adult lists).
-                Button { tab = "vault" } label: { Image(systemName: "lock") }
-                    .buttonStyle(RoundIconStyle(selected: tab == "vault"))
-                    .focused(focus, equals: "vault")
-                    .accessibilityLabel("Locked")
+                // The locked page (Kodi add-ons and the adult lists). Not on a Kids profile.
+                if !app.kids {
+                    Button { tab = "vault" } label: { Image(systemName: "lock") }
+                        .buttonStyle(RoundIconStyle(selected: tab == "vault"))
+                        .focused(focus, equals: "vault")
+                        .accessibilityLabel("Locked")
+                }
+                // Who's watching (switch profiles).
+                Button { app.showProfiles = true } label: {
+                    Text(String((app.profileName.isEmpty ? "Me" : app.profileName).prefix(1)).uppercased()).font(Theme.display(26))
+                }
+                    .buttonStyle(RoundIconStyle())
+                    .focused(focus, equals: "profile")
+                    .accessibilityLabel("Switch profile")
             }
         }
         .padding(.horizontal, 80)
@@ -240,9 +258,9 @@ struct TopTabStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .font(Theme.ui(23, .semibold))
+                .font(Theme.ui(22, .semibold))
                 .foregroundStyle(focused || selected ? Theme.bg : Theme.soft)
-                .padding(.horizontal, 26)
+                .padding(.horizontal, 22)
                 .frame(height: 58)
                 .background(Capsule().fill(focused ? Theme.accent : (selected ? Color.white : Color.clear)))
                 .scaleEffect(focused ? 1.08 : 1)
@@ -264,7 +282,7 @@ struct RoundIconStyle: ButtonStyle {
             configuration.label
                 .font(Theme.ui(24, .semibold))
                 .foregroundStyle(focused || selected ? Theme.bg : Color.white)
-                .frame(width: 66, height: 66)
+                .frame(width: 62, height: 62)
                 .background(Circle().fill(focused ? Color.white : selected ? Theme.accent : Color.white.opacity(0.07)))
                 .overlay(Circle().strokeBorder(Color.white.opacity(focused || selected ? 0 : 0.12), lineWidth: 1))
                 .scaleEffect(focused ? 1.12 : 1)

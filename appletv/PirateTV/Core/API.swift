@@ -37,6 +37,9 @@ final class API {
     var isSetUp: Bool { !base.isEmpty }
 
     /// Turns a server path like /api/jf/image/... into a full address (with the access key).
+    /// The profile watching ("main" = the original one).
+    static var profile: String { UserDefaults.standard.string(forKey: "profileId") ?? "main" }
+
     func url(_ path: String?) -> URL? {
         guard let path, !path.isEmpty else { return nil }
         if path.hasPrefix("http://") || path.hasPrefix("https://") {
@@ -46,6 +49,9 @@ final class API {
         var s = base + (path.hasPrefix("/") ? path : "/" + path)
         if !accessKey.isEmpty, !s.contains("key=") {
             s += (s.contains("?") ? "&" : "?") + "key=" + (accessKey.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? accessKey)
+        }
+        if API.profile != "main", path.hasPrefix("/api/"), !path.hasPrefix("/api/jf/image"), !s.contains("profile=") {
+            s += (s.contains("?") ? "&" : "?") + "profile=" + API.profile
         }
         return URL(string: s)
     }
@@ -65,6 +71,8 @@ final class API {
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if !accessKey.isEmpty { req.setValue(accessKey, forHTTPHeaderField: "X-PirateTV-Key") }
+        // Who's watching (each profile has its own Continue Watching, My List and history).
+        req.setValue(API.profile, forHTTPHeaderField: "X-Profile")
         if let body { req.httpBody = try JSONEncoder().encode(AnyEncodable(body)) }
         let data: Data, resp: URLResponse
         do {

@@ -42,7 +42,8 @@ struct BrowseView: View {
                             Spacer().frame(height: 140)
                             if pageTitle != nil { genreHeader.padding(.leading, 80) }
                         }
-                        ForEach(Array(page.rows.enumerated()), id: \.element.id) { n, row in
+                        // A Kids profile only sees its own library (no live channels, add-ons or recordings).
+                        ForEach(Array(page.rows.filter { r in !app.kids || !(["fav-live", "live", "recordings", "party"].contains(r.id) || r.id.hasPrefix("addon") || r.id.hasPrefix("top-addon") || r.id.hasPrefix("cinemeta")) }.enumerated()), id: \.element.id) { n, row in
                             if n == 2 && !categories.isEmpty {
                                 CategoryRow(genres: categories, onFocus: { slide(proxy, to: "categories") }) { g in
                                     openGenre(GenreRoute(kind: kind == "home" ? "all" : kind, genre: g))
@@ -534,21 +535,24 @@ enum PageCache {
     private static var versions: [String: Int] = [:]
     private static let freshFor: TimeInterval = 120
 
+    /// Each profile keeps its own copy of each page.
+    private static func k(_ kind: String) -> String { API.profile == "main" ? kind : "\(API.profile)-\(kind)" }
+
     private static func file(_ kind: String) -> URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("page-\(kind).json")
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("page-\(k(kind)).json")
     }
 
     static func get(_ kind: String) -> HomeResponse? {
-        if let p = pages[kind] { return p }
+        if let p = pages[k(kind)] { return p }
         guard let data = try? Data(contentsOf: file(kind)), let p = try? JSONDecoder().decode(HomeResponse.self, from: data) else { return nil }
-        pages[kind] = p
+        pages[k(kind)] = p
         return p
     }
 
     static func put(_ kind: String, _ page: HomeResponse, version: Int) {
-        pages[kind] = page
-        loadedAt[kind] = Date()
-        versions[kind] = version
+        pages[k(kind)] = page
+        loadedAt[k(kind)] = Date()
+        versions[k(kind)] = version
         let url = file(kind)
         Task.detached(priority: .background) {
             if let data = try? JSONEncoder().encode(page) { try? data.write(to: url, options: .atomic) }
@@ -556,9 +560,9 @@ enum PageCache {
     }
 
     static func isFresh(_ kind: String) -> Bool {
-        guard let at = loadedAt[kind] else { return false }
+        guard let at = loadedAt[k(kind)] else { return false }
         return Date().timeIntervalSince(at) < freshFor
     }
 
-    static func version(_ kind: String) -> Int? { versions[kind] }
+    static func version(_ kind: String) -> Int? { versions[k(kind)] }
 }
