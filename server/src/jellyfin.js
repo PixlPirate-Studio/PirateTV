@@ -767,6 +767,7 @@ export async function playInfo(id, { audioIndex = null, burnSubtitleIndex = null
   }
   if (audioIndex != null) params.set('AudioStreamIndex', String(audioIndex));
   if (burnSubtitleIndex != null) { params.set('SubtitleStreamIndex', String(burnSubtitleIndex)); params.set('SubtitleMethod', 'Encode'); }
+  else params.set('SubtitleStreamIndex', '-1'); // no captions unless asked for (the app adds them itself)
   if (startTicks) params.set('StartTimeTicks', String(Math.round(startTicks)));
   const url = isAudio
     ? `/api/jf/proxy/Audio/${id}/universal?${new URLSearchParams({ UserId: u, DeviceId: DEVICE_ID, Container: 'mp3,aac,m4a,alac', TranscodingContainer: 'mp3', TranscodingProtocol: 'http', AudioCodec: 'mp3', PlaySessionId: playSession })}`
