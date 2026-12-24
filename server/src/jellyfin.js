@@ -932,6 +932,12 @@ export async function setPlayed(id, played) {
   const u = await userId();
   if (getState().positions?.[id]) { delete getState().positions[id]; saveState(); }
   await jf(`/Users/${u}/PlayedItems/${id}`, { method: played ? 'POST' : 'DELETE' });
+  // Something already watched once and started again keeps its spot (so it stays in Continue
+  // Watching): clear the spot too. Newer Jellyfin uses the first address, older ones the second.
+  const data = JSON.stringify({ PlaybackPositionTicks: 0, Played: !!played });
+  await jf(`/UserItems/${id}/UserData?userId=${u}`, { method: 'POST', body: data })
+    .catch(() => jf(`/Users/${u}/Items/${id}/UserData`, { method: 'POST', body: data }))
+    .catch((e) => console.warn('Clearing the resume spot:', e.message));
 }
 
 // Deletes a movie, episode, season or show from Jellyfin — including its files on disk.
