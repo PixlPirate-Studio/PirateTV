@@ -42,7 +42,7 @@ struct RootView: View {
                     if list.count > 1 { app.showProfiles = true }
                 }
                 // Ambient Mode: after a while on Home with nobody touching the remote.
-                .fullScreenCover(isPresented: $app.ambient) { AmbientMode { app.ambient = false }.environmentObject(app) }
+                .fullScreenCover(isPresented: $app.ambient) { AmbientMode { RemoteActivity.shared.poke(); app.ambient = false }.environmentObject(app) }
                 .task {
                     RemoteActivity.install()
                     while !Task.isCancelled {

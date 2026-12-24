@@ -86,6 +86,14 @@ struct AmbientMode: View {
         .onAppear { DispatchQueue.main.async { focused = true } }
         .task {
             slides = (try? await API.shared.get("/api/ambient")) ?? []
+            if slides.isEmpty, let page = PageCache.get("home") {
+                // The server had none to give: use the pictures already on Home.
+                var seen = Set<String>()
+                slides = (page.billboard + page.rows.flatMap(\.items)).compactMap { it in
+                    guard let b = it.backdrop, it.type != "episode", seen.insert(b).inserted else { return nil }
+                    return Slide(id: it.id, title: it.displayTitle, year: it.year, type: it.type, backdrop: b, logo: it.logo)
+                }.shuffled()
+            }
             guard !slides.isEmpty else { onDismiss(); return }
             // A new picture every 12 seconds, slowly drifting closer.
             while !Task.isCancelled {
