@@ -23,6 +23,8 @@ final class VLCPlayback: ObservableObject {
     private var timer: Timer?
     private var endedSent = false
     private var pickedAudio = false
+    /// Subtitles were asked for when this video started; otherwise VLC starts with them off.
+    private var wantsSubs = false
     private var startedAt = Date()
 
     init() {
@@ -52,6 +54,7 @@ final class VLCPlayback: ObservableObject {
         buffering = true
         endedSent = false
         pickedAudio = false
+        wantsSubs = !subtitles.isEmpty
         startedAt = Date()
         player.play()
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
@@ -72,6 +75,8 @@ final class VLCPlayback: ObservableObject {
             let tracks = audioTracks
             if tracks.count > 1, let eng = tracks.first(where: { $0.1.localizedCaseInsensitiveContains("english") || $0.1.lowercased().contains("[en") || $0.1.lowercased().hasSuffix("eng") }),
                eng.0 != player.currentAudioTrackIndex { player.currentAudioTrackIndex = eng.0 }
+            // Captions start off (some files mark a subtitle as "on by default").
+            if !wantsSubs { player.currentVideoSubTitleIndex = -1 }
             matchTV()
         }
         buffering = state == .opening || state == .buffering && !player.isPlaying || (time == 0 && Date().timeIntervalSince(startedAt) < 30 && !player.isPlaying)

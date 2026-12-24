@@ -157,7 +157,8 @@ struct MediaCard: View {
     private var imagePath: String? {
         switch style {
         case .poster, .square, .top10: return item.poster ?? item.thumb
-        default: return item.backdrop ?? item.thumb ?? item.poster
+        // Episodes show a picture from the episode itself (like other apps), not the show's art.
+        default: return item.type == "episode" ? (item.thumb ?? item.backdrop ?? item.poster) : (item.backdrop ?? item.thumb ?? item.poster)
         }
     }
 
@@ -329,7 +330,7 @@ struct ExpandingCardStyle: ButtonStyle {
         var body: some View {
             ZStack(alignment: .bottomLeading) {
                 if focused {
-                    RemoteImage(path: item.backdrop ?? item.thumb ?? item.poster, width: 1000)
+                    RemoteImage(path: item.type == "episode" ? (item.thumb ?? item.backdrop) : (item.backdrop ?? item.thumb ?? item.poster), width: 1000)
                         .frame(width: height * 16 / 9, height: height)
                         .clipped()
                     LinearGradient(stops: [.init(color: .clear, location: 0.45), .init(color: .black.opacity(0.7), location: 1)], startPoint: .top, endPoint: .bottom)

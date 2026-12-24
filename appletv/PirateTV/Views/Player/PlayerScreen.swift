@@ -348,6 +348,7 @@ final class PlayerModel: NSObject, ObservableObject {
         afterPreroll = next
         let pi = AVPlayerItem(url: url)
         let p = AVPlayer(playerItem: pi)
+        p.appliesMediaSelectionCriteriaAutomatically = false // captions only when you turn them on
         player = p
         vc?.player = p
         hasPlayer = true
@@ -375,6 +376,7 @@ final class PlayerModel: NSObject, ObservableObject {
             let it = AVPlayerItem(asset: AVURLAsset(url: url))
             it.preferredForwardBufferDuration = 30
             let p = AVPlayer(playerItem: it)
+            p.appliesMediaSelectionCriteriaAutomatically = false // captions only when you turn them on
             p.isMuted = true
             prepared = (item.id, info, p)
         }
@@ -538,6 +540,7 @@ final class PlayerModel: NSObject, ObservableObject {
             asset = AVURLAsset(url: url)
             playerItem = AVPlayerItem(asset: asset)
             p = AVPlayer(playerItem: playerItem)
+            p.appliesMediaSelectionCriteriaAutomatically = false // captions only when you turn them on
         }
         playerItem.externalMetadata = metadata()
         // Music may keep going when you leave the app (if Settings allows); videos pause.
@@ -991,9 +994,9 @@ final class PlayerModel: NSObject, ObservableObject {
             loadSubtitle(match)
         } else if let forced = subs.first(where: { $0.isForced == true && $0.isText == true && $0.matches(want) }) {
             loadSubtitle(forced)
-        } else if let def = subs.first(where: { $0.isDefault == true && $0.isText == true && $0.matches(want) }) {
-            loadSubtitle(def)
         } else {
+            // Like other apps: no captions unless you turned them on (only "forced" ones, for
+            // foreign-language bits, come on by themselves). Files often mark English as "default".
             selectedSubtitle = nil
         }
     }
