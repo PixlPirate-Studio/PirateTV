@@ -821,6 +821,9 @@ app.get('/api/hlsfix/seg.ts', wrap(async (req, res) => {
 }));
 
 // Passes an add-on's video file through the server with the right headers (seeking works too).
+app.get('/api/ambient', wrap(async (req, res) => res.json(await jelly.ambient().catch(() => []))));
+app.get('/api/suggest/:id', wrap(async (req, res) => res.json({ item: await jelly.suggestAfter(req.params.id).catch(() => null) })));
+
 app.get('/api/kodi/img', wrap(async (req, res) => {
   let extra = {};
   try { extra = JSON.parse(String(req.query.h || '{}')) || {}; } catch {}

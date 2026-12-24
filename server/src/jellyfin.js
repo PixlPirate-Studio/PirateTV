@@ -777,9 +777,10 @@ export async function playInfo(id, { audioIndex = null, burnSubtitleIndex = null
   const vcodec = String(video?.Codec || '').toLowerCase();
   const acodec = String(defAudio?.Codec || '').toLowerCase();
   const dv7 = /dovi|dolby/i.test(String(video?.VideoRangeType || '')) && Number(video?.DvProfile) === 7;
-  const needsConvert = !isAudio && (
-    (vcodec && !['h264', 'hevc'].includes(vcodec)) || dv7
-    || (acodec && !['eac3', 'ac3', 'aac', 'alac', 'flac', 'mp3'].includes(acodec)));
+  // Only the picture decides. When just the sound is TrueHD/DTS, Apple's player is better: Jellyfin
+  // turns the sound into Dolby Digital Plus 5.1 (surround stays surround, the picture is untouched)
+  // and the Apple TV still matches the TV's frame rate and HDR/Dolby Vision mode.
+  const needsConvert = !isAudio && ((vcodec && !['h264', 'hevc'].includes(vcodec)) || dv7);
   const vlc = needsConvert || (forceVlc && !isAudio)
     ? { url: `/api/jf/proxy/Videos/${id}/stream?${new URLSearchParams({ static: 'true', MediaSourceId: src.Id, PlaySessionId: playSession, DeviceId: DEVICE_ID })}`, why: `${vcodec}${dv7 ? ' (Dolby Vision 7)' : ''} / ${acodec}` }
     : null;
@@ -1001,4 +1002,17 @@ export async function curatedRows() {
     }
     return rows;
   });
+}
+
+// ---- Ambient Mode: a shuffled set of big backdrops from your library ----
+export async function ambient(limit = 40) {
+  const list = await inLibs('IncludeItemTypes=Movie,Series&SortBy=Random&ImageTypes=Backdrop', limit * 2);
+  return list.filter((x) => x.backdrop).slice(0, limit)
+    .map((x) => ({ id: x.id, title: x.title, year: x.year, type: x.type, backdrop: x.backdrop, logo: x.logo || null }));
+}
+
+// ---- After a movie ends: one good thing to watch next (not seen yet, from your library) ----
+export async function suggestAfter(id) {
+  const picks = await similarTo(id, 'movies', 6).catch(() => []);
+  return picks[0] || null;
 }
