@@ -406,10 +406,24 @@ export async function refreshLibrary(id) {
   else await jf('/Library/Refresh', { method: 'POST' });
 }
 
+// A "parent" can also be a studio ("studio:Pixar"): everything that studio made.
+const studioIds = new Map();
+async function parentFilter(parentId) {
+  if (!parentId) return '';
+  if (!parentId.startsWith('studio:')) return `&ParentId=${parentId}`;
+  const name = parentId.slice(7);
+  if (!studioIds.has(name)) {
+    const r = await jf(`/Studios?SearchTerm=${encodeURIComponent(name)}&Limit=20`).catch(() => ({ Items: [] }));
+    studioIds.set(name, (r.Items || []).find((x) => String(x.Name).toLowerCase() === name.toLowerCase())?.Id || '');
+  }
+  const id = studioIds.get(name);
+  return id ? `&StudioIds=${id}` : `&Studios=${encodeURIComponent(name)}`;
+}
+
 export async function library(kind, { start = 0, limit = 60, sort = 'SortName', parentId = '', genre = '', unwatched = false, order: dir = '' } = {}) {
   const type = { movies: 'Movie', shows: 'Series' }[kind] || 'Movie,Series';
   const order = dir === 'asc' ? 'Ascending' : dir === 'desc' ? 'Descending' : sort === 'SortName' ? 'Ascending' : 'Descending';
-  const extra = (parentId ? `&ParentId=${parentId}` : '') + (genre ? `&Genres=${encodeURIComponent(genre)}` : '') + (unwatched ? '&IsPlayed=false' : '');
+  const extra = (await parentFilter(parentId)) + (genre ? `&Genres=${encodeURIComponent(genre)}` : '') + (unwatched ? '&IsPlayed=false' : '');
   return notHidden(await items(`IncludeItemTypes=${type}&Recursive=true&SortBy=${sort}&SortOrder=${order}&StartIndex=${start}&Limit=${limit}${extra}`));
 }
 
@@ -425,7 +439,7 @@ export function letterIndex(names) {
 }
 export async function libraryLetters(kind, { parentId = '', genre = '', unwatched = false } = {}) {
   const type = { movies: 'Movie', shows: 'Series' }[kind] || 'Movie,Series';
-  const extra = (parentId ? `&ParentId=${parentId}` : '') + (genre ? `&Genres=${encodeURIComponent(genre)}` : '') + (unwatched ? '&IsPlayed=false' : '');
+  const extra = (await parentFilter(parentId)) + (genre ? `&Genres=${encodeURIComponent(genre)}` : '') + (unwatched ? '&IsPlayed=false' : '');
   const u = await userId();
   const r = await jf(`/Users/${u}/Items?IncludeItemTypes=${type}&Recursive=true&SortBy=SortName&SortOrder=Ascending&Fields=SortName&EnableImages=false&EnableUserData=false${extra}`);
   return letterIndex((r.Items || []).map((i) => i.SortName || i.Name));
@@ -1015,4 +1029,46 @@ export async function ambient(limit = 40) {
 export async function suggestAfter(id) {
   const picks = await similarTo(id, 'movies', 6).catch(() => []);
   return picks[0] || null;
+}
+
+// ---- Calendar: new episodes coming up for the shows you have ----
+let calCache = { at: 0, value: null };
+export async function calendar(days = 21) {
+  if (calCache.value && Date.now() - calCache.at < 3 * 3600e3) return calCache.value;
+  const u = await userId();
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const until = new Date(today.getTime() + days * 86400e3);
+  const out = new Map();
+  const add = (e) => {
+    const d = new Date(e.date + 'T12:00:00');
+    if (isNaN(d) || d < today || d > until) return;
+    const key = `${e.seriesId}|${e.season}|${e.episode}`;
+    if (!out.has(key)) out.set(key, e);
+  };
+  // 1) What Jellyfin already knows is coming.
+  try {
+    const r = await jf(`/Shows/Upcoming?UserId=${u}&Limit=200&Fields=${FIELDS}`);
+    for (const raw of r.Items || []) {
+      const ep = normalize(raw);
+      add({ date: String(raw.PremiereDate || '').slice(0, 10), seriesId: raw.SeriesId, series: raw.SeriesName, season: raw.ParentIndexNumber, episode: raw.IndexNumber, title: raw.Name, image: ep.thumb || ep.backdrop || null, poster: raw.SeriesId ? `/api/jf/image/${raw.SeriesId}/Primary` : null });
+    }
+  } catch (e) { console.warn('Calendar (Jellyfin):', e.message); }
+  // 2) TMDB's "next episode" for shows that are still running.
+  if (tmdb.configured()) {
+    const shows = notHidden(await items('IncludeItemTypes=Series&Recursive=true&SeriesStatus=Continuing&Limit=150').catch(() => []));
+    let i = 0;
+    const work = async () => {
+      while (i < shows.length) {
+        const s = shows[i++];
+        const tid = s.providerIds?.tmdb;
+        if (!tid) continue;
+        const n = await tmdb.nextEpisode(tid).catch(() => null);
+        if (n) add({ date: n.date, seriesId: s.id, series: s.title, season: n.season, episode: n.episode, title: n.title, image: n.still || s.backdrop || null, poster: s.poster || null });
+      }
+    };
+    await Promise.all(Array.from({ length: 6 }, work));
+  }
+  const value = [...out.values()].sort((a, b) => a.date.localeCompare(b.date) || String(a.series).localeCompare(String(b.series)));
+  calCache = { at: Date.now(), value };
+  return value;
 }

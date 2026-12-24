@@ -158,3 +158,11 @@ export async function findByImdb(imdb, kind = 'movie') {
     || (r.tv_episode_results?.[0] && { id: r.tv_episode_results[0].show_id });
   return hit?.id ? String(hit.id) : null;
 }
+
+/** A show's next episode to air (TMDB), or null. */
+export async function nextEpisode(tvId) {
+  const r = await get(`/tv/${tvId}`);
+  const n = r.next_episode_to_air;
+  if (!n?.air_date) return null;
+  return { date: n.air_date, season: n.season_number, episode: n.episode_number, title: n.name || null, still: img(n.still_path, 'w780') };
+}
