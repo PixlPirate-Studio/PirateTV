@@ -21,6 +21,8 @@ struct GuideView: View {
     // Picking several channels at once (to hide or show them).
     @State private var selecting = false
     @State private var chosen: Set<String> = []
+    /// Multiview (several channels at once): the channels to start with.
+    @State private var multiview: [Channel]?
     // Staying on a channel for 10 seconds grows its preview into full screen.
     @State private var zoomTask: Task<Void, Never>?
     @State private var previewRect: CGRect = .zero
@@ -79,6 +81,13 @@ struct GuideView: View {
             .padding(.bottom, 30)
         }
         .background(Theme.page.ignoresSafeArea())
+        .fullScreenCover(isPresented: Binding(get: { multiview != nil }, set: { if !$0 { multiview = nil } })) {
+            MultiviewView(all: visibleChannels(guide?.channels ?? []), picked: multiview ?? []).environmentObject(app)
+        }
+        .onChange(of: multiview == nil) { _, closed in
+            // The guide's own preview steps aside while Multiview plays (and comes back after).
+            if !closed { preview.stop() }
+        }
         .task { await load() }
         .onDisappear { zoomTask?.cancel(); preview.stop(); previewChannel = nil }
         // The little preview stops while a channel plays full screen, and comes back afterwards.
@@ -229,6 +238,10 @@ struct GuideView: View {
                     Button(chosen.count == shown.count ? "Pick None" : "Pick All \(shown.count)") {
                         chosen = chosen.count == shown.count ? [] : Set(shown.map(\.id))
                     }.buttonStyle(GuidePillStyle(selected: false))
+                    if (1...4).contains(chosen.count) {
+                        Button { multiview = shown.filter { chosen.contains($0.id) }; selecting = false; chosen = [] } label: { Label("Multiview \(chosen.count)", systemImage: "square.grid.2x2") }
+                            .buttonStyle(GuidePillStyle(selected: true))
+                    }
                     Button("Done") { selecting = false; chosen = [] }.buttonStyle(GuidePillStyle(selected: false))
                 } else {
                     if let sources = guide?.sources, sources.count > 1 {
@@ -245,6 +258,9 @@ struct GuideView: View {
                             .buttonStyle(GuidePillStyle(selected: filter == f))
                     }
                     Button { selecting = true; chosen = []; zoomTask?.cancel() } label: { Label("Pick Channels", systemImage: "checklist") }
+                        .buttonStyle(GuidePillStyle(selected: false))
+                    // Several channels at once (pick them here, or add them one by one inside).
+                    Button { multiview = [] } label: { Label("Multiview", systemImage: "square.grid.2x2") }
                         .buttonStyle(GuidePillStyle(selected: false))
                 }
             }
