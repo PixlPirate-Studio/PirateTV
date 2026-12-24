@@ -50,7 +50,26 @@ final class AppState: ObservableObject {
     @Published var showDice = false  // the "pick something random" screen     // bump to go back to a tab's main page
 
     func play(_ item: MediaItem, stream: StreamOption? = nil, queue: [MediaItem] = []) {
-        playing = PlayRequest(item: item, stream: stream, queue: queue)
+        // Started before? Ask "Resume or Start Over?" in a pop-up right here, before the player opens.
+        guard (prefs.resumeMode ?? "ask") == "ask", !item.isLive, item.type != "trailer", item.source != "music" else {
+            playing = PlayRequest(item: item, stream: stream, queue: queue)
+            return
+        }
+        Task {
+            let saved = await PlayerModel.savedPosition(item)
+            if saved > 30 { resumeAsk = PendingResume(item: item, stream: stream, queue: queue, seconds: saved) }
+            else { playing = PlayRequest(item: item, stream: stream, queue: queue, startAt: 0) }
+        }
+    }
+
+    /// The "Resume or Start Over?" pop-up that's showing.
+    struct PendingResume { let item: MediaItem; let stream: StreamOption?; let queue: [MediaItem]; let seconds: Double }
+    @Published var resumeAsk: PendingResume?
+
+    func answerResume(_ resume: Bool) {
+        guard let r = resumeAsk else { return }
+        resumeAsk = nil
+        playing = PlayRequest(item: r.item, stream: r.stream, queue: r.queue, startAt: resume ? r.seconds : 0)
     }
 
     func show(_ message: String, seconds: Double = 3) {
@@ -125,6 +144,7 @@ struct PlayRequest: Identifiable {
     let stream: StreamOption?
     let queue: [MediaItem]
     var party: String? = nil   // joining a Watch Party: follow that party's host
+    var startAt: Double? = nil // already picked in the Resume / Start Over pop-up
 }
 
 /// Colors and text sizes, tuned to look like Netflix on Apple TV: a charcoal background

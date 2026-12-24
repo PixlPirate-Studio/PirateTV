@@ -11,6 +11,8 @@ struct DetailView: View {
     @State private var streamsFor: StreamTarget?
     @State private var isHidden = false
     @State private var askDelete = false
+    /// The page opens with Play / Resume picked (not the studio buttons above it).
+    @FocusState private var playFocused: Bool
     @Environment(\.dismiss) private var dismiss
 
     private var main: MediaItem { detail?.item ?? item }
@@ -37,7 +39,13 @@ struct DetailView: View {
         }
         .ignoresSafeArea()
         .background(Theme.bg.ignoresSafeArea())
-        .task { await load() }
+        .task {
+            playFocused = true
+            await load()
+            // The studio buttons arrive with the details and can grab the cursor: put it back on Play.
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            playFocused = true
+        }
         .onAppear { app.detailDepth += 1 }
         .onDisappear { app.detailDepth = max(0, app.detailDepth - 1) }
         .sheet(item: $streamsFor) { target in
@@ -112,13 +120,16 @@ struct DetailView: View {
                     // You already have it: open your copy.
                     Button { open(own) } label: { Label("On Your Server", systemImage: "play.fill") }
                     .buttonStyle(BannerButtonStyle(primary: true))
+                    .focused($playFocused)
                 } else if main.type == "movie", main.providerIds?.imdb != nil {
                     Button { playMain() } label: { Label("Find Streams", systemImage: "play.fill") }
                     .buttonStyle(BannerButtonStyle(primary: true))
+                    .focused($playFocused)
                 }
             } else {
                 Button { playMain() } label: { Label(playLabel, systemImage: "play.fill") }
                     .buttonStyle(BannerButtonStyle(primary: true))
+                    .focused($playFocused)
             }
             if main.hasTrailer == true {
                 Button { playTrailer() } label: { Label("Trailer", systemImage: "film") }

@@ -66,9 +66,11 @@ struct RootView: View {
                 }
             }
         }
-        .disabled(app.confirmClose)
+        .disabled(app.confirmClose || app.resumeAsk != nil)
         .overlay { if app.confirmClose { CloseAppDialog().transition(.opacity) } }
+        .overlay { if let r = app.resumeAsk { ResumeDialog(ask: r).transition(.opacity) } }
         .animation(.easeInOut(duration: 0.2), value: app.confirmClose)
+        .animation(.easeInOut(duration: 0.2), value: app.resumeAsk != nil)
         .foregroundStyle(Theme.text)
         .background(Theme.bg.ignoresSafeArea())
         // The live preview stretching into full screen (then the full player takes over the same video).
@@ -479,6 +481,66 @@ extension View {
 }
 
 /// "Close PirateTV?" — shown when you press Back on the tabs.
+/// "Resume or Start Over?" as a small pop-up over whatever page you're on.
+struct ResumeDialog: View {
+    let ask: AppState.PendingResume
+    @EnvironmentObject var app: AppState
+    @FocusState private var focused: Int?
+
+    private var runtime: Double? { ask.item.runtimeMin.map { Double($0) * 60 } }
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.5).ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 22) {
+                HStack(alignment: .top, spacing: 26) {
+                    RemoteImage(path: ask.item.thumb ?? ask.item.backdrop ?? ask.item.poster, width: 500)
+                        .frame(width: 260, height: 146)
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(alignment: .bottom) {
+                            if let rt = runtime, rt > 0 {
+                                GeometryReader { g in
+                                    Capsule().fill(Color.white.opacity(0.25)).overlay(alignment: .leading) {
+                                        Capsule().fill(Theme.accent).frame(width: g.size.width * min(1, ask.seconds / rt))
+                                    }
+                                }
+                                .frame(height: 6).padding(12)
+                            }
+                        }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(ask.item.seriesTitle ?? ask.item.displayTitle).font(Theme.display(38)).lineLimit(2)
+                        if ask.item.type == "episode" {
+                            Text("\(ask.item.episodeLabel ?? "") \(ask.item.displayTitle)").font(Theme.ui(24)).foregroundStyle(Theme.soft).lineLimit(1)
+                        }
+                        Text("You stopped at \(ResumePrompt.clock(ask.seconds))").font(Theme.ui(22)).foregroundStyle(Theme.dim)
+                    }
+                }
+                VStack(spacing: 14) {
+                    Button { app.answerResume(true) } label: {
+                        Label("Resume from \(ResumePrompt.clock(ask.seconds))", systemImage: "play.fill").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(DialogButtonStyle(kind: .primary))
+                    .focused($focused, equals: 0)
+                    Button { app.answerResume(false) } label: {
+                        Label("Start Over", systemImage: "arrow.counterclockwise").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(DialogButtonStyle(kind: .primary))
+                    .focused($focused, equals: 1)
+                }
+                .padding(.top, 6)
+            }
+            .padding(40)
+            .frame(width: 760)
+            .background(RoundedRectangle(cornerRadius: 34, style: .continuous).fill(.ultraThinMaterial).environment(\.colorScheme, .dark))
+            .overlay(RoundedRectangle(cornerRadius: 34, style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 1.5))
+            .shadow(color: .black.opacity(0.5), radius: 40, y: 20)
+            .focusSection()
+        }
+        .onAppear { focused = 0 }
+        .onExitCommand { app.resumeAsk = nil }
+    }
+}
+
 struct CloseAppDialog: View {
     @EnvironmentObject var app: AppState
     @FocusState private var focused: Int?

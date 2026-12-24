@@ -247,8 +247,9 @@ final class PlayerModel: NSObject, ObservableObject {
         }
         Task {
             // Where you left off: ask "Resume or Start Over?" (or just do one, per Settings).
-            let saved = await savedPosition(req.item)
-            var from: Double = 0
+            // (Usually already asked in a pop-up before the player opened: then it just starts there.)
+            var from: Double = req.startAt ?? 0
+            let saved = req.startAt == nil ? await PlayerModel.savedPosition(req.item) : 0
             if saved > 30 {
                 switch app?.prefs.resumeMode ?? "ask" {
                 case "resume": from = saved
@@ -302,10 +303,10 @@ final class PlayerModel: NSObject, ObservableObject {
         guard let item else { return false }
         return !item.isLive && item.type != "trailer" && item.source != "music" && info?.isAudio != true && !inPreroll
     }
-    private static func localKey(_ item: MediaItem) -> String { "resume." + item.id }
+    static func localKey(_ item: MediaItem) -> String { "resume." + item.id }
     private var lastLocalSave = Date.distantPast
 
-    private func savedPosition(_ item: MediaItem) async -> Double {
+    static func savedPosition(_ item: MediaItem) async -> Double {
         if item.isLive || item.type == "trailer" || item.source == "music" { return 0 }
         if item.source == "jellyfin" {
             // Ask Jellyfin for the latest spot (the tile you picked might be a few minutes old).
@@ -313,7 +314,7 @@ final class PlayerModel: NSObject, ObservableObject {
             // A copy kept on the Apple TV too, in case the server never got the last report.
             let mine = UserDefaults.standard.double(forKey: PlayerModel.localKey(item))
             if let r = try? await API.shared.get("/api/resume/jellyfin/\(item.id)", as: R.self) { return max(r.seconds ?? 0, mine) }
-            return max(resumePoint(item) ?? 0, mine)
+            return max(PlayerModel.resumePoint(item) ?? 0, mine)
         }
         return UserDefaults.standard.double(forKey: PlayerModel.localKey(item))
     }
@@ -446,7 +447,7 @@ final class PlayerModel: NSObject, ObservableObject {
         dropPrepared()
         Task {
             do {
-                let startAt = seekTo ?? resumePoint(newItem) ?? 0
+                let startAt = seekTo ?? PlayerModel.resumePoint(newItem) ?? 0
                 self.lastStart = startAt
                 let info = try await fetchInfo(newItem, stream: stream, audioIndex: audioIndex, burnSubtitle: burnSubtitle, startAt: startAt)
                 guard let url = API.shared.url(info.url) else { throw APIError.notSetUp }
@@ -518,7 +519,7 @@ final class PlayerModel: NSObject, ObservableObject {
         return try await API.shared.play(body.merging(night) { a, _ in a })
     }
 
-    private func resumePoint(_ item: MediaItem) -> Double? {
+    static func resumePoint(_ item: MediaItem) -> Double? {
         guard item.source == "jellyfin", let ticks = item.positionTicks, ticks > 0, (item.progress ?? 0) < 0.95 else { return nil }
         return ticks / 10_000_000
     }
