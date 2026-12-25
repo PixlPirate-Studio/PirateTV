@@ -363,7 +363,7 @@ export async function browse(kind = 'home') {
       kind === 'shows' ? [] : safe(jf(`/Users/${u}/Items/Resume?Limit=20&MediaTypes=Video&${q}`).then((r) => withLocalResume(r.Items.map(normalize), kind)).then((l) => notHidden(l).filter((i) => kind !== 'movies' || i.type === 'movie'))),
       kind === 'movies' ? [] : safe(jf(`/Shows/NextUp?UserId=${u}&Limit=20&${q}`).then((r) => notHidden(r.Items.map(normalize)))),
       safe(myList(kind, 30)),
-      safe(inLibs(`IncludeItemTypes=${type}&SortBy=DateCreated&SortOrder=Descending`, 24)),
+      safe(inLibs(`IncludeItemTypes=${type}&Filters=IsUnplayed&SortBy=DateCreated&SortOrder=Descending`, 24)),
       safe(topTen(kind === 'shows' ? 'series' : 'movie')),
       kind === 'home' ? safe(topTen('series')) : [],
       anchorId ? safe(similarTo(anchorId, kind)) : [],
@@ -938,6 +938,33 @@ export async function setPlayed(id, played) {
   await jf(`/UserItems/${id}/UserData?userId=${u}`, { method: 'POST', body: data })
     .catch(() => jf(`/Users/${u}/Items/${id}/UserData`, { method: 'POST', body: data }))
     .catch((e) => console.warn('Clearing the resume spot:', e.message));
+}
+
+// Marks a whole season or show watched (or not), starting from any episode, season or show in it.
+// Jellyfin marks every episode inside; any half-watched ones also lose their spot, so they leave
+// Continue Watching and Next Up.
+export async function setPlayedScope(id, scope, played) {
+  const u = await userId();
+  const it = await jf(`/Users/${u}/Items/${id}`);
+  let target = id;
+  if (scope === 'season') target = it.Type === 'Episode' ? (it.SeasonId || it.ParentId) : id;
+  else target = it.Type === 'Series' ? id : (it.SeriesId || id);
+  await jf(`/Users/${u}/PlayedItems/${target}`, { method: played ? 'POST' : 'DELETE' });
+  const seriesId = it.Type === 'Series' ? it.Id : it.SeriesId;
+  if (!seriesId) return;
+  const q = scope === 'season' ? `&SeasonId=${target}` : '';
+  const eps = await jf(`/Shows/${seriesId}/Episodes?UserId=${u}${q}&Fields=UserData`).catch(() => ({ Items: [] }));
+  const st = getState();
+  for (const e of eps.Items || []) {
+    if (st.positions?.[e.Id]) delete st.positions[e.Id];
+    if (e.UserData?.PlaybackPositionTicks > 0) {
+      const data = JSON.stringify({ PlaybackPositionTicks: 0, Played: !!played });
+      await jf(`/UserItems/${e.Id}/UserData?userId=${u}`, { method: 'POST', body: data })
+        .catch(() => jf(`/Users/${u}/Items/${e.Id}/UserData`, { method: 'POST', body: data }))
+        .catch(() => {});
+    }
+  }
+  saveState();
 }
 
 // Deletes a movie, episode, season or show from Jellyfin — including its files on disk.

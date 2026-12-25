@@ -360,7 +360,7 @@ app.post('/api/party/:code/end', (req, res) => { parties.delete(req.params.code)
 
 // The app's Refresh button: forget what's been kept for quick loading, so everything is fetched fresh.
 app.post('/api/refresh', (req, res) => { jelly.clearBrowseCache(); res.json({ ok: true }); });
-app.post('/api/jf/played', wrap(async (req, res) => { await jelly.setPlayed(req.body.id, req.body.played ?? true); jelly.clearBrowseCache(); res.json({ ok: true }); }));
+app.post('/api/jf/played', wrap(async (req, res) => { const p = req.body.played ?? true; await (req.body.scope ? jelly.setPlayedScope(req.body.id, req.body.scope, p) : jelly.setPlayed(req.body.id, p)); jelly.clearBrowseCache(); res.json({ ok: true }); }));
 app.post('/api/jf/favorite', wrap(async (req, res) => { await jelly.setFavorite(req.body.id, req.body.favorite ?? true); jelly.clearBrowseCache(); res.json({ ok: true }); }));
 // Where each letter starts (A–Z jump bar on the Movies, Shows and Music pages).
 app.get('/api/library/:kind/letters', wrap(async (req, res) => res.json(req.params.kind === 'music'
