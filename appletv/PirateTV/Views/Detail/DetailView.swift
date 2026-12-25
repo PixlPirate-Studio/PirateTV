@@ -11,6 +11,7 @@ struct DetailView: View {
     @State private var streamsFor: StreamTarget?
     @State private var isHidden = false
     @State private var askDelete = false
+    @State private var askWatched = false
     /// The page opens with Play / Resume picked (not the studio buttons above it).
     @FocusState private var playFocused: Bool
     @Environment(\.dismiss) private var dismiss
@@ -142,6 +143,24 @@ struct DetailView: View {
             if main.source == "jellyfin" {
                 // Watched / not watched (a whole show marks every episode).
                 let watched = main.played == true
+                if main.type == "series" {
+                    // A show: pick this season or the whole show.
+                    Button { askWatched = true } label: { Image(systemName: watched ? "checkmark.circle.fill" : "checkmark.circle") }
+                        .accessibilityLabel("Mark watched")
+                        .confirmationDialog("Mark as Watched", isPresented: $askWatched, titleVisibility: .visible) {
+                            if let s = currentSeason {
+                                let name = s.title ?? "Season \(s.number ?? 1)"
+                                if seasonWatched(s) {
+                                    Button("Mark \(name) Unwatched") { mark(s.id, "season", false, "\(name) marked unwatched") }
+                                } else {
+                                    Button("Mark \(name) Watched") { mark(s.id, "season", true, "\(name) marked watched") }
+                                }
+                            }
+                            if !watched { Button("Mark Whole Show Watched") { mark(main.id, "show", true, "Whole show marked watched") } }
+                            Button("Mark Whole Show Unwatched") { mark(main.id, "show", false, "Whole show marked unwatched") }
+                            Button("Cancel", role: .cancel) {}
+                        } message: { Text("Watched episodes leave Continue Watching, Next Up and New.") }
+                } else {
                 Button {
                     Task {
                         do {
@@ -154,6 +173,7 @@ struct DetailView: View {
                     }
                 } label: { Image(systemName: watched ? "checkmark.circle.fill" : "checkmark.circle") }
                     .accessibilityLabel(watched ? "Mark as not watched" : "Mark as watched")
+                }
                 // My List.
                 let fav = main.favorite == true
                 Button {
@@ -202,6 +222,25 @@ struct DetailView: View {
         }
         // Tide buttons (rounded, soft grey; the main one white).
         .buttonStyle(BannerButtonStyle(primary: false))
+    }
+
+    private var currentSeason: Season? {
+        guard let s = detail?.seasons, !s.isEmpty else { return nil }
+        return s[min(seasonIndex, s.count - 1)]
+    }
+
+    private func seasonWatched(_ s: Season) -> Bool { !s.episodes.isEmpty && s.episodes.allSatisfy { $0.played == true } }
+
+    /// Marks a season or the whole show, then reloads the episodes so their ticks update.
+    private func mark(_ id: String, _ scope: String, _ played: Bool, _ done: String) {
+        Task {
+            do {
+                try await API.shared.send("/api/jf/played", ["id": AnyCodable(id), "scope": AnyCodable(scope), "played": AnyCodable(played)])
+                app.show(done)
+                app.homeVersion += 1
+                await load()
+            } catch { app.show(error.localizedDescription) }
+        }
     }
 
     private var deleteQuestion: String {
@@ -267,6 +306,13 @@ struct DetailView: View {
                             Text(seasons[i].title ?? "Season \(seasons[i].number ?? i + 1)")
                         }
                         .buttonStyle(GuidePillStyle(selected: i == seasonIndex))
+                        .contextMenu {
+                            if main.source == "jellyfin" {
+                                let s = seasons[i], name = s.title ?? "Season \(s.number ?? i + 1)"
+                                Button { mark(s.id, "season", true, "\(name) marked watched") } label: { Label("Mark \(name) Watched", systemImage: "checkmark.circle") }
+                                Button { mark(s.id, "season", false, "\(name) marked unwatched") } label: { Label("Mark \(name) Unwatched", systemImage: "eye.slash") }
+                            }
+                        }
                     }
                     if main.type == "series", isAddon {
                         Button {

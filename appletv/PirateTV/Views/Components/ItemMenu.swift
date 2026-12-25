@@ -41,15 +41,26 @@ struct ItemMenu: ViewModifier {
                     let watched = item.played == true
                     let started = (item.progress ?? 0) > 0.005
                     // Started (even a rewatch of something already seen): finish it, so it leaves Continue Watching.
-                    if !watched || started {
+                    if item.type == "series" {
+                        Button { run("Whole show marked watched") { try await mark("show", true) } } label: { Label("Mark Whole Show Watched", systemImage: "checkmark.circle") }
+                        if watched || started || item.played != nil {
+                            Button { run("Whole show marked unwatched") { try await mark("show", false) } } label: { Label("Mark Whole Show Unwatched", systemImage: "eye.slash") }
+                        }
+                    } else if !watched || started {
                         Button { run("Marked watched") { UserDefaults.standard.removeObject(forKey: "resume." + item.id); try await API.shared.send("/api/jf/played", ["id": AnyCodable(item.id), "played": AnyCodable(true)]) } } label: {
                             Label("Mark Watched", systemImage: "checkmark.circle")
                         }
                     }
-                    if watched {
+                    if watched && item.type != "series" {
                         Button { run("Marked unwatched") { UserDefaults.standard.removeObject(forKey: "resume." + item.id); try await API.shared.send("/api/jf/played", ["id": AnyCodable(item.id), "played": AnyCodable(false)]) } } label: {
                             Label("Mark Unwatched", systemImage: "eye.slash")
                         }
+                    }
+                    if item.type == "episode" {
+                        Button { run("Season marked watched") { try await mark("season", true) } } label: {
+                            Label(item.season.map { "Mark Season \($0) Watched" } ?? "Mark Season Watched", systemImage: "checkmark.circle")
+                        }
+                        Button { run("Whole show marked watched") { try await mark("show", true) } } label: { Label("Mark Whole Show Watched", systemImage: "checkmark.seal") }
                     }
                     let fav = item.favorite == true
                     Button { run(fav ? "Removed from My List" : "Added to My List") { try await API.shared.send("/api/jf/favorite", ["id": AnyCodable(item.id), "favorite": AnyCodable(!fav)]) } } label: {
@@ -64,6 +75,12 @@ struct ItemMenu: ViewModifier {
     private var menuTitle: String {
         if item.type == "episode", let s = item.seriesTitle { return "\(s) · \(item.episodeLabel ?? "") \(item.displayTitle)" }
         return item.displayTitle
+    }
+
+    /// Marks the whole season or show this tile belongs to.
+    private func mark(_ scope: String, _ played: Bool) async throws {
+        UserDefaults.standard.removeObject(forKey: "resume." + item.id)
+        try await API.shared.send("/api/jf/played", ["id": AnyCodable(item.id), "scope": AnyCodable(scope), "played": AnyCodable(played)])
     }
 
     private func run(_ done: String?, _ work: @escaping () async throws -> Void) {
