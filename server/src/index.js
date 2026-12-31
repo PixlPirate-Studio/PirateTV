@@ -986,7 +986,11 @@ app.get('/api/nowshowing/idle', wrap(async (req, res) => res.json(await frame.id
 app.get('/nowshowing', (req, res) => res.sendFile(path.join(here, '..', 'public', 'nowshowing.html')));
 
 // The dice button.
-app.get('/api/random', wrap(async (req, res) => res.json(await jelly.random({ kind: String(req.query.kind || 'any'), genre: String(req.query.genre || '') }))));
+app.get('/api/random', wrap(async (req, res) => res.json(await jelly.random({
+  kind: String(req.query.kind || 'any'), genre: String(req.query.genre || ''),
+  unwatched: req.query.unwatched === '1', decade: String(req.query.decade || ''),
+  maxMin: Number(req.query.maxMin) || 0, together: String(req.query.with || '').split(',').filter(Boolean),
+}))));
 
 // ---- prerolls -------------------------------------------------------------
 app.get('/api/prerolls', (req, res) => res.json({ mode: getSettings().prerolls?.mode || 'off', items: prerolls.list() }));

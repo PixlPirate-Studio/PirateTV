@@ -45,6 +45,16 @@ export async function userId() {
   // A profile watching (see profiles.js): its own Jellyfin user.
   const prof = profiles.current();
   if (prof?.jfUserId) return prof.jfUserId;
+  return baseUserId();
+}
+
+// The Jellyfin user behind a profile ("main" is the main one).
+export async function userIdFor(profileId) {
+  if (!profileId || profileId === 'main') return baseUserId();
+  return profiles.find(profileId)?.jfUserId || null;
+}
+
+async function baseUserId() {
   if (cfg().userId) return cfg().userId;
   if (cachedUser) return cachedUser;
   const users = await jf('/Users');
@@ -483,29 +493,64 @@ export async function genreArt(kind = 'home') {
 
 // The dice: something random to watch, optionally from one genre.
 // kind: movie | series | any. For a show, it picks the next episode you haven't seen.
-export async function random({ kind = 'any', genre = '' } = {}) {
+export async function random({ kind = 'any', genre = '', unwatched = false, decade = '', maxMin = 0, together = [] } = {}) {
   const type = kind === 'movie' ? 'Movie' : kind === 'series' ? 'Series' : 'Movie,Series';
+  // Watching together means nobody's seen it, you included.
+  if (together.length) unwatched = true;
+  let q = `IncludeItemTypes=${type}&SortBy=Random`;
+  if (unwatched) q += '&Filters=IsUnplayed';
+  if (decade) {
+    const from = decade === 'older' ? 1900 : Number(decade);
+    const to = decade === 'older' ? 1969 : from + 9;
+    if (from) q += `&Years=${Array.from({ length: to - from + 1 }, (_, i) => from + i).join(',')}`;
+  }
   const g = genre ? `&Genres=${encodeURIComponent(genre)}` : '';
-  // Everything on the server counts (watched or not); it just won't repeat your last 30 picks.
-  let list = await inLibs(`IncludeItemTypes=${type}${g}&SortBy=Random`, 60);
+  let list = await inLibs(q + g, genre ? 300 : 150);
+  const want = genre.toLowerCase();
+  const rank = (x) => (x.genres || []).findIndex((n) => String(n).toLowerCase() === want);
   if (genre) {
     // Only titles really tagged with that genre (some Jellyfin versions loosen the genre filter
     // or ignore it on some libraries). If that leaves nothing, ask again by the genre's id.
-    const want = genre.toLowerCase();
-    const isIt = (x) => (x.genres || []).some((n) => String(n).toLowerCase() === want);
-    let ok = list.filter(isIt);
+    let ok = list.filter((x) => rank(x) >= 0);
     if (!ok.length) {
       const u = await userId();
       const found = await jf(`/Genres?UserId=${u}&SearchTerm=${encodeURIComponent(genre)}&Limit=20`).catch(() => ({ Items: [] }));
       const id = (found.Items || []).find((x) => String(x.Name).toLowerCase() === want)?.Id;
-      if (id) ok = (await inLibs(`IncludeItemTypes=${type}&GenreIds=${id}&SortBy=Random`, 60)).filter(isIt);
+      if (id) ok = (await inLibs(`${q}&GenreIds=${id}`, 300)).filter((x) => rank(x) >= 0);
     }
     list = ok;
   }
-  if (!list.length) throw new Error(genre ? `Nothing in ${genre} to pick from.` : 'Nothing to pick from.');
+  // How long you've got (shows count by their episodes, so they always fit).
+  if (maxMin > 0) list = list.filter((x) => x.type === 'series' || !x.runtimeMin || x.runtimeMin <= maxMin);
+  // Watch Together: drop anything any of the other people has already seen.
+  if (together.length && list.length) {
+    const me = await userId();
+    for (const pid of together) {
+      const u2 = await userIdFor(pid);
+      if (!u2 || u2 === me) continue;
+      const seen = new Set();
+      for (let i = 0; i < list.length; i += 80) {
+        const ids = list.slice(i, i + 80).map((x) => x.id).join(',');
+        const r = await jf(`/Users/${u2}/Items?Ids=${ids}&Fields=UserData&EnableImages=false`).catch(() => ({ Items: [] }));
+        for (const it of r.Items || []) if (it.UserData?.Played || it.UserData?.PlaybackPositionTicks > 0) seen.add(it.Id);
+      }
+      list = list.filter((x) => !seen.has(x.id));
+    }
+  }
+  if (!list.length) throw new Error('Nothing matches all of those. Try fewer filters.');
   list = list.map((x) => [Math.random(), x]).sort((a, b) => a[0] - b[0]).map((x) => x[1]); // mix the libraries together
+  if (genre) {
+    // A movie gets every genre it touches ("Romance" on a horror film with a love story), so
+    // pick from the ones where it's the main genre: listed first or second. Fewer than a few of
+    // those? Then the rest count too, main ones first.
+    const main = list.filter((x) => rank(x) <= 1);
+    list = main.length >= 3 ? main : [...main, ...list.filter((x) => rank(x) > 1)];
+  }
   const pick = list.find((x) => !recentPicks.includes(x.id)) || list[0];
   recentPicks = [pick.id, ...recentPicks.filter((x) => x !== pick.id)].slice(0, 30);
+  const u = await userId();
+  const full = await jf(`/Users/${u}/Items/${pick.id}?Fields=People`).catch(() => ({}));
+  const cast = (full.People || []).filter((x) => x.Type === 'Actor').slice(0, 4).map((x) => x.Name);
   let play = pick;
   if (pick.type === 'series') {
     const u = await userId();
@@ -515,7 +560,7 @@ export async function random({ kind = 'any', genre = '' } = {}) {
     if (!ep) ep = (await items(`ParentId=${pick.id}&IncludeItemTypes=Episode&Recursive=true&SortBy=ParentIndexNumber,IndexNumber&Limit=1`))[0];
     if (ep) play = ep;
   }
-  return { pick, play };
+  return { pick, play, cast };
 }
 
 // Where you stopped watching, straight from Jellyfin (0 if finished or never started).
